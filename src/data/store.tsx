@@ -1105,15 +1105,31 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (!target) return;
       const returnToUid = target.assignedByUid || target.ownerId;
       const sender = snapshot.users[returnToUid];
+      const prevAssigneeId = target.assigneeId;
+      const prevAssignedByUid = target.assignedByUid;
+
       updateTask(taskId, {
         assignmentStatus: 'declined',
         assigneeId: returnToUid,
         declinedByUid: currentUser.uid,
         declineReason: reason?.trim() || `Declined by ${currentUser.displayName}`,
       });
-      pushToast(`Declined task and returned it to ${sender?.displayName || 'sender'}`);
+
+      pushToast(
+        `Declined "${target.title}" — returned to ${sender?.displayName || 'sender'}`,
+        'Undo',
+        () => {
+          updateTask(taskId, {
+            assignmentStatus: 'pending',
+            assigneeId: prevAssigneeId,
+            assignedByUid: prevAssignedByUid ?? returnToUid,
+            declinedByUid: null,
+            declineReason: null,
+          });
+        }
+      );
     },
-    [snapshot.tasks, snapshot.users, currentUser.displayName, updateTask, pushToast]
+    [snapshot.tasks, snapshot.users, currentUser.uid, currentUser.displayName, updateTask, pushToast]
   );
 
   const reclaimDeclinedTask = useCallback(

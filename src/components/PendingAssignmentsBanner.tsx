@@ -21,8 +21,6 @@ export const PendingAssignmentsBanner: React.FC<PendingAssignmentsBannerProps> =
     deleteTask,
   } = useAppStore();
 
-  const [decliningId, setDecliningId] = useState<string | null>(null);
-  const [declineReason, setDeclineReason] = useState('');
   const [watcherByTaskId, setWatcherByTaskId] = useState<Record<string, boolean>>({});
 
   if (pendingAssignedTasks.length === 0 && declinedAssignedTasks.length === 0) return null;
@@ -55,7 +53,6 @@ export const PendingAssignmentsBanner: React.FC<PendingAssignmentsBannerProps> =
         {pendingAssignedTasks.map((task) => {
           const sender = allMembers.find((m) => m.uid === (task.assignedByUid || task.ownerId));
           const pct = getEffectiveTaskBandwidth(task, currentUser.bandwidth);
-          const isDeclining = decliningId === task.id;
 
           return (
             <div
@@ -92,87 +89,48 @@ export const PendingAssignmentsBanner: React.FC<PendingAssignmentsBannerProps> =
                   </div>
                 </div>
 
-                {!isDeclining && (
-                  <div style={{ display: 'flex', gap: 6, flexShrink: 0, flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      className="btn btn-filled btn-sm"
-                      onClick={() => acceptAssignedTask(task.id, Boolean(watcherByTaskId[task.id]))}
-                    >
-                      <Icon name="check" size={15} />
-                      Accept
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-outlined btn-sm"
-                      onClick={() => {
-                        setDecliningId(task.id);
-                        setDeclineReason('');
-                      }}
-                    >
-                      Decline
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {!isDeclining && (
-                <label
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 7,
-                    fontSize: 12.5,
-                    color: 'var(--md-on-surface-variant)',
-                    cursor: 'pointer',
-                    userSelect: 'none',
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={Boolean(watcherByTaskId[task.id])}
-                    onChange={(e) =>
-                      setWatcherByTaskId((prev) => ({ ...prev, [task.id]: e.target.checked }))
-                    }
-                  />
-                  <Icon name="visibility" size={14} style={{ color: 'var(--md-primary)' }} />
-                  <span>
-                    Keep <strong>{sender?.displayName?.split(' ')[0] || 'assigner'}</strong> as watcher (notify when completed)
-                  </span>
-                </label>
-              )}
-
-              {isDeclining && (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    declineAssignedTask(task.id, declineReason);
-                    setDecliningId(null);
-                    setDeclineReason('');
-                  }}
-                  style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}
-                >
-                  <input
-                    type="text"
-                    className="m3-input"
-                    style={{ flex: 1, minWidth: 160, padding: '6px 10px', fontSize: 12.5 }}
-                    placeholder="Optional note (e.g., Full today, can you take it?)"
-                    value={declineReason}
-                    onChange={(e) => setDeclineReason(e.target.value)}
-                    autoFocus
-                  />
-                  <button type="submit" className="btn btn-danger-text btn-sm" style={{ fontWeight: 700 }}>
-                    Confirm Decline
+                <div style={{ display: 'flex', gap: 6, flexShrink: 0, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-filled btn-sm"
+                    onClick={() => acceptAssignedTask(task.id, Boolean(watcherByTaskId[task.id]))}
+                  >
+                    <Icon name="check" size={15} />
+                    Accept
                   </button>
                   <button
                     type="button"
-                    className="btn btn-text btn-sm"
-                    onClick={() => setDecliningId(null)}
+                    className="btn btn-outlined btn-sm"
+                    onClick={() => declineAssignedTask(task.id)}
                   >
-                    Cancel
+                    Decline
                   </button>
-                </form>
-              )}
+                </div>
+              </div>
+
+              <label
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 7,
+                  fontSize: 12.5,
+                  color: 'var(--md-on-surface-variant)',
+                  cursor: 'pointer',
+                  userSelect: 'none',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={Boolean(watcherByTaskId[task.id])}
+                  onChange={(e) =>
+                    setWatcherByTaskId((prev) => ({ ...prev, [task.id]: e.target.checked }))
+                  }
+                />
+                <Icon name="visibility" size={14} style={{ color: 'var(--md-primary)' }} />
+                <span>
+                  Keep <strong>{sender?.displayName?.split(' ')[0] || 'assigner'}</strong> as watcher (notify when completed)
+                </span>
+              </label>
             </div>
           );
         })}
