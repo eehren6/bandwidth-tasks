@@ -1,9 +1,15 @@
 package app.bandwidth.tasks;
 
 import android.Manifest;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
+
+import androidx.core.app.NotificationCompat;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -127,6 +133,60 @@ public class BandwidthBridgePlugin extends Plugin {
             QuickAddNotificationHelper.setEnabled(getContext(), false);
             call.reject("Notification permission denied");
         }
+    }
+
+    @PluginMethod
+    public void showNotification(PluginCall call) {
+        Context ctx = getContext();
+        String title = call.getString("title", "Bandwidth");
+        String body = call.getString("body", "");
+
+        if (Build.VERSION.SDK_INT >= 33 && getPermissionState("notifications") != PermissionState.GRANTED) {
+            JSObject res = new JSObject();
+            res.put("ok", false);
+            call.resolve(res);
+            return;
+        }
+
+        String channelId = "bandwidth_alerts_channel";
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationChannel channel = new NotificationChannel(
+                channelId,
+                "Task Assignments & Completions",
+                NotificationManager.IMPORTANCE_DEFAULT
+            );
+            channel.setDescription("Alerts when tasks are assigned to you or watched tasks are completed");
+            NotificationManager mgr = ctx.getSystemService(NotificationManager.class);
+            if (mgr != null) {
+                mgr.createNotificationChannel(channel);
+            }
+        }
+
+        Intent openIntent = new Intent(ctx, MainActivity.class);
+        openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent pendingOpen = PendingIntent.getActivity(
+            ctx,
+            300,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(ctx, channelId)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setContentIntent(pendingOpen);
+
+        NotificationManager mgr = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (mgr != null) {
+            mgr.notify((int) (System.currentTimeMillis() % 100000), builder.build());
+        }
+
+        JSObject res = new JSObject();
+        res.put("ok", true);
+        call.resolve(res);
     }
 
     @PluginMethod

@@ -51,6 +51,8 @@ export interface Task {
   assignmentStatus?: AssignmentStatus;
   assignedByUid?: string | null;
   declineReason?: string | null;
+  /** Workspace member UIDs watching this task to receive a notification when completed */
+  watcherUids?: string[];
   title: string;
   notes: string;
   tagIds: string[];

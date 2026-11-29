@@ -10,7 +10,7 @@ import {
   User as FirebaseUser,
 } from 'firebase/auth';
 import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
-import { isNativeAndroid } from '../lib/androidBridge';
+import { isNativeAndroid, showAndroidNotification } from '../lib/androidBridge';
 import {
   collection,
   doc,
@@ -111,7 +111,7 @@ interface AppStoreContextValue {
   moveTaskToDate: (taskId: string, dateStr: string) => void;
   toggleSubtask: (taskId: string, subtaskId: string) => void;
   setTaskActualBandwidth: (taskId: string, actualPct: number | null) => void;
-  acceptAssignedTask: (taskId: string) => void;
+  acceptAssignedTask: (taskId: string, keepAssignerAsWatcher?: boolean) => void;
   declineAssignedTask: (taskId: string, reason?: string) => void;
 
   // Notes CRUD
@@ -662,9 +662,47 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           `New Task from ${senderName}`,
           `${task.title} — Open Bandwidth to accept or decline.`
         );
+        showAndroidNotification(
+          `New Task from ${senderName}`,
+          `${task.title} — Tap to accept or decline.`
+        );
       }
     }
   }, [pendingAssignedTasks, snapshot.users, pushToast]);
+
+  // Notify watchers automatically when a watched task is completed by its assignee
+  const notifiedWatchedDoneRef = useRef<Set<string>>(new Set());
+  const watchedInitializedRef = useRef<boolean>(false);
+  useEffect(() => {
+    const completedWatched = visibleTasks.filter(
+      (t) =>
+        t.status === 'done' &&
+        t.assigneeId !== currentUser.uid &&
+        Array.isArray(t.watcherUids) &&
+        t.watcherUids.includes(currentUser.uid)
+    );
+    if (!watchedInitializedRef.current) {
+      completedWatched.forEach((t) => notifiedWatchedDoneRef.current.add(t.id));
+      watchedInitializedRef.current = true;
+      return;
+    }
+    for (const task of completedWatched) {
+      if (!notifiedWatchedDoneRef.current.has(task.id)) {
+        notifiedWatchedDoneRef.current.add(task.id);
+        const completer = snapshot.users[task.assigneeId];
+        const completerName = completer?.displayName || 'A teammate';
+        pushToast(`${completerName} completed "${task.title}"`);
+        showLocalBrowserNotification(
+          `Task Completed by ${completerName}`,
+          `"${task.title}" is now done.`
+        );
+        showAndroidNotification(
+          `Task Completed by ${completerName}`,
+          `"${task.title}" is now done.`
+        );
+      }
+    }
+  }, [visibleTasks, currentUser.uid, snapshot.users, pushToast]);
 
   const visibleNotes = useMemo(() => {
     return snapshot.notes
@@ -913,6 +951,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         assignmentStatus: isAssignedToOther ? 'pending' : 'accepted',
         assignedByUid: isAssignedToOther ? currentUser.uid : null,
         declineReason: null,
+        watcherUids: input.watcherUids,
         title: input.title.trim(),
         notes: input.notes || '',
         tagIds: input.tagIds || [],
@@ -983,14 +1022,29 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   );
 
   const acceptAssignedTask = useCallback(
-    (taskId: string) => {
+    (taskId: string, keepAssignerAsWatcher = false) => {
+      const target = snapshot.tasks.find((t) => t.id === taskId);
+      const senderUid = target?.assignedByUid || target?.ownerId;
+      const existingWatchers = target?.watcherUids || [];
+      const nextWatchers =
+        keepAssignerAsWatcher && senderUid && senderUid !== currentUser.uid
+          ? Array.from(new Set([...existingWatchers, senderUid]))
+          : existingWatchers;
+
       updateTask(taskId, {
         assignmentStatus: 'accepted',
         declineReason: null,
+        watcherUids: nextWatchers,
       });
-      pushToast('Task accepted and added to your schedule');
+
+      if (keepAssignerAsWatcher && senderUid && senderUid !== currentUser.uid) {
+        const sender = snapshot.users[senderUid];
+        pushToast(`Task accepted — ${sender?.displayName || 'assigner'} will be notified when done`);
+      } else {
+        pushToast('Task accepted and added to your schedule');
+      }
     },
-    [updateTask, pushToast]
+    [snapshot.tasks, snapshot.users, currentUser.uid, updateTask, pushToast]
   );
 
   const declineAssignedTask = useCallback(

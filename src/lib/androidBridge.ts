@@ -24,6 +24,7 @@ export interface NativeAndroidSettings {
 interface BandwidthBridgePlugin {
   syncWidgetData(payload: SyncWidgetPayload): Promise<{ ok: boolean }>;
   setQuickAddNotification(options: { enabled: boolean }): Promise<{ enabled: boolean }>;
+  showNotification(options: { title: string; body: string }): Promise<{ ok: boolean }>;
   getNativeSettings(): Promise<NativeAndroidSettings>;
   consumeQuickAction(): Promise<{ action: string | null }>;
   addListener(
@@ -51,6 +52,15 @@ export async function setAndroidQuickAddNotification(enabled: boolean): Promise<
   if (!isNativeAndroid()) return false;
   const res = await BandwidthBridge.setQuickAddNotification({ enabled });
   return Boolean(res.enabled);
+}
+
+export async function showAndroidNotification(title: string, body: string): Promise<void> {
+  if (!isNativeAndroid()) return;
+  try {
+    await BandwidthBridge.showNotification({ title, body });
+  } catch {
+    // Ignore if notifications permission not granted or plugin unavailable
+  }
 }
 
 export async function getAndroidNativeSettings(): Promise<NativeAndroidSettings> {

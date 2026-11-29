@@ -108,6 +108,19 @@ export const TaskCard: React.FC<TaskCardProps> = ({
               {task.declineReason || 'Declined'}
             </span>
           )}
+          {task.watcherUids && task.watcherUids.length > 0 && (
+            <span
+              className="meta-badge"
+              title={`Notifies ${task.watcherUids
+                .map((uid) => allMembers.find((m) => m.uid === uid)?.displayName || 'watcher')
+                .join(', ')} when completed`}
+            >
+              <Icon name="visibility" size={12} />
+              {task.watcherUids
+                .map((uid) => allMembers.find((m) => m.uid === uid)?.displayName?.split(' ')[0] || 'Watcher')
+                .join(', ')}
+            </span>
+          )}
         </div>
 
         <div className="task-meta-row">

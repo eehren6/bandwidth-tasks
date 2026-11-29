@@ -20,6 +20,7 @@ export const PendingAssignmentsBanner: React.FC<PendingAssignmentsBannerProps> =
 
   const [decliningId, setDecliningId] = useState<string | null>(null);
   const [declineReason, setDeclineReason] = useState('');
+  const [watcherByTaskId, setWatcherByTaskId] = useState<Record<string, boolean>>({});
 
   if (pendingAssignedTasks.length === 0) return null;
 
@@ -87,11 +88,11 @@ export const PendingAssignmentsBanner: React.FC<PendingAssignmentsBannerProps> =
                 </div>
 
                 {!isDeclining && (
-                  <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                  <div style={{ display: 'flex', gap: 6, flexShrink: 0, flexWrap: 'wrap' }}>
                     <button
                       type="button"
                       className="btn btn-filled btn-sm"
-                      onClick={() => acceptAssignedTask(task.id)}
+                      onClick={() => acceptAssignedTask(task.id, Boolean(watcherByTaskId[task.id]))}
                     >
                       <Icon name="check" size={15} />
                       Accept
@@ -109,6 +110,32 @@ export const PendingAssignmentsBanner: React.FC<PendingAssignmentsBannerProps> =
                   </div>
                 )}
               </div>
+
+              {!isDeclining && (
+                <label
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 7,
+                    fontSize: 12.5,
+                    color: 'var(--md-on-surface-variant)',
+                    cursor: 'pointer',
+                    userSelect: 'none',
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={Boolean(watcherByTaskId[task.id])}
+                    onChange={(e) =>
+                      setWatcherByTaskId((prev) => ({ ...prev, [task.id]: e.target.checked }))
+                    }
+                  />
+                  <Icon name="visibility" size={14} style={{ color: 'var(--md-primary)' }} />
+                  <span>
+                    Keep <strong>{sender?.displayName?.split(' ')[0] || 'assigner'}</strong> as watcher (notify when completed)
+                  </span>
+                </label>
+              )}
 
               {isDeclining && (
                 <form
