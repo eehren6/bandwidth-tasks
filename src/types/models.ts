@@ -75,6 +75,8 @@ export interface Task {
   googleCalendarEventId: string | null;
   gmailSource: GmailSource | null;
   completedAt: string | null;
+  /** When set, hides a completed task from Today's Completed list while preserving daily Bandwidth & History */
+  clearedFromTodayAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }

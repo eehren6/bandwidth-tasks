@@ -109,6 +109,7 @@ interface AppStoreContextValue {
   updateTask: (taskId: string, patch: Partial<Task>) => void;
   deleteTask: (taskId: string) => void;
   toggleTaskComplete: (taskId: string) => void;
+  clearCompletedToday: (taskIds: string[]) => void;
   pushTaskToTomorrow: (taskId: string) => void;
   moveTaskToDate: (taskId: string, dateStr: string) => void;
   toggleSubtask: (taskId: string, subtaskId: string) => void;
@@ -1145,6 +1146,40 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [updateTask, pushToast]
   );
 
+  const clearCompletedToday = useCallback(
+    (taskIds: string[]) => {
+      if (taskIds.length === 0) return;
+      const now = new Date().toISOString();
+      const idSet = new Set(taskIds);
+      setSnapshot((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((t) => {
+          if (!idSet.has(t.id)) return t;
+          const updated: Task = { ...t, clearedFromTodayAt: now, updatedAt: now };
+          syncDoc('tasks', t.id, updated);
+          return updated;
+        }),
+      }));
+      pushToast(
+        `Cleared ${taskIds.length} completed ${taskIds.length === 1 ? 'task' : 'tasks'} from Today`,
+        'Undo',
+        () => {
+          const restoreAt = new Date().toISOString();
+          setSnapshot((prev) => ({
+            ...prev,
+            tasks: prev.tasks.map((t) => {
+              if (!idSet.has(t.id)) return t;
+              const restored: Task = { ...t, clearedFromTodayAt: null, updatedAt: restoreAt };
+              syncDoc('tasks', t.id, restored);
+              return restored;
+            }),
+          }));
+        }
+      );
+    },
+    [syncDoc, pushToast]
+  );
+
   const deleteTask = useCallback(
     (taskId: string) => {
       const existing = snapshot.tasks.find((t) => t.id === taskId);
@@ -1730,6 +1765,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     updateTask,
     deleteTask,
     toggleTaskComplete,
+    clearCompletedToday,
     pushTaskToTomorrow,
     moveTaskToDate,
     toggleSubtask,

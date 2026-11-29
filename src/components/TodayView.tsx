@@ -32,6 +32,7 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
     visibleTasks,
     calendarEvents,
     moveTaskToDate,
+    clearCompletedToday,
     toggleCalendarEventIncluded,
     updateCalendarEventComplexity,
   } = useAppStore();
@@ -76,7 +77,11 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
     );
 
   const todayDoneTasks = visibleTasks.filter(
-    (t) => t.status === 'done' && t.scheduledDate === today && filterByScope(t)
+    (t) =>
+      t.status === 'done' &&
+      !t.clearedFromTodayAt &&
+      t.scheduledDate === today &&
+      filterByScope(t)
   );
 
   const myTodayEvents = calendarEvents.filter(
@@ -256,14 +261,25 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
       {/* Completed Today */}
       {currentUser.dashboard.showCompletedToday && todayDoneTasks.length > 0 && (
         <section>
-          <div className="section-header">
+          <div className="section-header" style={{ flexWrap: 'wrap', gap: 8 }}>
             <h3 className="section-title" style={{ color: 'var(--md-on-surface-variant)' }}>
               <Icon name="check_circle" size={19} style={{ color: 'var(--md-success)' }} />
               Completed Today ({todayDoneTasks.length})
             </h3>
-            <span style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
-              Tap any green % pill to log actual effort
-            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+                Tap any green % pill to log actual effort
+              </span>
+              <button
+                type="button"
+                className="btn btn-outlined btn-sm"
+                onClick={() => clearCompletedToday(todayDoneTasks.map((t) => t.id))}
+                title="Clear completed tasks from Today (keeps your daily Bandwidth & History)"
+              >
+                <Icon name="clear_all" size={16} />
+                Clear Completed
+              </button>
+            </div>
           </div>
           <div className="task-list-stack">
             {todayDoneTasks.map((task) => (
