@@ -1,27 +1,73 @@
-# Bandwidth — Material 3 Household Tasks
+# Bandwidth — Material 3 Tasks, Notes & Daily Capacity
 
-A cross-platform **Android, Windows, and Web PWA** task list app built with **React, TypeScript, Material 3 (Material You)**, and **Firebase**, centered around daily **Bandwidth** capacity planning (Time × Complexity as % of your day).
+A cross-platform **Android, Windows, and Web** task & notes app built with **React, TypeScript, Material 3 (Material You)**, **Capacitor**, and **Firebase**, designed around personal daily **Bandwidth** capacity planning (Time × Complexity as % of your day).
 
-## Features
-- **Bandwidth Engine**: Auto-calculates % of daily capacity from estimated Time × Complexity (defaults to 10% if blank), with manual slider override, Used vs. Expected dual-segment daily meter, soft overload warnings + 1-tap *Push to tomorrow*, per-weekday capacity schedules, 1-tap *Low-Energy Day* override, and inline actual-% adjustment upon completion.
-- **2-Account Shared Household + Private Mode**: Shared-by-default lists and tasks with strict owner-only Private lists & tasks, side-by-side partner daily Bandwidth meter, and assigned task push reminders.
-- **Tasks, Lists, Tags, Subtasks & Recurrence**: Customizable lists (icons, colors, sort, grouping), custom tags, inline subtasks with progress bars, and both **Fixed Calendar** (intervals + specific weekdays) and **After Completion** recurrence modes.
-- **Google Calendar 2-Way Sync & Gmail Integration**: Dedicated secondary *"Bandwidth Tasks"* Google Calendar sync + primary Google Calendar events feeding daily Bandwidth, plus both a **Gmail Add-on sidebar** (Web + Android Gmail app) and **`To-Task` label** auto-importer (`integrations/apps-script/`).
-- **Material You Theme Studio**: Official `@material/material-color-utilities` HCT dynamic color palettes from any seed color, Light/Dark/System modes, Comfortable/Compact density, and customizable Dashboard widgets.
+**Live Web / PWA:** https://bandwidth-tasks-app.web.app
 
-## Quick Start (Local Preview Mode)
+---
+
+## Key Features
+
+### Personal Daily Bandwidth Engine
+- **Auto-calculated Workload**: Converts estimated **Time × Complexity** (`Low 0.75×`, `Med 1.0×`, `High 1.5×`, `Draining 2.0×`) into a % of your active day (defaults to **10%** when blank), always manually overridable.
+- **Strictly Personal**: Your daily Bandwidth meter is private to you — never shared with other workspace members.
+- **Dual-Segment Daily Bar**: Visually separates **Completed** (solid green) from **Added / Open** (striped primary, shifting amber/red near or over your daily cap) and optional **Calendar events**.
+- **Flexible Capacity**: Custom per-weekday capacity schedules, 1-tap **Low-Energy Day** override, soft overload warnings with 1-tap **Push heaviest to tomorrow**, inline actual-% adjustment on completion, and a renameable metric label in Settings.
+
+### Flexible Workspaces (1–5 Google Accounts)
+- **Solo, Couple, Household, or Small Team**: Works great solo or with up to **5 Google accounts** joined via a workspace invite code.
+- **Opt-In Task Visibility & Private Items**: Each member chooses whether others can browse their tasks, and any list, task, or note can be marked strictly **Private**.
+- **Task Assignments with Accept / Decline**: Assign tasks to any workspace member; recipients see a prominent incoming banner and can **Accept** (counting toward their Bandwidth) or **Decline** with an optional note sent back to the assigner.
+
+### Smart Capture, Views & Notes
+- **Natural-Language Quick Add**: Type dates (`tomorrow`, `fri`, `in 3 days`, `dec 5`), times (`2:30pm`), durations (`30m`, `1.5h`), difficulty (`low`, `med`, `high`, `draining`), explicit `%` (`35%`), `@person`, and `#tag` — each detected token appears as a chip with 1-tap `×` undo.
+- **All Core Views**: **Today**, **7-Day Forecast**, **All Open Tasks** (with search, sort, and filters), **Notes**, **Custom Lists**, **Tags**, **7-Day History**, global **`Ctrl+K` Search**, and an **in-app Help & User Guide**.
+- **Rich Notes**: Checklists, image attachments with lightbox preview, custom fields (masked phone numbers with tap-to-call, masked secrets/codes, URLs, emails, Maps addresses), color tints, and **Convert to Task**.
+- **Tasks, Subtasks & Recurrence**: Custom lists (icons, colors, sort, grouping), inline subtasks with progress bars, reminders, and both **Fixed Calendar** (custom intervals + specific weekdays) and **After Completion** recurrence modes.
+- **TickTick CSV Import**: Import tasks, notes, lists, tags, subtasks, checklists, and recurrence directly from a TickTick backup CSV in Settings.
+
+### Cross-Platform Apps & Widgets
+- **Native Android App (`android/`)**: Capacitor Android app with a resizable **Bandwidth Today** home-screen widget (with live **25%–100% background opacity** slider in Settings) and an optional **persistent Quick-Add notification bar** (`+ Task` / `+ Note`). Automated debug APK builds run on GitHub Actions.
+- **Windows Floating Desktop Widget (`desktop/`)**: Frameless transparent Electron widget (`?widget=1`) with opacity slider, always-on-top pin, System Tray menu, and global `Ctrl+Shift+Space` shortcut.
+- **Material You Theme Studio**: Official `@material/material-color-utilities` HCT dynamic color palettes (8 presets + custom seed hex), Light/Dark/System modes, and Comfortable/Compact density.
+- **Google Calendar & Gmail Bridge**: Optional Firebase Cloud Functions (`functions/`) and Google Apps Script bridge (`integrations/apps-script/`) for 2-way Google Calendar sync, Gmail Add-on sidebar, and `To-Task` label auto-import.
+
+---
+
+## Quick Start (Local Development)
+
 ```powershell
 npm.cmd install
 npm.cmd run dev
 ```
-Open `http://localhost:5173`. In local preview mode, use the **You / Partner** pill in the top bar to test shared vs. private tasks and partner Bandwidth meters right away.
+
+Open `http://localhost:5173`. Without `.env.local`, the app runs in local Preview Mode so you can explore everything offline.
 
 ## Tests & Production Build
+
 ```powershell
 npm.cmd test
 npm.cmd run typecheck
 npm.cmd run build
 ```
 
-## Connecting Firebase, Push Reminders, Google Calendar & Gmail
-Follow the step-by-step guide in [`integrations/apps-script/SETUP.md`](integrations/apps-script/SETUP.md).
+## Android APK & Sync
+
+```powershell
+npm.cmd run build
+npx.cmd cap sync android
+```
+
+- **Cloud APK Build**: Every push to `main` builds `app-debug.apk` via `.github/workflows/build-android-apk.yml`. Sign in to GitHub, open the latest run under the **Actions** tab, and download **`bandwidth-android-debug-apk`** from the **Artifacts** section at the bottom of the run summary.
+- **Local Build**: Open `android/` in Android Studio and run on a connected device or emulator.
+
+## Windows Desktop Widget
+
+```powershell
+npm.cmd --prefix desktop install --allow-scripts=electron
+npm.cmd --prefix desktop start
+```
+
+## Firebase, Calendar & Gmail Setup
+
+See [`integrations/apps-script/SETUP.md`](integrations/apps-script/SETUP.md) for Cloud Functions, Google Calendar 2-way sync, and Gmail Add-on setup.
