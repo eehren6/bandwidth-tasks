@@ -32,7 +32,7 @@ export async function uploadNoteImage(
   householdId: string,
   uid: string
 ): Promise<UploadedNoteImage> {
-  const inlineDataUrl = await compressImageFile(file, 960, 0.72);
+  const inlineDataUrl = await compressImageFile(file, 900, 0.7);
   const storage = getFirebaseStorage();
   const auth = getFirebaseAuth();
 

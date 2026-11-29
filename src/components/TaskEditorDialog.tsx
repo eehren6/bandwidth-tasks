@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   ComplexityLevel,
+  NoteAttachment,
   RecurrenceMode,
   RecurrenceRule,
   RecurrenceUnit,
@@ -13,6 +14,7 @@ import { calculateDefaultBandwidth, COMPLEXITY_META } from '../lib/bandwidth';
 import { getMetricTerminology } from '../config/terminology';
 import { formatRecurrenceSummary } from '../lib/recurrence';
 import { formatDateTimeShort, getTodayString } from '../lib/dateUtils';
+import { deleteNoteImageFromStorage, uploadNoteImage } from '../lib/storage';
 import { MemberPickerChips } from './MemberPickerChips';
 import { Icon } from './Icon';
 
@@ -50,6 +52,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
   onClose,
 }) => {
   const {
+    household,
     currentUser,
     allMembers,
     visibleLists,
@@ -58,12 +61,16 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
     updateTask,
     deleteTask,
     createTag,
+    pushToast,
   } = useAppStore();
 
   const metric = getMetricTerminology(currentUser.bandwidth.metricName);
 
   const [title, setTitle] = useState(existingTask?.title ?? prefill?.title ?? '');
   const [notes, setNotes] = useState(existingTask?.notes ?? prefill?.notes ?? '');
+  const [attachments, setAttachments] = useState<NoteAttachment[]>(existingTask?.attachments ?? []);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
   const [listId, setListId] = useState(
     existingTask?.listId ?? prefill?.listId ?? visibleLists[0]?.id ?? ''
   );
@@ -163,6 +170,51 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
     setRemNote('');
   };
 
+  const attachImageFiles = async (files: File[]) => {
+    const imageFiles = files.filter((f) => f.type.startsWith('image/'));
+    if (imageFiles.length === 0) return;
+    setUploadingImage(true);
+    try {
+      const added: NoteAttachment[] = [];
+      for (const file of imageFiles) {
+        const uploaded = await uploadNoteImage(file, household.id, currentUser.uid);
+        added.push({
+          id: `tatt-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          name: file.name || 'pasted-image.jpg',
+          dataUrl: uploaded.dataUrl,
+          storagePath: uploaded.storagePath,
+          mimeType: 'image/jpeg',
+          addedAt: new Date().toISOString(),
+        });
+      }
+      setAttachments((prev) => [...prev, ...added]);
+    } catch {
+      pushToast('Could not attach image');
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
+  const handleImageInput = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    await attachImageFiles(files);
+    e.target.value = '';
+  };
+
+  const handlePaste = async (e: React.ClipboardEvent) => {
+    const items = Array.from(e.clipboardData?.items || []);
+    const pastedFiles = items
+      .filter((item) => item.type.startsWith('image/'))
+      .map((item) => item.getAsFile())
+      .filter((f): f is File => Boolean(f));
+    if (pastedFiles.length > 0) {
+      e.preventDefault();
+      await attachImageFiles(pastedFiles);
+      pushToast(pastedFiles.length === 1 ? 'Pasted image attached to task' : `Pasted ${pastedFiles.length} images`);
+    }
+  };
+
   const handleQuickTagCreate = () => {
     if (!newTagName.trim()) return;
     const created = createTag(newTagName.trim(), newTagColor);
@@ -185,6 +237,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
     const basePayload: Partial<Task> & { title: string } = {
       title: title.trim(),
       notes,
+      attachments,
       listId,
       isPrivate,
       assigneeId: effectiveAssignees[0],
@@ -226,7 +279,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
 
   return (
     <div className="dialog-backdrop" onClick={onClose}>
-      <form className="dialog-surface" onClick={(e) => e.stopPropagation()} onSubmit={handleSave}>
+      <form className="dialog-surface" onClick={(e) => e.stopPropagation()} onSubmit={handleSave} onPaste={handlePaste}>
         <div className="dialog-header">
           <h2 style={{ fontSize: 18 }}>{existingTask ? 'Edit Task' : 'New Task'}</h2>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
@@ -254,11 +307,105 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
             <textarea
               className="m3-textarea"
               rows={2}
-              placeholder="Add details, links, or context…"
+              placeholder="Add details, links, or paste an image (Ctrl+V)…"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
             />
           </div>
+
+          {/* Task Images (Paste from clipboard or attach file) */}
+          <div className="m3-card" style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+              <div style={{ fontWeight: 700, fontSize: 13, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <Icon name="image" size={17} style={{ color: 'var(--md-primary)' }} />
+                Images ({attachments.length})
+              </div>
+              <label className="btn btn-outlined btn-sm" style={{ cursor: 'pointer', margin: 0 }}>
+                <Icon name="add_photo_alternate" size={15} />
+                {uploadingImage ? 'Processing…' : 'Attach Image'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  onChange={handleImageInput}
+                  style={{ display: 'none' }}
+                  disabled={uploadingImage}
+                />
+              </label>
+            </div>
+            {attachments.length === 0 ? (
+              <div style={{ fontSize: 11.5, color: 'var(--md-on-surface-variant)' }}>
+                Paste any copied image directly into this task or tap Attach Image.
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                {attachments.map((att) => (
+                  <div
+                    key={att.id}
+                    style={{
+                      position: 'relative',
+                      width: 78,
+                      height: 78,
+                      borderRadius: 10,
+                      overflow: 'hidden',
+                      border: '1px solid var(--md-outline-variant)',
+                    }}
+                  >
+                    <img
+                      src={att.dataUrl}
+                      alt={att.name}
+                      onClick={() => setLightboxSrc(att.dataUrl)}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover', cursor: 'pointer' }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        deleteNoteImageFromStorage(att.storagePath);
+                        setAttachments((prev) => prev.filter((a) => a.id !== att.id));
+                      }}
+                      title="Remove image"
+                      style={{
+                        position: 'absolute',
+                        top: 3,
+                        right: 3,
+                        width: 20,
+                        height: 20,
+                        borderRadius: '50%',
+                        border: 'none',
+                        background: 'rgba(0,0,0,0.65)',
+                        color: '#fff',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <Icon name="close" size={13} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {lightboxSrc && (
+            <div
+              className="dialog-backdrop"
+              style={{ zIndex: 999 }}
+              onClick={() => setLightboxSrc(null)}
+            >
+              <img
+                src={lightboxSrc}
+                alt="Attachment preview"
+                style={{
+                  maxWidth: '92vw',
+                  maxHeight: '86vh',
+                  borderRadius: 14,
+                  boxShadow: '0 12px 40px rgba(0,0,0,0.45)',
+                }}
+              />
+            </div>
+          )}
 
           {/* Gmail source banner if present */}
           {existingTask?.gmailSource && (

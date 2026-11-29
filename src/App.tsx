@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ActiveNavView, ComplexityLevel, Note, Task } from './types/models';
 import { AppStoreProvider, useAppStore } from './data/store';
 import { AppShell } from './components/AppShell';
@@ -16,6 +16,8 @@ import { TaskEditorDialog } from './components/TaskEditorDialog';
 import { NoteEditorDialog } from './components/NoteEditorDialog';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
 import { LoginScreen } from './components/LoginScreen';
+import { CelebrationBanner } from './components/CelebrationBanner';
+import { fireGoalConfetti } from './lib/confetti';
 import { formatFriendlyDate, getTodayString } from './lib/dateUtils';
 import { computeDailyBandwidthSummary, getEffectiveTaskBandwidth } from './lib/bandwidth';
 import {
@@ -55,6 +57,13 @@ const WorkspaceApp: React.FC = () => {
   const [quickEditNote, setQuickEditNote] = useState<Note | null>(null);
   const [quickCreateNoteOpen, setQuickCreateNoteOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [celebration, setCelebration] = useState<{ title: string; subtitle: string } | null>(null);
+  const prevTodayProgressRef = useRef<{
+    initialized: boolean;
+    usedPct: number;
+    todoCount: number;
+    completedCount: number;
+  }>({ initialized: false, usedPct: 0, todoCount: 0, completedCount: 0 });
 
   // Global Ctrl+K / Cmd+K shortcut for instant search
   useEffect(() => {
@@ -157,6 +166,64 @@ const WorkspaceApp: React.FC = () => {
         completed: t.status === 'done',
       })),
     });
+  }, [visibleTasks, calendarEvents, dailyOverrides, currentUser, authLoading, needsLogin]);
+
+  // Celebrate when completing daily Bandwidth goal or finishing all Today's tasks
+  useEffect(() => {
+    if (authLoading || needsLogin) return;
+    const today = getTodayString();
+    const myOverride = dailyOverrides.find((o) => o.uid === currentUser.uid && o.date === today);
+    const summary = computeDailyBandwidthSummary({
+      date: today,
+      uid: currentUser.uid,
+      tasks: visibleTasks,
+      calendarEvents,
+      settings: currentUser.bandwidth,
+      override: myOverride,
+    });
+
+    const prev = prevTodayProgressRef.current;
+    if (!prev.initialized) {
+      prevTodayProgressRef.current = {
+        initialized: true,
+        usedPct: summary.usedPct,
+        todoCount: summary.todoCount,
+        completedCount: summary.completedCount,
+      };
+      return;
+    }
+
+    const metricName = currentUser.bandwidth.metricName || 'Bandwidth';
+    const justHitCap =
+      summary.usedPct >= summary.capacityPct &&
+      prev.usedPct < summary.capacityPct &&
+      summary.completedCount > prev.completedCount;
+    const justClearedAllToday =
+      summary.todoCount === 0 &&
+      summary.completedCount > 0 &&
+      prev.todoCount > 0 &&
+      summary.completedCount > prev.completedCount;
+
+    if (justHitCap) {
+      fireGoalConfetti();
+      setCelebration({
+        title: `Daily ${metricName} Complete!`,
+        subtitle: `Great job — you completed ${summary.usedPct}% of your ${summary.capacityPct}% goal today.`,
+      });
+    } else if (justClearedAllToday) {
+      fireGoalConfetti();
+      setCelebration({
+        title: "All Today's Tasks Done!",
+        subtitle: `Awesome work wrapping up everything on your plate (${summary.usedPct}% ${metricName.toLowerCase()} completed).`,
+      });
+    }
+
+    prevTodayProgressRef.current = {
+      initialized: true,
+      usedPct: summary.usedPct,
+      todoCount: summary.todoCount,
+      completedCount: summary.completedCount,
+    };
   }, [visibleTasks, calendarEvents, dailyOverrides, currentUser, authLoading, needsLogin]);
 
   if (authLoading) {
@@ -281,6 +348,14 @@ const WorkspaceApp: React.FC = () => {
             setQuickEditNote(null);
             setQuickCreateNoteOpen(false);
           }}
+        />
+      )}
+
+      {celebration && (
+        <CelebrationBanner
+          title={celebration.title}
+          subtitle={celebration.subtitle}
+          onDismiss={() => setCelebration(null)}
         />
       )}
 

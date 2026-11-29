@@ -8,6 +8,7 @@ import {
 } from '../lib/bandwidth';
 import { formatDateTimeShort, formatDuration, formatFriendlyDate, formatTime12h, getTodayString } from '../lib/dateUtils';
 import { formatRecurrenceSummary } from '../lib/recurrence';
+import { fireMiniConfetti } from '../lib/confetti';
 import { Icon } from './Icon';
 
 interface TaskCardProps {
@@ -40,6 +41,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
   const [editingActual, setEditingActual] = useState(false);
   const [actualDraft, setActualDraft] = useState('');
   const [showSubtasks, setShowSubtasks] = useState(false);
+  const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
 
   const isDone = task.status === 'done';
   const plannedPct = getEffectiveTaskBandwidth(task, currentUser.bandwidth);
@@ -74,7 +76,12 @@ export const TaskCard: React.FC<TaskCardProps> = ({
       <button
         type="button"
         className={`task-check-btn ${isDone ? 'checked' : ''}`}
-        onClick={() => toggleTaskComplete(task.id)}
+        onClick={(e) => {
+          if (!isDone) {
+            fireMiniConfetti(e.clientX, e.clientY);
+          }
+          toggleTaskComplete(task.id);
+        }}
         aria-label={isDone ? 'Mark as incomplete' : 'Mark as complete'}
       >
         {isDone && <Icon name="check" size={15} />}
@@ -227,6 +234,53 @@ export const TaskCard: React.FC<TaskCardProps> = ({
             </span>
           ))}
         </div>
+
+        {task.attachments && task.attachments.length > 0 && (
+          <div
+            style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {task.attachments.map((att) => (
+              <img
+                key={att.id}
+                src={att.dataUrl}
+                alt={att.name}
+                onClick={() => setLightboxSrc(att.dataUrl)}
+                style={{
+                  width: 64,
+                  height: 64,
+                  objectFit: 'cover',
+                  borderRadius: 10,
+                  border: '1px solid var(--md-outline-variant)',
+                  cursor: 'pointer',
+                }}
+                title="Tap to view image"
+              />
+            ))}
+          </div>
+        )}
+
+        {lightboxSrc && (
+          <div
+            className="dialog-backdrop"
+            style={{ zIndex: 999 }}
+            onClick={(e) => {
+              e.stopPropagation();
+              setLightboxSrc(null);
+            }}
+          >
+            <img
+              src={lightboxSrc}
+              alt="Task attachment"
+              style={{
+                maxWidth: '92vw',
+                maxHeight: '86vh',
+                borderRadius: 14,
+                boxShadow: '0 12px 40px rgba(0,0,0,0.45)',
+              }}
+            />
+          </div>
+        )}
 
         {/* Subtasks progress & expandable inline checklist */}
         {totalSubtasks > 0 && (

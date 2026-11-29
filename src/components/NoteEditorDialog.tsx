@@ -75,18 +75,17 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({ existingNote
     setNewCheckItem('');
   };
 
-  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
-    if (files.length === 0) return;
+  const attachImageFiles = async (files: File[]) => {
+    const imageFiles = files.filter((f) => f.type.startsWith('image/'));
+    if (imageFiles.length === 0) return;
     setUploading(true);
     try {
       const added: NoteAttachment[] = [];
-      for (const file of files) {
-        if (!file.type.startsWith('image/')) continue;
+      for (const file of imageFiles) {
         const uploaded = await uploadNoteImage(file, household.id, currentUser.uid);
         added.push({
           id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-          name: file.name,
+          name: file.name || 'pasted-image.jpg',
           dataUrl: uploaded.dataUrl,
           storagePath: uploaded.storagePath,
           mimeType: 'image/jpeg',
@@ -98,7 +97,26 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({ existingNote
       pushToast('Could not upload one of the selected images');
     } finally {
       setUploading(false);
-      e.target.value = '';
+    }
+  };
+
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    await attachImageFiles(files);
+    e.target.value = '';
+  };
+
+  const handlePaste = async (e: React.ClipboardEvent) => {
+    const items = Array.from(e.clipboardData?.items || []);
+    const pastedFiles = items
+      .filter((item) => item.type.startsWith('image/'))
+      .map((item) => item.getAsFile())
+      .filter((f): f is File => Boolean(f));
+    if (pastedFiles.length > 0) {
+      e.preventDefault();
+      await attachImageFiles(pastedFiles);
+      pushToast(pastedFiles.length === 1 ? 'Pasted image attached' : `Pasted ${pastedFiles.length} images`);
     }
   };
 
@@ -154,7 +172,7 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({ existingNote
 
   return (
     <div className="dialog-backdrop" onClick={onClose}>
-      <form className="dialog-surface" onClick={(e) => e.stopPropagation()} onSubmit={handleSave}>
+      <form className="dialog-surface" onClick={(e) => e.stopPropagation()} onSubmit={handleSave} onPaste={handlePaste}>
         <div className="dialog-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <h2 style={{ fontSize: 18 }}>{existingNote ? 'Edit Note' : 'New Note'}</h2>

@@ -1003,6 +1003,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         watcherUids: input.watcherUids,
         title: input.title.trim(),
         notes: input.notes || '',
+        attachments: input.attachments || [],
         tagIds: input.tagIds || [],
         subtasks: input.subtasks || [],
         status: input.status || 'todo',
@@ -1342,6 +1343,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const created = createTask({
         title: note.title,
         notes: combinedNotes,
+        attachments: note.attachments || [],
         isPrivate: note.isPrivate,
         tagIds: note.tagIds,
         subtasks: note.checklist.map((c) => ({

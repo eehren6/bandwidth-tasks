@@ -56,6 +56,7 @@ export interface Task {
   watcherUids?: string[];
   title: string;
   notes: string;
+  attachments?: NoteAttachment[];
   tagIds: string[];
   subtasks: Subtask[];
   status: 'todo' | 'done';
