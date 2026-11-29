@@ -288,6 +288,25 @@ public class BandwidthBridgePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void openExternalUrl(PluginCall call) {
+        String url = call.getString("url", "");
+        if (url == null || url.isEmpty()) {
+            call.reject("Missing URL");
+            return;
+        }
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            JSObject res = new JSObject();
+            res.put("ok", true);
+            call.resolve(res);
+        } catch (Exception e) {
+            call.reject("Could not open URL: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
     public void getNativeSettings(PluginCall call) {
         Context ctx = getContext();
         SharedPreferences prefs = ctx.getSharedPreferences(

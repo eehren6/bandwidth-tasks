@@ -28,6 +28,7 @@ interface BandwidthBridgePlugin {
   downloadAndInstallUpdate(options: {
     url: string;
   }): Promise<{ ok: boolean; needsPermission?: boolean }>;
+  openExternalUrl(options: { url: string }): Promise<{ ok: boolean }>;
   getNativeSettings(): Promise<NativeAndroidSettings>;
   consumeQuickAction(): Promise<{ action: string | null }>;
   addListener(
@@ -71,6 +72,19 @@ export async function downloadAndInstallAndroidUpdate(
 ): Promise<{ ok: boolean; needsPermission?: boolean }> {
   if (!isNativeAndroid()) return { ok: false };
   return await BandwidthBridge.downloadAndInstallUpdate({ url });
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  if (!url) return;
+  if (isNativeAndroid()) {
+    try {
+      await BandwidthBridge.openExternalUrl({ url });
+      return;
+    } catch {
+      // Fallback below
+    }
+  }
+  window.open(url, '_blank', 'noopener,noreferrer');
 }
 
 export async function getAndroidNativeSettings(): Promise<NativeAndroidSettings> {

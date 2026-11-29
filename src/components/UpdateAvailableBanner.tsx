@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { AvailableUpdate } from '../lib/updater';
-import { downloadAndInstallAndroidUpdate } from '../lib/androidBridge';
+import { downloadAndInstallAndroidUpdate, openExternalUrl } from '../lib/androidBridge';
 import { Icon } from './Icon';
 
 interface UpdateAvailableBannerProps {
@@ -44,20 +44,20 @@ export const UpdateAvailableBanner: React.FC<UpdateAvailableBannerProps> = ({
       aria-live="polite"
       style={{
         position: 'fixed',
-        top: 14,
+        top: 'calc(env(safe-area-inset-top, 24px) + 64px)',
         left: '50%',
         transform: 'translateX(-50%)',
         zIndex: 125,
-        width: 'min(94vw, 480px)',
-        padding: '12px 14px',
-        borderRadius: 16,
-        background: 'var(--md-surface-container-high)',
+        width: 'min(92vw, 460px)',
+        padding: '13px 15px',
+        borderRadius: 18,
+        background: 'var(--md-surface-container-lowest)',
         color: 'var(--md-on-surface)',
         border: '1.5px solid var(--md-primary)',
-        boxShadow: '0 10px 28px rgba(0,0,0,0.24)',
+        boxShadow: '0 12px 32px rgba(0,0,0,0.22)',
         display: 'flex',
         flexDirection: 'column',
-        gap: 8,
+        gap: 10,
         animation: 'celebrationPop 0.3s cubic-bezier(0.22, 1, 0.36, 1)',
       }}
     >
@@ -125,10 +125,9 @@ export const UpdateAvailableBanner: React.FC<UpdateAvailableBannerProps> = ({
           borderTop: '1px solid var(--md-outline-variant)',
         }}
       >
-        <a
-          href={update.changelogUrl}
-          target="_blank"
-          rel="noreferrer"
+        <button
+          type="button"
+          onClick={() => openExternalUrl(update.changelogUrl)}
           style={{
             display: 'inline-flex',
             alignItems: 'center',
@@ -136,12 +135,15 @@ export const UpdateAvailableBanner: React.FC<UpdateAvailableBannerProps> = ({
             fontSize: 12.5,
             fontWeight: 600,
             color: 'var(--md-primary)',
-            textDecoration: 'none',
+            background: 'transparent',
+            border: 'none',
+            padding: '4px 2px',
+            cursor: 'pointer',
           }}
         >
           View full change list
           <Icon name="open_in_new" size={14} />
-        </a>
+        </button>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <button type="button" className="btn btn-text btn-sm" onClick={onDismiss}>
