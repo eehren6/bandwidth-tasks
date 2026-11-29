@@ -17,9 +17,12 @@
 - Always strip `undefined` properties before `setDoc` / `updateDoc` (Firestore rejects `undefined`).
 - Keep Firestore `onSnapshot` queries statically provable by `firestore.rules` (split shared, owner, and assignee queries and merge by ID).
 - Never initialize live Firebase mode with demo seed accounts on refresh; wait cleanly for `onAuthStateChanged` with a fallback timeout and `try/catch` around profile load.
+- **Spark-plan Storage timeout**: Always wrap Firebase Storage uploads (`uploadString` / `uploadBytes`) in a short timeout (~3.5s) before falling back to compressed inline data URLs — Firebase SDK retries unprovisioned Spark buckets for minutes and hangs UI upload states.
 
 ## Android App & GitHub Actions CI
 - Capacitor Android project is committed at `android/` (`app.bandwidth.tasks`, Gradle 8.14.3, AGP 8.13.0, compileSdk 36, requires Java 21).
 - Native Android features are implemented in Java under `android/app/src/main/java/app/bandwidth/tasks/` (`BandwidthWidgetProvider`, `QuickAddNotificationHelper`, `BandwidthBridgePlugin`, `MainActivity`) and bridged via `src/lib/androidBridge.ts`.
 - Keep `.github/workflows/build-android-apk.yml` on Node 24-native action majors (`actions/checkout@v7`, `actions/setup-node@v7`, `actions/setup-java@v6`, `actions/upload-artifact@v7`) to avoid deprecation warnings.
 - Because the GitHub mobile app does not display Actions **Artifacts**, publish downloadable APKs via **GitHub Pre-releases** (`gh release create ... --prerelease`) for 1-tap phone installs.
+- **Native Android Google Sign-In required**: Never rely on Firebase Web `signInWithPopup` / `signInWithRedirect` inside Capacitor Android WebView (`https://localhost` loses `sessionStorage` on browser handoff). Always use `@capacitor-firebase/authentication` + `signInWithCredential` on Android (`isNativeAndroid()`), backed by `google-services.json` and a deterministic signing keystore restored from GitHub Secrets (`ANDROID_GOOGLE_SERVICES_JSON_B64`, `ANDROID_DEBUG_KEYSTORE_B64`) whose SHA-1/SHA-256 are registered on Firebase Android app `1:769721903842:android:a48af34f1c6ab4fed94cbb`.
+- **Explicit native-vs-browser test scope**: Browser UI tests in Preview Mode validate layout, responsiveness, and client logic only — before cutting an APK release, explicitly verify native-only paths (native Google Sign-In config, `google-services.json`, deterministic signing key, and `BandwidthBridge` plugin registration).
