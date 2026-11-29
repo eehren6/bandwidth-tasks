@@ -78,7 +78,10 @@ export const TaskCard: React.FC<TaskCardProps> = ({
         className={`task-check-btn ${isDone ? 'checked' : ''}`}
         onClick={(e) => {
           if (!isDone) {
-            fireMiniConfetti(e.clientX, e.clientY);
+            const rect = e.currentTarget.getBoundingClientRect();
+            const cx = rect.width > 0 ? rect.left + rect.width / 2 : e.clientX;
+            const cy = rect.height > 0 ? rect.top + rect.height / 2 : e.clientY;
+            fireMiniConfetti(cx, cy);
           }
           toggleTaskComplete(task.id);
         }}

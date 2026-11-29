@@ -36,6 +36,7 @@ export const CelebrationBanner: React.FC<CelebrationBannerProps> = ({
         display: 'flex',
         alignItems: 'center',
         gap: 12,
+        animation: 'celebrationPop 0.35s cubic-bezier(0.22, 1, 0.36, 1)',
       }}
     >
       <div
