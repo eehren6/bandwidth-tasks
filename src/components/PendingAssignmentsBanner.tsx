@@ -14,28 +14,33 @@ export const PendingAssignmentsBanner: React.FC<PendingAssignmentsBannerProps> =
     currentUser,
     allMembers,
     pendingAssignedTasks,
+    declinedAssignedTasks,
     acceptAssignedTask,
     declineAssignedTask,
+    reclaimDeclinedTask,
+    deleteTask,
   } = useAppStore();
 
   const [decliningId, setDecliningId] = useState<string | null>(null);
   const [declineReason, setDeclineReason] = useState('');
   const [watcherByTaskId, setWatcherByTaskId] = useState<Record<string, boolean>>({});
 
-  if (pendingAssignedTasks.length === 0) return null;
+  if (pendingAssignedTasks.length === 0 && declinedAssignedTasks.length === 0) return null;
 
   return (
-    <section
-      className="m3-card elevated"
-      style={{
-        borderColor: 'var(--md-primary)',
-        background: 'var(--md-primary-container)',
-        color: 'var(--md-on-primary-container)',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 10,
-      }}
-    >
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {pendingAssignedTasks.length > 0 && (
+        <section
+          className="m3-card elevated"
+          style={{
+            borderColor: 'var(--md-primary)',
+            background: 'var(--md-primary-container)',
+            color: 'var(--md-on-primary-container)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+          }}
+        >
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 14.5 }}>
           <Icon name="assignment_ind" size={20} filled />
@@ -173,5 +178,106 @@ export const PendingAssignmentsBanner: React.FC<PendingAssignmentsBannerProps> =
         })}
       </div>
     </section>
+      )}
+
+      {declinedAssignedTasks.length > 0 && (
+        <section
+          className="m3-card elevated"
+          style={{
+            borderColor: 'var(--md-error)',
+            background: 'var(--md-error-container)',
+            color: 'var(--md-on-error-container)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 14.5 }}>
+              <Icon name="person_off" size={20} />
+              <span>
+                Declined {declinedAssignedTasks.length === 1 ? 'Assignment' : `Assignments (${declinedAssignedTasks.length})`}
+              </span>
+            </div>
+            <span style={{ fontSize: 12, opacity: 0.9 }}>Returned to you — decide what to do next</span>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {declinedAssignedTasks.map((task) => {
+              const decliner = allMembers.find((m) => m.uid === task.declinedByUid);
+              const pct = getEffectiveTaskBandwidth(task, currentUser.bandwidth);
+              return (
+                <div
+                  key={task.id}
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 14,
+                    background: 'var(--md-surface-container-lowest)',
+                    color: 'var(--md-on-surface)',
+                    border: '1px solid var(--md-outline-variant)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 700, fontSize: 14 }}>{task.title}</div>
+                    <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)', marginTop: 2 }}>
+                      Declined by <strong>{decliner?.displayName || 'teammate'}</strong>
+                      {task.scheduledDate ? ` · ${formatFriendlyDate(task.scheduledDate)}` : ''} ·{' '}
+                      <strong>{pct}%</strong>
+                    </div>
+                    {task.declineReason && (
+                      <div
+                        style={{
+                          fontSize: 12.5,
+                          marginTop: 5,
+                          padding: '5px 9px',
+                          borderRadius: 8,
+                          background: 'var(--md-surface-container)',
+                          color: 'var(--md-on-surface)',
+                          fontStyle: 'italic',
+                        }}
+                      >
+                        "{task.declineReason}"
+                      </div>
+                    )}
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-filled btn-sm"
+                      onClick={() => reclaimDeclinedTask(task.id)}
+                    >
+                      <Icon name="person_check" size={15} />
+                      Take It Myself
+                    </button>
+                    {onEditTask && (
+                      <button
+                        type="button"
+                        className="btn btn-outlined btn-sm"
+                        onClick={() => onEditTask(task)}
+                      >
+                        <Icon name="edit" size={15} />
+                        Reassign / Edit
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-danger-text btn-sm"
+                      onClick={() => deleteTask(task.id)}
+                    >
+                      <Icon name="delete" size={15} />
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+    </div>
   );
 };

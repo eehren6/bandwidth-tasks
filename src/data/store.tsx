@@ -84,6 +84,8 @@ interface AppStoreContextValue {
   visibleTasks: Task[];
   /** Incoming tasks assigned to currentUser awaiting Accept / Decline */
   pendingAssignedTasks: Task[];
+  /** Tasks currentUser assigned to someone else that were declined and returned */
+  declinedAssignedTasks: Task[];
   /** Filtered to hide other members' private notes */
   visibleNotes: Note[];
   tags: Tag[];
@@ -113,6 +115,7 @@ interface AppStoreContextValue {
   setTaskActualBandwidth: (taskId: string, actualPct: number | null) => void;
   acceptAssignedTask: (taskId: string, keepAssignerAsWatcher?: boolean) => void;
   declineAssignedTask: (taskId: string, reason?: string) => void;
+  reclaimDeclinedTask: (taskId: string) => void;
 
   // Notes CRUD
   createNote: (input: Partial<Note> & { title: string }) => Note;
@@ -643,6 +646,15 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     );
   }, [visibleTasks, currentUser.uid]);
 
+  const declinedAssignedTasks = useMemo(() => {
+    return visibleTasks.filter(
+      (t) =>
+        t.status === 'todo' &&
+        t.assigneeId === currentUser.uid &&
+        t.assignmentStatus === 'declined'
+    );
+  }, [visibleTasks, currentUser.uid]);
+
   // Notify user automatically when a new task is assigned to them
   const notifiedIdsRef = useRef<Set<string>>(new Set());
   const hasInitializedRef = useRef<boolean>(false);
@@ -1029,7 +1041,9 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         const tasks = prev.tasks.map((t) => {
           if (t.id !== taskId) return t;
           const nextAssignee = patch.assigneeId ?? t.assigneeId;
+          const isDeclineAction = patch.assignmentStatus === 'declined';
           const reassignedToOther =
+            !isDeclineAction &&
             patch.assigneeId !== undefined &&
             patch.assigneeId !== t.assigneeId &&
             patch.assigneeId !== currentUser.uid;
@@ -1038,10 +1052,11 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 isPrivate: false,
                 assignmentStatus: 'pending',
                 assignedByUid: currentUser.uid,
+                declinedByUid: null,
                 declineReason: null,
               }
             : nextAssignee === currentUser.uid && patch.assigneeId === currentUser.uid && t.assignmentStatus === 'declined'
-            ? { assignmentStatus: 'accepted', declineReason: null }
+            ? { assignmentStatus: 'accepted', declineReason: null, declinedByUid: null }
             : {};
 
           const updated: Task = { ...t, ...patch, ...assignmentPatch, updatedAt: now };
@@ -1099,6 +1114,18 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       pushToast(`Declined task and returned it to ${sender?.displayName || 'sender'}`);
     },
     [snapshot.tasks, snapshot.users, currentUser.displayName, updateTask, pushToast]
+  );
+
+  const reclaimDeclinedTask = useCallback(
+    (taskId: string) => {
+      updateTask(taskId, {
+        assignmentStatus: 'accepted',
+        declineReason: null,
+        declinedByUid: null,
+      });
+      pushToast('Added task back to your schedule');
+    },
+    [updateTask, pushToast]
   );
 
   const deleteTask = useCallback(
@@ -1666,6 +1693,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     visibleLists,
     visibleTasks,
     pendingAssignedTasks,
+    declinedAssignedTasks,
     visibleNotes,
     tags: snapshot.tags,
     calendarEvents: snapshot.calendarEvents,
@@ -1690,6 +1718,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setTaskActualBandwidth,
     acceptAssignedTask,
     declineAssignedTask,
+    reclaimDeclinedTask,
     createNote,
     updateNote,
     deleteNote,
