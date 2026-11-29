@@ -77,7 +77,8 @@ jobs:
         run: |
           cp android/app/build/outputs/apk/debug/app-debug.apk bandwidth-latest-debug.apk
           COMMIT_MSG=$(git log -1 --pretty=%s)
-          NOTES="Auto-built from commit ${GITHUB_SHA::7}: ${COMMIT_MSG}"
+          RECENT_CHANGES=$(git log -n 5 --pretty=format:"- %s (%h)")
+          NOTES=$(printf "Auto-built from commit %s: %s\n\n### Recent Changes\n%s" "${GITHUB_SHA::7}" "$COMMIT_MSG" "$RECENT_CHANGES")
           if gh release view android-latest >/dev/null 2>&1; then
             gh release upload android-latest bandwidth-latest-debug.apk --clobber
             gh release edit android-latest --notes "$NOTES"

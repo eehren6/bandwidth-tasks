@@ -257,6 +257,7 @@ const WorkspaceApp: React.FC = () => {
               commitSha: '',
               summary: 'A fresh version of Bandwidth is ready to load.',
               downloadUrl: '',
+              changelogUrl: 'https://github.com/eehren6/bandwidth-tasks/commits/main',
             });
           }
         };

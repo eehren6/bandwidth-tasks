@@ -5,6 +5,7 @@ export interface AvailableUpdate {
   commitSha: string;
   summary: string;
   downloadUrl: string;
+  changelogUrl: string;
   updatedAt?: string;
 }
 
@@ -12,6 +13,8 @@ const RELEASE_API_URL =
   'https://api.github.com/repos/eehren6/bandwidth-tasks/releases/tags/android-latest';
 const FALLBACK_APK_URL =
   'https://github.com/eehren6/bandwidth-tasks/releases/download/android-latest/bandwidth-latest-debug.apk';
+const FALLBACK_CHANGELOG_URL =
+  'https://github.com/eehren6/bandwidth-tasks/commits/main';
 
 export function getCurrentBuildId(): string {
   return typeof __APP_BUILD_ID__ !== 'undefined' ? __APP_BUILD_ID__ : 'local';
@@ -36,16 +39,19 @@ export async function checkForAndroidUpdate(): Promise<AvailableUpdate | null> {
     if (!resp.ok) return null;
     const data = (await resp.json()) as {
       body?: string;
+      html_url?: string;
       published_at?: string;
       assets?: Array<{ name?: string; browser_download_url?: string; updated_at?: string }>;
     };
 
     const body = data.body || '';
-    const match = body.match(/commit\s+([0-9a-f]{7,40}):\s*(.+)/i);
+    const firstLine = body.split(/\r?\n/)[0] || '';
+    const match = firstLine.match(/commit\s+([0-9a-f]{7,40}):\s*(.+)/i);
     const remoteSha = match?.[1]?.slice(0, 7) || '';
     const summary = match?.[2]?.trim() || 'New Android preview build available';
     const apkAsset = data.assets?.find((a) => a.name?.endsWith('.apk'));
     const downloadUrl = apkAsset?.browser_download_url || FALLBACK_APK_URL;
+    const changelogUrl = data.html_url || FALLBACK_CHANGELOG_URL;
     const updatedAt = apkAsset?.updated_at || data.published_at || '';
 
     const currentSha = getCurrentBuildId();
@@ -59,6 +65,7 @@ export async function checkForAndroidUpdate(): Promise<AvailableUpdate | null> {
           commitSha: remoteSha,
           summary,
           downloadUrl,
+          changelogUrl,
           updatedAt,
         };
       }
@@ -75,6 +82,7 @@ export async function checkForAndroidUpdate(): Promise<AvailableUpdate | null> {
           commitSha: remoteSha || 'latest',
           summary,
           downloadUrl,
+          changelogUrl,
           updatedAt,
         };
       }

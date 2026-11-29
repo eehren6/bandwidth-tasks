@@ -48,77 +48,120 @@ export const UpdateAvailableBanner: React.FC<UpdateAvailableBannerProps> = ({
         left: '50%',
         transform: 'translateX(-50%)',
         zIndex: 125,
-        width: 'min(94vw, 460px)',
-        padding: '11px 14px',
+        width: 'min(94vw, 480px)',
+        padding: '12px 14px',
         borderRadius: 16,
         background: 'var(--md-surface-container-high)',
         color: 'var(--md-on-surface)',
         border: '1.5px solid var(--md-primary)',
-        boxShadow: '0 8px 26px rgba(0,0,0,0.22)',
+        boxShadow: '0 10px 28px rgba(0,0,0,0.24)',
         display: 'flex',
-        alignItems: 'center',
-        gap: 10,
+        flexDirection: 'column',
+        gap: 8,
         animation: 'celebrationPop 0.3s cubic-bezier(0.22, 1, 0.36, 1)',
       }}
     >
-      <div
-        style={{
-          width: 34,
-          height: 34,
-          borderRadius: 10,
-          background: 'var(--md-primary-container)',
-          color: 'var(--md-on-primary-container)',
-          display: 'inline-flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          flexShrink: 0,
-        }}
-      >
-        <Icon name="system_update" size={20} />
-      </div>
-
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontWeight: 700, fontSize: 13.5, lineHeight: 1.2 }}>
-          Update Available {update.commitSha ? `(${update.commitSha})` : ''}
-        </div>
+      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
         <div
           style={{
-            fontSize: 12,
-            color: 'var(--md-on-surface-variant)',
-            marginTop: 2,
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
+            width: 34,
+            height: 34,
+            borderRadius: 10,
+            background: 'var(--md-primary-container)',
+            color: 'var(--md-on-primary-container)',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            flexShrink: 0,
+            marginTop: 1,
           }}
-          title={update.summary}
         >
-          {update.summary}
+          <Icon name="system_update" size={20} />
         </div>
-      </div>
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-        <button
-          type="button"
-          className="btn btn-filled btn-sm"
-          disabled={downloading}
-          onClick={handleInstall}
-          style={{ whiteSpace: 'nowrap' }}
-        >
-          {downloading
-            ? 'Downloading…'
-            : update.platform === 'web'
-            ? 'Reload'
-            : 'Install'}
-        </button>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <span style={{ fontWeight: 700, fontSize: 14 }}>New Update Available</span>
+            {update.commitSha && (
+              <span
+                className="meta-badge"
+                style={{ fontSize: 11, padding: '1px 7px', fontFamily: 'monospace' }}
+              >
+                {update.commitSha}
+              </span>
+            )}
+          </div>
+          <div
+            style={{
+              fontSize: 12.5,
+              color: 'var(--md-on-surface-variant)',
+              marginTop: 3,
+              lineHeight: 1.35,
+            }}
+          >
+            {update.summary}
+          </div>
+        </div>
+
         <button
           type="button"
           className="icon-btn"
-          style={{ width: 28, height: 28 }}
+          style={{ width: 28, height: 28, flexShrink: 0 }}
           onClick={onDismiss}
           aria-label="Dismiss update"
         >
           <Icon name="close" size={16} />
         </button>
+      </div>
+
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 10,
+          flexWrap: 'wrap',
+          paddingTop: 4,
+          borderTop: '1px solid var(--md-outline-variant)',
+        }}
+      >
+        <a
+          href={update.changelogUrl}
+          target="_blank"
+          rel="noreferrer"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 4,
+            fontSize: 12.5,
+            fontWeight: 600,
+            color: 'var(--md-primary)',
+            textDecoration: 'none',
+          }}
+        >
+          View full change list
+          <Icon name="open_in_new" size={14} />
+        </a>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <button type="button" className="btn btn-text btn-sm" onClick={onDismiss}>
+            Later
+          </button>
+          <button
+            type="button"
+            className="btn btn-filled btn-sm"
+            disabled={downloading}
+            onClick={handleInstall}
+            style={{ whiteSpace: 'nowrap' }}
+          >
+            <Icon name={update.platform === 'web' ? 'refresh' : 'download'} size={15} />
+            {downloading
+              ? 'Downloading…'
+              : update.platform === 'web'
+              ? 'Reload Now'
+              : 'Download & Install'}
+          </button>
+        </div>
       </div>
     </div>
   );
