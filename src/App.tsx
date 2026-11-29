@@ -17,6 +17,13 @@ import { NoteEditorDialog } from './components/NoteEditorDialog';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
 import { LoginScreen } from './components/LoginScreen';
 import { formatFriendlyDate, getTodayString } from './lib/dateUtils';
+import { computeDailyBandwidthSummary, getEffectiveTaskBandwidth } from './lib/bandwidth';
+import {
+  consumeAndroidQuickAction,
+  isNativeAndroid,
+  listenAndroidQuickActions,
+  syncAndroidWidget,
+} from './lib/androidBridge';
 
 interface EditorState {
   open: boolean;
@@ -33,10 +40,19 @@ interface EditorState {
 }
 
 const WorkspaceApp: React.FC = () => {
-  const { visibleLists, authLoading, needsLogin } = useAppStore();
+  const {
+    visibleLists,
+    visibleTasks,
+    calendarEvents,
+    dailyOverrides,
+    currentUser,
+    authLoading,
+    needsLogin,
+  } = useAppStore();
   const [activeView, setActiveView] = useState<ActiveNavView>({ type: 'today' });
   const [editor, setEditor] = useState<EditorState>({ open: false });
   const [quickEditNote, setQuickEditNote] = useState<Note | null>(null);
+  const [quickCreateNoteOpen, setQuickCreateNoteOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
 
   // Global Ctrl+K / Cmd+K shortcut for instant search
@@ -71,6 +87,76 @@ const WorkspaceApp: React.FC = () => {
       window.history.replaceState({}, '', '/');
     }
   }, []);
+
+  // Native Android Widget + Hanging Quick-Add Notification integration
+  useEffect(() => {
+    if (!isNativeAndroid()) return;
+    const handleAction = (action: string) => {
+      if (action === 'new_task') {
+        setEditor({
+          open: true,
+          existingTask: null,
+          prefill: { scheduledDate: getTodayString() },
+        });
+      } else if (action === 'new_note') {
+        setActiveView({ type: 'notes' });
+        setQuickCreateNoteOpen(true);
+      }
+    };
+    consumeAndroidQuickAction().then((pending) => {
+      if (pending) handleAction(pending);
+    });
+    let cleanup: (() => void) | null = null;
+    listenAndroidQuickActions(handleAction).then((unsub) => {
+      cleanup = unsub;
+    });
+    return () => {
+      if (cleanup) cleanup();
+    };
+  }, []);
+
+  // Keep native Android home-screen widget in sync with Today's tasks & Bandwidth
+  useEffect(() => {
+    if (!isNativeAndroid() || authLoading || needsLogin) return;
+    const today = getTodayString();
+    const myTodayTasks = visibleTasks
+      .filter(
+        (t) =>
+          t.assigneeId === currentUser.uid &&
+          t.scheduledDate === today &&
+          t.assignmentStatus !== 'pending' &&
+          t.assignmentStatus !== 'declined'
+      )
+      .sort((a, b) => (a.status === b.status ? 0 : a.status === 'todo' ? -1 : 1));
+
+    const myOverride = dailyOverrides.find((o) => o.uid === currentUser.uid && o.date === today);
+    const summary = computeDailyBandwidthSummary({
+      date: today,
+      uid: currentUser.uid,
+      tasks: visibleTasks,
+      calendarEvents,
+      settings: currentUser.bandwidth,
+      override: myOverride,
+    });
+
+    const isDark =
+      currentUser.theme.mode === 'dark' ||
+      (currentUser.theme.mode === 'system' &&
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-color-scheme: dark)').matches);
+
+    syncAndroidWidget({
+      metricLabel: currentUser.bandwidth.metricName || 'Bandwidth',
+      usedPercent: summary.totalExpectedPct,
+      capacityPercent: summary.capacityPct,
+      darkMode: isDark,
+      tasks: myTodayTasks.slice(0, 5).map((t) => ({
+        title: t.title,
+        bandwidth: getEffectiveTaskBandwidth(t, currentUser.bandwidth),
+        completed: t.status === 'done',
+      })),
+    });
+  }, [visibleTasks, calendarEvents, dailyOverrides, currentUser, authLoading, needsLogin]);
 
   if (authLoading) {
     return (
@@ -186,10 +272,13 @@ const WorkspaceApp: React.FC = () => {
         />
       )}
 
-      {quickEditNote && (
+      {(quickEditNote || quickCreateNoteOpen) && (
         <NoteEditorDialog
           existingNote={quickEditNote}
-          onClose={() => setQuickEditNote(null)}
+          onClose={() => {
+            setQuickEditNote(null);
+            setQuickCreateNoteOpen(false);
+          }}
         />
       )}
 

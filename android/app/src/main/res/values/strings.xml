@@ -1,0 +1,8 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Bandwidth</string>
+    <string name="title_activity_main">Bandwidth</string>
+    <string name="package_name">app.bandwidth.tasks</string>
+    <string name="custom_url_scheme">app.bandwidth.tasks</string>
+    <string name="widget_description">Today\'s tasks and daily Bandwidth bar with adjustable transparency.</string>
+</resources>

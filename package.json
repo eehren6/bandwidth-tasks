@@ -12,6 +12,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/cli": "^8.6.3",
+    "@capacitor/core": "^8.6.3",
     "@material/material-color-utilities": "^0.3.0",
     "date-fns": "^4.1.0",
     "firebase": "^11.4.0",

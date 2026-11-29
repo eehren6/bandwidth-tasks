@@ -1,9 +1,15 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ComplexityLevel, MAX_WORKSPACE_MEMBERS } from '../types/models';
 import { useAppStore } from '../data/store';
 import { MATERIAL_YOU_PRESETS } from '../lib/theme';
 import { COMPLEXITY_META } from '../lib/bandwidth';
 import { parseTickTickCsv } from '../lib/ticktickImport';
+import {
+  getAndroidNativeSettings,
+  isNativeAndroid,
+  setAndroidQuickAddNotification,
+  syncAndroidWidget,
+} from '../lib/androidBridge';
 import { Icon } from './Icon';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -34,6 +40,40 @@ export const SettingsView: React.FC = () => {
   const [joinCode, setJoinCode] = useState('');
   const [newMemberName, setNewMemberName] = useState('');
   const [newMemberEmail, setNewMemberEmail] = useState('');
+
+  // Native Android Widget & Persistent Quick-Add Notification controls
+  const nativeAndroid = isNativeAndroid();
+  const [widgetAlpha, setWidgetAlpha] = useState<number>(88);
+  const [quickAddNotif, setQuickAddNotif] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!nativeAndroid) return;
+    getAndroidNativeSettings().then((s) => {
+      setWidgetAlpha(s.widgetAlpha);
+      setQuickAddNotif(s.quickAddNotificationEnabled);
+    });
+  }, [nativeAndroid]);
+
+  const handleWidgetAlphaChange = (val: number) => {
+    const clamped = Math.max(25, Math.min(100, val));
+    setWidgetAlpha(clamped);
+    syncAndroidWidget({ alphaPercent: clamped });
+  };
+
+  const handleToggleQuickAddNotif = async () => {
+    const next = !quickAddNotif;
+    try {
+      const enabled = await setAndroidQuickAddNotification(next);
+      setQuickAddNotif(enabled);
+      pushToast(
+        enabled
+          ? 'Persistent Quick-Add bar pinned to your notification shade'
+          : 'Persistent Quick-Add notification removed'
+      );
+    } catch {
+      pushToast('Please allow Notifications permission to pin the Quick-Add bar');
+    }
+  };
 
   // TickTick CSV import state
   const [tickTickCsvText, setTickTickCsvText] = useState<string>('');
@@ -685,6 +725,62 @@ export const SettingsView: React.FC = () => {
             </button>
           </form>
         )}
+
+        {/* Native Android Home-Screen Widget & Persistent Quick-Add Notification */}
+        <div className="m3-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ fontWeight: 700, fontSize: 14, display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Icon name="widgets" size={18} style={{ color: 'var(--md-primary)' }} />
+            Android Home-Screen Widget &amp; Quick-Add Bar
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
+              <span>Widget Background Opacity</span>
+              <strong>{widgetAlpha}%</strong>
+            </div>
+            <input
+              type="range"
+              min={25}
+              max={100}
+              step={1}
+              value={widgetAlpha}
+              disabled={!nativeAndroid}
+              onChange={(e) => handleWidgetAlphaChange(Number(e.target.value))}
+              style={{ width: '100%' }}
+            />
+            <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+              {nativeAndroid
+                ? 'Updates your Android home-screen Bandwidth widget transparency immediately.'
+                : 'Available inside the Android APK app (long-press your Android home screen → Widgets → Bandwidth Today).'}
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              paddingTop: 4,
+              borderTop: '1px solid var(--md-outline-variant)',
+            }}
+          >
+            <div>
+              <div style={{ fontWeight: 600, fontSize: 13.5 }}>Persistent Quick-Add Notification</div>
+              <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+                Pin a silent "+ Task" / "+ Note" bar in your Android notification shade
+              </div>
+            </div>
+            <button
+              type="button"
+              className={`btn btn-sm ${quickAddNotif ? 'btn-filled' : 'btn-tonal'}`}
+              disabled={!nativeAndroid}
+              onClick={handleToggleQuickAddNotif}
+            >
+              {quickAddNotif ? 'Pinned On' : 'Pin Bar'}
+            </button>
+          </div>
+        </div>
 
         {/* Push Notifications */}
         <div
