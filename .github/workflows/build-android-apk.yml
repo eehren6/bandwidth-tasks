@@ -10,6 +10,8 @@ on:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -68,3 +70,17 @@ jobs:
         with:
           name: bandwidth-android-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Publish rolling android-latest pre-release APK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk bandwidth-latest-debug.apk
+          COMMIT_MSG=$(git log -1 --pretty=%s)
+          NOTES="Auto-built from commit ${GITHUB_SHA::7}: ${COMMIT_MSG}"
+          if gh release view android-latest >/dev/null 2>&1; then
+            gh release upload android-latest bandwidth-latest-debug.apk --clobber
+            gh release edit android-latest --notes "$NOTES"
+          else
+            gh release create android-latest bandwidth-latest-debug.apk --prerelease --title "Bandwidth Android (Latest Preview)" --notes "$NOTES"
+          fi
