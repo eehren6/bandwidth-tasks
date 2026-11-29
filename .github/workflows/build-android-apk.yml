@@ -51,6 +51,10 @@ jobs:
           fi
           if [ -n "$ANDROID_DEBUG_KEYSTORE_B64" ]; then
             echo "$ANDROID_DEBUG_KEYSTORE_B64" | base64 --decode > android/app/debug.p12
+            ALIAS=$(keytool -list -keystore android/app/debug.p12 -storetype PKCS12 -storepass android | awk -F',' '/PrivateKeyEntry/ {print $1; exit}')
+            if [ -n "$ALIAS" ] && [ "$ALIAS" != "androiddebugkey" ]; then
+              keytool -changealias -keystore android/app/debug.p12 -storetype PKCS12 -storepass android -alias "$ALIAS" -destalias androiddebugkey
+            fi
           fi
 
       - name: Build Debug APK
