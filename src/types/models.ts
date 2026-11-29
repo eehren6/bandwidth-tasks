@@ -45,6 +45,8 @@ export interface Task {
   isPrivate: boolean;
   ownerId: string;
   assigneeId: string;
+  /** Optional list of member UIDs when a task was assigned to multiple people together */
+  sharedAssigneeIds?: string[];
   /** Tracks incoming tasks assigned by another workspace member */
   assignmentStatus?: AssignmentStatus;
   assignedByUid?: string | null;
@@ -133,6 +135,8 @@ export interface Note {
   id: string;
   householdId: string;
   ownerId: string;
+  /** Optional workspace member UIDs this note is assigned/shared with */
+  assignedUserIds?: string[];
   isPrivate: boolean;
   pinned: boolean;
   title: string;

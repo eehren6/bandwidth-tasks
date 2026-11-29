@@ -9,6 +9,7 @@ import {
 import { useAppStore } from '../data/store';
 import { formatPhoneInput } from '../lib/phoneUtils';
 import { deleteNoteImageFromStorage, uploadNoteImage } from '../lib/storage';
+import { MemberPickerChips } from './MemberPickerChips';
 import { Icon } from './Icon';
 
 interface NoteEditorDialogProps {
@@ -36,13 +37,16 @@ const FIELD_TYPES: { type: NoteFieldType; label: string; icon: string; placehold
 ];
 
 export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({ existingNote, onClose }) => {
-  const { household, currentUser, tags, createNote, updateNote, deleteNote, convertNoteToTask, pushToast } = useAppStore();
+  const { household, currentUser, allMembers, tags, createNote, updateNote, deleteNote, convertNoteToTask, pushToast } = useAppStore();
 
   const [title, setTitle] = useState(existingNote?.title ?? '');
   const [content, setContent] = useState(existingNote?.content ?? '');
   const [color, setColor] = useState<string | null>(existingNote?.color ?? null);
   const [pinned, setPinned] = useState(existingNote?.pinned ?? false);
   const [isPrivate, setIsPrivate] = useState(existingNote?.isPrivate ?? false);
+  const [assignedUserIds, setAssignedUserIds] = useState<string[]>(
+    existingNote?.assignedUserIds ?? []
+  );
   const [tagIds, setTagIds] = useState<string[]>(existingNote?.tagIds ?? []);
 
   // Checklist
@@ -117,7 +121,13 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({ existingNote
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim() && !content.trim() && checklist.length === 0 && customFields.length === 0) {
+    if (
+      !title.trim() &&
+      !content.trim() &&
+      checklist.length === 0 &&
+      customFields.length === 0 &&
+      attachments.length === 0
+    ) {
       return;
     }
     const payload = {
@@ -126,6 +136,7 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({ existingNote
       color,
       pinned,
       isPrivate,
+      assignedUserIds: isPrivate ? [currentUser.uid] : assignedUserIds,
       tagIds,
       checklist,
       attachments,
@@ -417,6 +428,22 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({ existingNote
           </div>
 
           {/* Note Tint, Privacy & Tags */}
+          {allMembers.length > 1 && (
+            <div className="field-group">
+              <label className="field-label">
+                Assign / Share With {isPrivate ? '(Private — only you)' : '(tap to select one or more)'}
+              </label>
+              <MemberPickerChips
+                members={allMembers}
+                currentUserUid={currentUser.uid}
+                selectedUids={isPrivate ? [currentUser.uid] : assignedUserIds}
+                onChange={setAssignedUserIds}
+                disabled={isPrivate}
+                allowEmpty
+              />
+            </div>
+          )}
+
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <span className="field-label" style={{ marginRight: 4 }}>Color:</span>
@@ -475,13 +502,22 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({ existingNote
           )}
         </div>
 
-        <div className="dialog-footer">
-          <div style={{ display: 'flex', gap: 6 }}>
+        <div
+          className="dialog-footer"
+          style={{
+            flexWrap: 'wrap',
+            gap: 8,
+            justifyContent: 'space-between',
+            alignItems: 'center',
+          }}
+        >
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             {existingNote && (
               <>
                 <button
                   type="button"
                   className="btn btn-danger-text btn-sm"
+                  style={{ whiteSpace: 'nowrap' }}
                   onClick={() => {
                     deleteNote(existingNote.id);
                     onClose();
@@ -493,6 +529,7 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({ existingNote
                 <button
                   type="button"
                   className="btn btn-outlined btn-sm"
+                  style={{ whiteSpace: 'nowrap' }}
                   onClick={() => {
                     convertNoteToTask(existingNote.id);
                     onClose();
@@ -504,11 +541,11 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({ existingNote
               </>
             )}
           </div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="btn btn-text" onClick={onClose}>
+          <div style={{ display: 'flex', gap: 8, marginLeft: 'auto', flexShrink: 0 }}>
+            <button type="button" className="btn btn-text btn-sm" onClick={onClose}>
               Cancel
             </button>
-            <button type="submit" className="btn btn-filled">
+            <button type="submit" className="btn btn-filled btn-sm" style={{ whiteSpace: 'nowrap' }}>
               {existingNote ? 'Save Note' : 'Create Note'}
             </button>
           </div>

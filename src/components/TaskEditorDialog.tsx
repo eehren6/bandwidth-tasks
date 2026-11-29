@@ -13,6 +13,7 @@ import { calculateDefaultBandwidth, COMPLEXITY_META } from '../lib/bandwidth';
 import { getMetricTerminology } from '../config/terminology';
 import { formatRecurrenceSummary } from '../lib/recurrence';
 import { formatDateTimeShort, getTodayString } from '../lib/dateUtils';
+import { MemberPickerChips } from './MemberPickerChips';
 import { Icon } from './Icon';
 
 interface TaskEditorDialogProps {
@@ -23,6 +24,7 @@ interface TaskEditorDialogProps {
     durationMinutes?: number | null;
     complexity?: ComplexityLevel | null;
     assigneeId?: string;
+    assigneeIds?: string[];
     listId?: string;
     scheduledDate?: string | null;
   };
@@ -66,9 +68,11 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
     existingTask?.listId ?? prefill?.listId ?? visibleLists[0]?.id ?? ''
   );
   const [isPrivate, setIsPrivate] = useState(existingTask?.isPrivate ?? false);
-  const [assigneeId, setAssigneeId] = useState(
-    existingTask?.assigneeId ?? prefill?.assigneeId ?? currentUser.uid
-  );
+  const [assigneeIds, setAssigneeIds] = useState<string[]>(() => {
+    if (existingTask) return [existingTask.assigneeId];
+    if (prefill?.assigneeIds && prefill.assigneeIds.length > 0) return prefill.assigneeIds;
+    return [prefill?.assigneeId ?? currentUser.uid];
+  });
   const [scheduledDate, setScheduledDate] = useState(
     existingTask?.scheduledDate ?? (prefill?.scheduledDate === undefined ? getTodayString() : prefill.scheduledDate) ?? ''
   );
@@ -106,7 +110,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
   const [remDateTime, setRemDateTime] = useState<string>(
     `${scheduledDate || getTodayString()}T09:00`
   );
-  const [remTargetUid, setRemTargetUid] = useState<string>(assigneeId);
+  const [remTargetUid, setRemTargetUid] = useState<string>(assigneeIds[0] || currentUser.uid);
   const [remNote, setRemNote] = useState<string>('');
 
   const autoPct = calculateDefaultBandwidth(durationMinutes, complexity, currentUser.bandwidth);
@@ -171,12 +175,20 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
     e.preventDefault();
     if (!title.trim()) return;
 
-    const payload: Partial<Task> & { title: string } = {
+    const effectiveAssignees = isPrivate
+      ? [currentUser.uid]
+      : assigneeIds.length > 0
+      ? assigneeIds
+      : [currentUser.uid];
+    const sharedMeta = effectiveAssignees.length > 1 ? effectiveAssignees : undefined;
+
+    const basePayload: Partial<Task> & { title: string } = {
       title: title.trim(),
       notes,
       listId,
       isPrivate,
-      assigneeId: isPrivate ? currentUser.uid : assigneeId,
+      assigneeId: effectiveAssignees[0],
+      sharedAssigneeIds: sharedMeta,
       scheduledDate: scheduledDate || null,
       scheduledTime: scheduledTime || null,
       durationMinutes,
@@ -189,9 +201,25 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
     };
 
     if (existingTask) {
-      updateTask(existingTask.id, payload);
+      updateTask(existingTask.id, basePayload);
+      for (const extraUid of effectiveAssignees.slice(1)) {
+        if (extraUid !== existingTask.assigneeId) {
+          createTask({
+            ...basePayload,
+            isPrivate: false,
+            assigneeId: extraUid,
+            sharedAssigneeIds: sharedMeta,
+          });
+        }
+      }
     } else {
-      createTask(payload);
+      for (const targetUid of effectiveAssignees) {
+        createTask({
+          ...basePayload,
+          assigneeId: targetUid,
+          sharedAssigneeIds: sharedMeta,
+        });
+      }
     }
     onClose();
   };
@@ -302,13 +330,13 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
             {/* Complexity */}
             <div className="field-group">
               <label className="field-label">Complexity / Energy Load</label>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                 {COMPLEXITY_LIST.map((lvl) => (
                   <button
                     key={lvl}
                     type="button"
                     className={`chip ${complexity === lvl ? 'selected' : ''}`}
-                    style={{ justifyContent: 'center', padding: '7px 6px' }}
+                    style={{ justifyContent: 'center', padding: '7px 10px', flex: '1 1 auto' }}
                     onClick={() => setComplexity(complexity === lvl ? null : lvl)}
                     title={COMPLEXITY_META[lvl].description}
                   >
@@ -389,22 +417,19 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
               </select>
             </div>
             <div className="field-group">
-              <label className="field-label">Assigned To</label>
-              <select
-                className="m3-select"
-                value={isPrivate ? currentUser.uid : assigneeId}
+              <label className="field-label">
+                Assigned To {allMembers.length > 1 && !isPrivate ? '(select one or more)' : ''}
+              </label>
+              <MemberPickerChips
+                members={allMembers}
+                currentUserUid={currentUser.uid}
+                selectedUids={isPrivate ? [currentUser.uid] : assigneeIds}
                 disabled={isPrivate}
-                onChange={(e) => {
-                  setAssigneeId(e.target.value);
-                  setRemTargetUid(e.target.value);
+                onChange={(next) => {
+                  setAssigneeIds(next);
+                  if (next[0]) setRemTargetUid(next[0]);
                 }}
-              >
-                {allMembers.map((m) => (
-                  <option key={m.uid} value={m.uid}>
-                    {m.displayName} ({m.email})
-                  </option>
-                ))}
-              </select>
+              />
             </div>
           </div>
 
@@ -423,7 +448,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
               <div>
                 <div style={{ fontWeight: 600, fontSize: 13 }}>Keep task private</div>
                 <div style={{ fontSize: 11.5, color: 'var(--md-on-surface-variant)' }}>
-                  Hidden from your household partner
+                  Hidden from other workspace members
                 </div>
               </div>
             </div>

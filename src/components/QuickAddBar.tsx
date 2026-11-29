@@ -4,6 +4,7 @@ import { calculateDefaultBandwidth, COMPLEXITY_META } from '../lib/bandwidth';
 import { ComplexityLevel } from '../types/models';
 import { getTodayString } from '../lib/dateUtils';
 import { ParsedTokenKind, parseNaturalTaskInput } from '../lib/naturalLanguage';
+import { MemberPickerChips } from './MemberPickerChips';
 import { Icon } from './Icon';
 
 interface QuickAddBarProps {
@@ -14,6 +15,7 @@ interface QuickAddBarProps {
     durationMinutes: number | null;
     complexity: ComplexityLevel | null;
     assigneeId: string;
+    assigneeIds?: string[];
     listId?: string;
     scheduledDate?: string | null;
   }) => void;
@@ -32,11 +34,11 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
   const [expanded, setExpanded] = useState(false);
   const [manualDuration, setManualDuration] = useState<number | null>(null);
   const [manualComplexity, setManualComplexity] = useState<ComplexityLevel | null>(null);
-  const [manualAssigneeId, setManualAssigneeId] = useState<string | null>(null);
+  const [manualAssigneeIds, setManualAssigneeIds] = useState<string[] | null>(null);
   const [ignoredKinds, setIgnoredKinds] = useState<Set<ParsedTokenKind>>(new Set());
 
   useEffect(() => {
-    setManualAssigneeId(null);
+    setManualAssigneeIds(null);
   }, [currentUser.uid]);
 
   const parsed = useMemo(
@@ -52,7 +54,10 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
 
   const effectiveDuration = manualDuration ?? parsed.durationMinutes;
   const effectiveComplexity = manualComplexity ?? parsed.complexity;
-  const effectiveAssignee = manualAssigneeId ?? parsed.assigneeId ?? currentUser.uid;
+  const effectiveAssignees =
+    manualAssigneeIds && manualAssigneeIds.length > 0
+      ? manualAssigneeIds
+      : [parsed.assigneeId ?? currentUser.uid];
   const effectiveDate = parsed.scheduledDate ?? defaultDate;
 
   const previewPct =
@@ -63,26 +68,34 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
     setIgnoredKinds((prev) => new Set([...prev, kind]));
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!rawText.trim()) return;
-    createTask({
-      title: parsed.cleanTitle || rawText.trim(),
-      durationMinutes: effectiveDuration,
-      complexity: effectiveComplexity,
-      bandwidthOverridePct: parsed.bandwidthOverridePct,
-      assigneeId: effectiveAssignee,
-      listId: defaultListId,
-      scheduledDate: effectiveDate,
-      scheduledTime: parsed.scheduledTime,
-      tagIds: parsed.tagIds,
-    });
+  const resetQuickAdd = () => {
     setRawText('');
     setManualDuration(null);
     setManualComplexity(null);
-    setManualAssigneeId(null);
+    setManualAssigneeIds(null);
     setIgnoredKinds(new Set());
     setExpanded(false);
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rawText.trim()) return;
+    const sharedMeta = effectiveAssignees.length > 1 ? effectiveAssignees : undefined;
+    for (const targetUid of effectiveAssignees) {
+      createTask({
+        title: parsed.cleanTitle || rawText.trim(),
+        durationMinutes: effectiveDuration,
+        complexity: effectiveComplexity,
+        bandwidthOverridePct: parsed.bandwidthOverridePct,
+        assigneeId: targetUid,
+        sharedAssigneeIds: sharedMeta,
+        listId: defaultListId,
+        scheduledDate: effectiveDate,
+        scheduledTime: parsed.scheduledTime,
+        tagIds: parsed.tagIds,
+      });
+    }
+    resetQuickAdd();
   };
 
   return (
@@ -204,19 +217,13 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
           {allMembers.length > 1 && (
             <>
               <span style={{ width: 1, height: 18, background: 'var(--md-outline-variant)', margin: '0 2px' }} />
-              <select
-                className="m3-select"
-                value={effectiveAssignee}
-                onChange={(e) => setManualAssigneeId(e.target.value)}
-                style={{ width: 'auto', padding: '4px 10px', fontSize: 12, borderRadius: 8 }}
-                title="Assign task to a workspace member"
-              >
-                {allMembers.map((m) => (
-                  <option key={m.uid} value={m.uid}>
-                    For {m.uid === currentUser.uid ? `${m.displayName} (Me)` : m.displayName}
-                  </option>
-                ))}
-              </select>
+              <MemberPickerChips
+                members={allMembers}
+                currentUserUid={currentUser.uid}
+                selectedUids={effectiveAssignees}
+                onChange={setManualAssigneeIds}
+                compact
+              />
             </>
           )}
 
@@ -224,16 +231,19 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
             type="button"
             className="btn btn-text btn-sm"
             style={{ marginLeft: 'auto' }}
-            onClick={() =>
-              onOpenFullEditor({
+            onClick={() => {
+              const prefill = {
                 title: parsed.cleanTitle || rawText,
                 durationMinutes: effectiveDuration,
                 complexity: effectiveComplexity,
-                assigneeId: effectiveAssignee,
+                assigneeId: effectiveAssignees[0],
+                assigneeIds: effectiveAssignees,
                 listId: defaultListId,
                 scheduledDate: effectiveDate,
-              })
-            }
+              };
+              resetQuickAdd();
+              onOpenFullEditor(prefill);
+            }}
           >
             <Icon name="open_in_full" size={15} />
             More options

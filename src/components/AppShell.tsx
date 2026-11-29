@@ -10,6 +10,7 @@ interface AppShellProps {
   activeView: ActiveNavView;
   onSelectView: (view: ActiveNavView) => void;
   onOpenNewTask: () => void;
+  onOpenNewNote?: () => void;
   onOpenSearch: () => void;
   title: string;
   children: React.ReactNode;
@@ -19,6 +20,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   activeView,
   onSelectView,
   onOpenNewTask,
+  onOpenNewNote,
   onOpenSearch,
   title,
   children,
@@ -337,8 +339,15 @@ export const AppShell: React.FC<AppShellProps> = ({
       </div>
 
       {/* Mobile Floating Action Button */}
-      <button type="button" className="mobile-fab" onClick={onOpenNewTask} aria-label="New Task">
-        <Icon name="add" size={26} />
+      {/* Contextual Mobile FAB (New Note on Notes tab, New Task everywhere else) */}
+      <button
+        type="button"
+        className="mobile-fab"
+        onClick={activeView.type === 'notes' && onOpenNewNote ? onOpenNewNote : onOpenNewTask}
+        aria-label={activeView.type === 'notes' ? 'New Note' : 'New Task'}
+        title={activeView.type === 'notes' ? 'New Note' : 'New Task'}
+      >
+        <Icon name={activeView.type === 'notes' ? 'note_add' : 'add'} size={26} />
       </button>
 
       {/* Mobile Bottom Navigation Bar (Material 3 — 5 daily tabs, Settings lives in top bar & drawer) */}

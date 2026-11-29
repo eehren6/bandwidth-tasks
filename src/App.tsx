@@ -34,6 +34,7 @@ interface EditorState {
     durationMinutes?: number | null;
     complexity?: ComplexityLevel | null;
     assigneeId?: string;
+    assigneeIds?: string[];
     listId?: string;
     scheduledDate?: string | null;
   };
@@ -234,6 +235,7 @@ const WorkspaceApp: React.FC = () => {
         activeView={activeView}
         onSelectView={setActiveView}
         onOpenNewTask={() => openNewTask()}
+        onOpenNewNote={() => setQuickCreateNoteOpen(true)}
         onOpenSearch={() => setSearchOpen(true)}
         title={pageTitle}
       >

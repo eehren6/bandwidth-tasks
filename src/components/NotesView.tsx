@@ -6,7 +6,7 @@ import { NoteEditorDialog } from './NoteEditorDialog';
 import { Icon } from './Icon';
 
 export const NotesView: React.FC = () => {
-  const { visibleNotes, tags, toggleNoteChecklistItem, updateNote, pushToast } = useAppStore();
+  const { visibleNotes, allMembers, tags, toggleNoteChecklistItem, updateNote, pushToast } = useAppStore();
 
   const [search, setSearch] = useState('');
   const [filterMode, setFilterMode] = useState<'all' | 'pinned' | 'private'>('all');
@@ -269,6 +269,29 @@ export const NotesView: React.FC = () => {
                       <span className="meta-badge private">
                         <Icon name="lock" size={11} />
                         Private
+                      </span>
+                    )}
+                    {!note.isPrivate && note.assignedUserIds && note.assignedUserIds.length > 0 && (
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                        {note.assignedUserIds.map((uid) => {
+                          const member = allMembers.find((m) => m.uid === uid);
+                          if (!member) return null;
+                          return (
+                            <span
+                              key={uid}
+                              className="avatar-circle sm"
+                              style={{
+                                width: 20,
+                                height: 20,
+                                fontSize: 9.5,
+                                background: member.avatarColor,
+                              }}
+                              title={`Assigned to ${member.displayName}`}
+                            >
+                              {member.initials}
+                            </span>
+                          );
+                        })}
                       </span>
                     )}
                   </div>
