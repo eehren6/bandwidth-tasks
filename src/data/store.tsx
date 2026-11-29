@@ -704,6 +704,43 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   }, [visibleTasks, currentUser.uid, snapshot.users, pushToast]);
 
+  // Notify the assigner automatically when a teammate accepts or declines their assigned task
+  const prevAssignStatusRef = useRef<Map<string, string | undefined>>(new Map());
+  const assignRespInitRef = useRef<boolean>(false);
+  useEffect(() => {
+    const outgoing = visibleTasks.filter((t) => t.assignedByUid === currentUser.uid);
+    if (!assignRespInitRef.current) {
+      outgoing.forEach((t) => prevAssignStatusRef.current.set(t.id, t.assignmentStatus));
+      assignRespInitRef.current = true;
+      return;
+    }
+
+    for (const task of outgoing) {
+      const prevStatus = prevAssignStatusRef.current.get(task.id);
+      const currStatus = task.assignmentStatus;
+      if (prevStatus === 'pending' && currStatus === 'accepted' && task.assigneeId !== currentUser.uid) {
+        const assignee = snapshot.users[task.assigneeId];
+        const assigneeName = assignee?.displayName || 'Your teammate';
+        const watching = Array.isArray(task.watcherUids) && task.watcherUids.includes(currentUser.uid);
+        const body = watching
+          ? `${assigneeName} accepted "${task.title}" (you'll be notified when done)`
+          : `${assigneeName} accepted "${task.title}"`;
+        pushToast(body);
+        showLocalBrowserNotification(`Task Accepted by ${assigneeName}`, body);
+        showAndroidNotification(`Task Accepted by ${assigneeName}`, body);
+      } else if (prevStatus === 'pending' && currStatus === 'declined') {
+        const decliner = snapshot.users[task.declinedByUid || ''];
+        const declinerName = decliner?.displayName || 'Your teammate';
+        const reason = task.declineReason ? ` — ${task.declineReason}` : '';
+        const body = `${declinerName} declined "${task.title}"${reason}`;
+        pushToast(body);
+        showLocalBrowserNotification(`Task Declined by ${declinerName}`, body);
+        showAndroidNotification(`Task Declined by ${declinerName}`, body);
+      }
+      prevAssignStatusRef.current.set(task.id, currStatus);
+    }
+  }, [visibleTasks, currentUser.uid, snapshot.users, pushToast]);
+
   const visibleNotes = useMemo(() => {
     return snapshot.notes
       .filter((n) => !n.isPrivate || n.ownerId === currentUser.uid)
@@ -1056,6 +1093,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       updateTask(taskId, {
         assignmentStatus: 'declined',
         assigneeId: returnToUid,
+        declinedByUid: currentUser.uid,
         declineReason: reason?.trim() || `Declined by ${currentUser.displayName}`,
       });
       pushToast(`Declined task and returned it to ${sender?.displayName || 'sender'}`);

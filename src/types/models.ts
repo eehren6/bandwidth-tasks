@@ -50,6 +50,7 @@ export interface Task {
   /** Tracks incoming tasks assigned by another workspace member */
   assignmentStatus?: AssignmentStatus;
   assignedByUid?: string | null;
+  declinedByUid?: string | null;
   declineReason?: string | null;
   /** Workspace member UIDs watching this task to receive a notification when completed */
   watcherUids?: string[];
