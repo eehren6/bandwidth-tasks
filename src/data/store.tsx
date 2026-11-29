@@ -1,5 +1,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import {
+  GoogleAuthProvider,
+  signInWithCredential,
   signInWithPopup,
   signInWithRedirect,
   getRedirectResult,
@@ -7,6 +9,8 @@ import {
   onAuthStateChanged,
   User as FirebaseUser,
 } from 'firebase/auth';
+import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
+import { isNativeAndroid } from '../lib/androidBridge';
 import {
   collection,
   doc,
@@ -788,14 +792,26 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       return;
     }
     try {
+      if (isNativeAndroid()) {
+        const result = await FirebaseAuthentication.signInWithGoogle();
+        const idToken = result.credential?.idToken;
+        if (!idToken) {
+          throw new Error('Google Sign-In did not return an ID token');
+        }
+        const credential = GoogleAuthProvider.credential(idToken);
+        await signInWithCredential(auth, credential);
+        pushToast('Signed in with Google');
+        return;
+      }
       await signInWithPopup(auth, getGoogleProvider());
       pushToast('Signed in with Google');
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
       if (
-        code === 'auth/popup-blocked' ||
-        code === 'auth/popup-closed-by-user' ||
-        code === 'auth/cancelled-popup-request'
+        !isNativeAndroid() &&
+        (code === 'auth/popup-blocked' ||
+          code === 'auth/popup-closed-by-user' ||
+          code === 'auth/cancelled-popup-request')
       ) {
         await signInWithRedirect(auth, getGoogleProvider());
       } else {
@@ -806,6 +822,11 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [pushToast]);
 
   const signOutGoogle = useCallback(async () => {
+    if (isNativeAndroid()) {
+      await FirebaseAuthentication.signOut().catch(() => {
+        // Ignore if not signed in natively
+      });
+    }
     const auth = getFirebaseAuth();
     if (auth) await firebaseSignOut(auth);
     setPreviewOverride(false);

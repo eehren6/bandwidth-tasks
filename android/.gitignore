@@ -61,8 +61,12 @@ captures/
 .externalNativeBuild
 .cxx/
 
-# Google Services (e.g. APIs or Firebase)
-# google-services.json
+# Google Services & Signing Keys
+google-services.json
+app/google-services.json
+app/debug.p12
+*.p12
+*.pfx
 
 # Freeline
 freeline.py
