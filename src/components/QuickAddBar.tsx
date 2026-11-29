@@ -188,6 +188,26 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
 
       {expanded && (
         <div className="quick-add-controls">
+          <button
+            type="button"
+            className={`chip ${effectiveDuration === 5 && effectiveComplexity === 'low' ? 'selected' : ''}`}
+            onClick={() => {
+              if (effectiveDuration === 5 && effectiveComplexity === 'low') {
+                setManualDuration(null);
+                setManualComplexity(null);
+              } else {
+                setManualDuration(5);
+                setManualComplexity('low');
+              }
+            }}
+            title="Quick 5-minute low-effort task (e.g. phone call)"
+          >
+            <Icon name="bolt" size={14} />
+            Quick (5m)
+          </button>
+
+          <span style={{ width: 1, height: 18, background: 'var(--md-outline-variant)', margin: '0 2px' }} />
+
           {DURATION_CHIPS.map((mins) => (
             <button
               key={mins}

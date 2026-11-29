@@ -117,9 +117,17 @@ export const BandwidthHero: React.FC<BandwidthHeroProps> = ({ dateStr = getToday
               className={`chip ${myOverride ? 'selected' : ''}`}
               onClick={toggleLowEnergy}
               title="Toggle a 60% low-energy day cap"
+              style={{
+                padding: '3px 8px',
+                fontSize: 11.5,
+                gap: 4,
+                whiteSpace: 'nowrap',
+                color: myOverride ? undefined : 'var(--md-on-surface-variant)',
+                borderColor: myOverride ? undefined : 'var(--md-outline-variant)',
+              }}
             >
-              <Icon name="self_improvement" size={16} />
-              {myOverride ? 'Reset Capacity' : 'Low-Energy Day'}
+              <Icon name="self_improvement" size={14} />
+              {myOverride ? 'Reset' : 'Low energy'}
             </button>
             <button
               type="button"

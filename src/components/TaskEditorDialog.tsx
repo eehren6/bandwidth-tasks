@@ -303,6 +303,24 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
             <div className="field-group">
               <label className="field-label">Estimated Time</label>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                <button
+                  type="button"
+                  className={`chip ${durationMinutes === 5 && complexity === 'low' ? 'selected' : ''}`}
+                  onClick={() => {
+                    if (durationMinutes === 5 && complexity === 'low') {
+                      setDurationMinutes(null);
+                      setComplexity(null);
+                    } else {
+                      setDurationMinutes(5);
+                      setComplexity('low');
+                      setBandwidthOverride(null);
+                    }
+                  }}
+                  title="Quick 5-minute low-effort task (e.g. phone call)"
+                >
+                  <Icon name="bolt" size={14} />
+                  Quick (5m · Low)
+                </button>
                 {DURATION_PRESETS.map((m) => (
                   <button
                     key={m}
