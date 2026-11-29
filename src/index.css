@@ -1051,7 +1051,8 @@ button {
 
 @media (max-width: 860px) {
   .app-shell {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    overflow-x: hidden;
   }
 
   .nav-drawer {
@@ -1063,14 +1064,35 @@ button {
     border-radius: 0;
     border: none;
     min-height: 100vh;
+    min-width: 0;
+    max-width: 100vw;
+    overflow-x: hidden;
   }
 
   .top-bar {
-    padding: 12px 16px;
+    padding: 10px 12px;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .top-bar-right {
+    gap: 4px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
   }
 
   .content-scroll {
-    padding: 14px 14px 104px;
+    padding: 14px 12px 104px;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: hidden;
+  }
+
+  .content-container,
+  .m3-card {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
   }
 
   .bw-hero-grid {

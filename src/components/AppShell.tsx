@@ -508,18 +508,6 @@ export const AppShell: React.FC<AppShellProps> = ({
                 <Icon name="label" />
                 <span>Browse by Tags</span>
               </button>
-
-              <button
-                type="button"
-                className={`nav-item ${activeView.type === 'history' ? 'active' : ''}`}
-                onClick={() => {
-                  onSelectView({ type: 'history' });
-                  setMobileListsOpen(false);
-                }}
-              >
-                <Icon name="history" />
-                <span>History &amp; Trends</span>
-              </button>
             </div>
           </div>
         </div>
