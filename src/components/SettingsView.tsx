@@ -5,11 +5,17 @@ import { MATERIAL_YOU_PRESETS } from '../lib/theme';
 import { COMPLEXITY_META } from '../lib/bandwidth';
 import { parseTickTickCsv } from '../lib/ticktickImport';
 import {
+  downloadAndInstallAndroidUpdate,
   getAndroidNativeSettings,
   isNativeAndroid,
   setAndroidQuickAddNotification,
   syncAndroidWidget,
 } from '../lib/androidBridge';
+import {
+  checkForAndroidUpdate,
+  getCurrentBuildId,
+  triggerWebServiceWorkerCheck,
+} from '../lib/updater';
 import { Icon } from './Icon';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -45,6 +51,39 @@ export const SettingsView: React.FC = () => {
   const nativeAndroid = isNativeAndroid();
   const [widgetAlpha, setWidgetAlpha] = useState<number>(88);
   const [quickAddNotif, setQuickAddNotif] = useState<boolean>(false);
+  const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
+
+  const handleCheckUpdates = async () => {
+    setCheckingUpdate(true);
+    try {
+      if (nativeAndroid) {
+        const update = await checkForAndroidUpdate();
+        if (!update) {
+          pushToast(`You're on the latest build (${getCurrentBuildId()})`);
+          return;
+        }
+        pushToast(`Downloading update (${update.commitSha})…`);
+        const res = await downloadAndInstallAndroidUpdate(update.downloadUrl);
+        if (res.needsPermission) {
+          pushToast('Enable "Allow from this source" in Android Settings, then tap Check for Updates again');
+        } else if (res.ok) {
+          pushToast('Opening Android installer…');
+        }
+      } else {
+        const hasNewSw = await triggerWebServiceWorkerCheck();
+        if (hasNewSw) {
+          pushToast('New web version ready — reloading…');
+          window.setTimeout(() => window.location.reload(), 600);
+        } else {
+          pushToast('You are on the latest web version!');
+        }
+      }
+    } catch {
+      pushToast('Could not check for updates right now');
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
 
   useEffect(() => {
     if (!nativeAndroid) return;
@@ -778,6 +817,33 @@ export const SettingsView: React.FC = () => {
               onClick={handleToggleQuickAddNotif}
             >
               {quickAddNotif ? 'Pinned On' : 'Pin Bar'}
+            </button>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              paddingTop: 4,
+              borderTop: '1px solid var(--md-outline-variant)',
+            }}
+          >
+            <div>
+              <div style={{ fontWeight: 600, fontSize: 13.5 }}>App Updates</div>
+              <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+                Current build: <code>{getCurrentBuildId()}</code> · Auto-checks on launch
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn btn-tonal btn-sm"
+              disabled={checkingUpdate}
+              onClick={handleCheckUpdates}
+            >
+              <Icon name="system_update" size={16} />
+              {checkingUpdate ? 'Checking…' : 'Check Now'}
             </button>
           </div>
         </div>

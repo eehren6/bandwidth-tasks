@@ -25,6 +25,9 @@ interface BandwidthBridgePlugin {
   syncWidgetData(payload: SyncWidgetPayload): Promise<{ ok: boolean }>;
   setQuickAddNotification(options: { enabled: boolean }): Promise<{ enabled: boolean }>;
   showNotification(options: { title: string; body: string }): Promise<{ ok: boolean }>;
+  downloadAndInstallUpdate(options: {
+    url: string;
+  }): Promise<{ ok: boolean; needsPermission?: boolean }>;
   getNativeSettings(): Promise<NativeAndroidSettings>;
   consumeQuickAction(): Promise<{ action: string | null }>;
   addListener(
@@ -61,6 +64,13 @@ export async function showAndroidNotification(title: string, body: string): Prom
   } catch {
     // Ignore if notifications permission not granted or plugin unavailable
   }
+}
+
+export async function downloadAndInstallAndroidUpdate(
+  url: string
+): Promise<{ ok: boolean; needsPermission?: boolean }> {
+  if (!isNativeAndroid()) return { ok: false };
+  return await BandwidthBridge.downloadAndInstallUpdate({ url });
 }
 
 export async function getAndroidNativeSettings(): Promise<NativeAndroidSettings> {

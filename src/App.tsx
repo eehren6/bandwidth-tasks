@@ -17,7 +17,9 @@ import { NoteEditorDialog } from './components/NoteEditorDialog';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
 import { LoginScreen } from './components/LoginScreen';
 import { CelebrationBanner } from './components/CelebrationBanner';
+import { UpdateAvailableBanner } from './components/UpdateAvailableBanner';
 import { fireGoalConfetti } from './lib/confetti';
+import { AvailableUpdate, checkForAndroidUpdate } from './lib/updater';
 import { formatFriendlyDate, getTodayString } from './lib/dateUtils';
 import { computeDailyBandwidthSummary, getEffectiveTaskBandwidth } from './lib/bandwidth';
 import {
@@ -51,6 +53,7 @@ const WorkspaceApp: React.FC = () => {
     currentUser,
     authLoading,
     needsLogin,
+    pushToast,
   } = useAppStore();
   const [activeView, setActiveView] = useState<ActiveNavView>({ type: 'today' });
   const [editor, setEditor] = useState<EditorState>({ open: false });
@@ -58,12 +61,14 @@ const WorkspaceApp: React.FC = () => {
   const [quickCreateNoteOpen, setQuickCreateNoteOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [celebration, setCelebration] = useState<{ title: string; subtitle: string } | null>(null);
+  const [availableUpdate, setAvailableUpdate] = useState<AvailableUpdate | null>(null);
+  const [dismissedUpdateSha, setDismissedUpdateSha] = useState<string | null>(null);
   const prevTodayProgressRef = useRef<{
     initialized: boolean;
     usedPct: number;
-    todoCount: number;
+    capacityPct: number;
     completedCount: number;
-  }>({ initialized: false, usedPct: 0, todoCount: 0, completedCount: 0 });
+  }>({ initialized: false, usedPct: 0, capacityPct: 100, completedCount: 0 });
 
   // Global Ctrl+K / Cmd+K shortcut for instant search
   useEffect(() => {
@@ -168,7 +173,7 @@ const WorkspaceApp: React.FC = () => {
     });
   }, [visibleTasks, calendarEvents, dailyOverrides, currentUser, authLoading, needsLogin]);
 
-  // Celebrate when completing daily Bandwidth goal or finishing all Today's tasks
+  // Celebrate when completed Bandwidth crosses >= 90% of today's daily capacity
   useEffect(() => {
     if (authLoading || needsLogin) return;
     const today = getTodayString();
@@ -187,44 +192,95 @@ const WorkspaceApp: React.FC = () => {
       prevTodayProgressRef.current = {
         initialized: true,
         usedPct: summary.usedPct,
-        todoCount: summary.todoCount,
+        capacityPct: summary.capacityPct,
         completedCount: summary.completedCount,
       };
       return;
     }
 
     const metricName = currentUser.bandwidth.metricName || 'Bandwidth';
-    const justHitCap =
-      summary.usedPct >= summary.capacityPct &&
-      prev.usedPct < summary.capacityPct &&
-      summary.completedCount > prev.completedCount;
-    const justClearedAllToday =
-      summary.todoCount === 0 &&
-      summary.completedCount > 0 &&
-      prev.todoCount > 0 &&
+    const prevRatio = prev.capacityPct > 0 ? prev.usedPct / prev.capacityPct : 0;
+    const currRatio = summary.capacityPct > 0 ? summary.usedPct / summary.capacityPct : 0;
+    const justPassed90 =
+      currRatio >= 0.9 &&
+      prevRatio < 0.9 &&
       summary.completedCount > prev.completedCount;
 
-    if (justHitCap) {
+    if (justPassed90) {
       fireGoalConfetti();
       setCelebration({
-        title: `Daily ${metricName} Complete!`,
-        subtitle: `Great job — you completed ${summary.usedPct}% of your ${summary.capacityPct}% goal today.`,
-      });
-    } else if (justClearedAllToday) {
-      fireGoalConfetti();
-      setCelebration({
-        title: "All Today's Tasks Done!",
-        subtitle: `Awesome work wrapping up everything on your plate (${summary.usedPct}% ${metricName.toLowerCase()} completed).`,
+        title:
+          currRatio >= 1
+            ? `Daily ${metricName} Complete!`
+            : `Almost Full ${metricName} Done!`,
+        subtitle: `Great job — you've completed ${summary.usedPct}% of your ${summary.capacityPct}% goal today!`,
       });
     }
 
     prevTodayProgressRef.current = {
       initialized: true,
       usedPct: summary.usedPct,
-      todoCount: summary.todoCount,
+      capacityPct: summary.capacityPct,
       completedCount: summary.completedCount,
     };
   }, [visibleTasks, calendarEvents, dailyOverrides, currentUser, authLoading, needsLogin]);
+
+  // Listen for newer Android APK releases (on startup + foreground) and Web PWA updates
+  useEffect(() => {
+    let cancelled = false;
+    const runCheck = async () => {
+      if (isNativeAndroid()) {
+        const update = await checkForAndroidUpdate();
+        if (!cancelled && update && update.commitSha !== dismissedUpdateSha) {
+          setAvailableUpdate(update);
+        }
+      }
+    };
+    runCheck();
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        runCheck();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    // Web PWA service worker update listener
+    let swCleanup: (() => void) | null = null;
+    if (!isNativeAndroid() && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.getRegistration().then((reg) => {
+        if (!reg || cancelled) return;
+        const notifyWebUpdate = () => {
+          if (!cancelled) {
+            setAvailableUpdate({
+              platform: 'web',
+              commitSha: '',
+              summary: 'A fresh version of Bandwidth is ready to load.',
+              downloadUrl: '',
+            });
+          }
+        };
+        if (reg.waiting) notifyWebUpdate();
+        const onUpdateFound = () => {
+          const worker = reg.installing;
+          if (!worker) return;
+          worker.addEventListener('statechange', () => {
+            if (worker.state === 'installed' && navigator.serviceWorker.controller) {
+              notifyWebUpdate();
+            }
+          });
+        };
+        reg.addEventListener('updatefound', onUpdateFound);
+        swCleanup = () => reg.removeEventListener('updatefound', onUpdateFound);
+      });
+    }
+
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (swCleanup) swCleanup();
+    };
+  }, [dismissedUpdateSha]);
 
   if (authLoading) {
     return (
@@ -348,6 +404,17 @@ const WorkspaceApp: React.FC = () => {
             setQuickEditNote(null);
             setQuickCreateNoteOpen(false);
           }}
+        />
+      )}
+
+      {availableUpdate && !celebration && (
+        <UpdateAvailableBanner
+          update={availableUpdate}
+          onDismiss={() => {
+            setDismissedUpdateSha(availableUpdate.commitSha || 'dismissed');
+            setAvailableUpdate(null);
+          }}
+          onStatusToast={(msg) => pushToast(msg)}
         />
       )}
 
