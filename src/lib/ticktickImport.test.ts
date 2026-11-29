@@ -1,0 +1,74 @@
+import { describe, it, expect } from 'vitest';
+import { parseTickTickCsv, parseTickTickRecurrence } from './ticktickImport';
+
+const SAMPLE_TICKTICK_CSV = `"Date: 2026-11-27+0000"
+"Version: 7.1"
+"Status: 
+0 Normal
+1 Completed
+2 Archived"
+"Folder Name","List Name","Title","Kind","Tags","Content","Is Check list","Start Date","Due Date","Reminder","Repeat","Priority","Status","Created Time","Completed Time","Order","Timezone","Is All Day","Is Floating","Column Name","Column Order","View Mode","taskId","parentId"
+"","Home","Clean garage","TEXT","chores, weekend","Sweep floor and organize shelves","N","","2026-11-29T10:30:00+0000","","RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=SA","5","0","2026-11-20T09:00:00+0000","","1","America/New_York","false","false","","","list","tt-100",""
+"","Home","Buy storage bins","TEXT","","","N","","2026-11-29T10:30:00+0000","","","1","0","2026-11-20T09:01:00+0000","","2","America/New_York","false","false","","","list","tt-101","tt-100"
+"","Errands","Old finished task","TEXT","quick","","N","","2026-11-10T00:00:00+0000","","","0","1","2026-11-01T09:00:00+0000","2026-11-10T12:00:00+0000","3","America/New_York","true","false","","","list","tt-102",""
+"","Ideas","Packing List","NOTE","travel","▫ Passport
+▪ Chargers","Y","","","","","0","0","2026-11-21T09:00:00+0000","","4","America/New_York","true","false","","","list","tt-103",""
+`;
+
+describe('TickTick CSV Importer', () => {
+  it('parses TickTick metadata preamble, tasks, subtasks, tags, recurrence, and notes', () => {
+    const result = parseTickTickCsv(SAMPLE_TICKTICK_CSV, {
+      includeCompleted: false,
+      mapPriorityToComplexity: true,
+    });
+
+    expect(result.warnings).toHaveLength(0);
+    expect(result.skippedCompletedCount).toBe(1);
+    expect(result.listNames).toEqual(['Home']);
+    expect(result.tagNames).toEqual(['chores', 'weekend', 'travel']);
+
+    // Parent task absorbed child subtask tt-101
+    expect(result.tasks).toHaveLength(1);
+    const task = result.tasks[0];
+    expect(task.title).toBe('Clean garage');
+    expect(task.scheduledDate).toBe('2026-11-29');
+    expect(task.scheduledTime).toBe('10:30');
+    expect(task.complexity).toBe('high');
+    expect(task.recurrence).toEqual({
+      mode: 'fixed',
+      interval: 2,
+      unit: 'weeks',
+      weekdays: [6],
+      endDate: null,
+    });
+    expect(task.subtasks).toHaveLength(1);
+    expect(task.subtasks[0].title).toBe('Buy storage bins');
+
+    // Note with checklist imported cleanly into Notes!
+    expect(result.notes).toHaveLength(1);
+    expect(result.notes[0].title).toBe('Packing List');
+    expect(result.notes[0].checklist).toHaveLength(2);
+    expect(result.notes[0].checklist[0]).toMatchObject({ text: 'Passport', done: false });
+    expect(result.notes[0].checklist[1]).toMatchObject({ text: 'Chargers', done: true });
+  });
+
+  it('includes completed tasks when includeCompleted is true', () => {
+    const result = parseTickTickCsv(SAMPLE_TICKTICK_CSV, {
+      includeCompleted: true,
+      mapPriorityToComplexity: false,
+    });
+    expect(result.skippedCompletedCount).toBe(0);
+    expect(result.tasks).toHaveLength(2);
+    expect(result.tasks[0].complexity).toBeNull();
+  });
+
+  it('parses daily/monthly RRULE strings', () => {
+    expect(parseTickTickRecurrence('RRULE:FREQ=DAILY;INTERVAL=3')).toEqual({
+      mode: 'fixed',
+      interval: 3,
+      unit: 'days',
+      weekdays: undefined,
+      endDate: null,
+    });
+  });
+});

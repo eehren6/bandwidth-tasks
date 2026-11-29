@@ -1,0 +1,795 @@
+import React, { useState } from 'react';
+import {
+  ComplexityLevel,
+  RecurrenceMode,
+  RecurrenceRule,
+  RecurrenceUnit,
+  Subtask,
+  Task,
+  TaskReminder,
+} from '../types/models';
+import { useAppStore } from '../data/store';
+import { calculateDefaultBandwidth, COMPLEXITY_META } from '../lib/bandwidth';
+import { getMetricTerminology } from '../config/terminology';
+import { formatRecurrenceSummary } from '../lib/recurrence';
+import { formatDateTimeShort, getTodayString } from '../lib/dateUtils';
+import { Icon } from './Icon';
+
+interface TaskEditorDialogProps {
+  existingTask?: Task | null;
+  prefill?: {
+    title?: string;
+    notes?: string;
+    durationMinutes?: number | null;
+    complexity?: ComplexityLevel | null;
+    assigneeId?: string;
+    listId?: string;
+    scheduledDate?: string | null;
+  };
+  onClose: () => void;
+}
+
+const WEEKDAY_BUTTONS = [
+  { idx: 0, label: 'S' },
+  { idx: 1, label: 'M' },
+  { idx: 2, label: 'T' },
+  { idx: 3, label: 'W' },
+  { idx: 4, label: 'T' },
+  { idx: 5, label: 'F' },
+  { idx: 6, label: 'S' },
+];
+
+const COMPLEXITY_LIST: ComplexityLevel[] = ['low', 'medium', 'high', 'draining'];
+const DURATION_PRESETS = [15, 30, 45, 60, 90, 120];
+
+export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
+  existingTask,
+  prefill,
+  onClose,
+}) => {
+  const {
+    currentUser,
+    allMembers,
+    visibleLists,
+    tags,
+    createTask,
+    updateTask,
+    deleteTask,
+    createTag,
+  } = useAppStore();
+
+  const metric = getMetricTerminology(currentUser.bandwidth.metricName);
+
+  const [title, setTitle] = useState(existingTask?.title ?? prefill?.title ?? '');
+  const [notes, setNotes] = useState(existingTask?.notes ?? prefill?.notes ?? '');
+  const [listId, setListId] = useState(
+    existingTask?.listId ?? prefill?.listId ?? visibleLists[0]?.id ?? ''
+  );
+  const [isPrivate, setIsPrivate] = useState(existingTask?.isPrivate ?? false);
+  const [assigneeId, setAssigneeId] = useState(
+    existingTask?.assigneeId ?? prefill?.assigneeId ?? currentUser.uid
+  );
+  const [scheduledDate, setScheduledDate] = useState(
+    existingTask?.scheduledDate ?? (prefill?.scheduledDate === undefined ? getTodayString() : prefill.scheduledDate) ?? ''
+  );
+  const [scheduledTime, setScheduledTime] = useState(existingTask?.scheduledTime ?? '');
+  const [durationMinutes, setDurationMinutes] = useState<number | null>(
+    existingTask?.durationMinutes ?? prefill?.durationMinutes ?? null
+  );
+  const [complexity, setComplexity] = useState<ComplexityLevel | null>(
+    existingTask?.complexity ?? prefill?.complexity ?? null
+  );
+  const [bandwidthOverride, setBandwidthOverride] = useState<number | null>(
+    existingTask?.bandwidthOverridePct ?? null
+  );
+  const [tagIds, setTagIds] = useState<string[]>(existingTask?.tagIds ?? []);
+  const [tagPopupOpen, setTagPopupOpen] = useState(false);
+  const [newTagName, setNewTagName] = useState('');
+  const [newTagColor, setNewTagColor] = useState('#1a73e8');
+
+  // Subtasks
+  const [subtasks, setSubtasks] = useState<Subtask[]>(existingTask?.subtasks ?? []);
+  const [newSubtaskTitle, setNewSubtaskTitle] = useState('');
+
+  // Recurrence
+  const [hasRecurrence, setHasRecurrence] = useState<boolean>(Boolean(existingTask?.recurrence));
+  const [recMode, setRecMode] = useState<RecurrenceMode>(existingTask?.recurrence?.mode ?? 'fixed');
+  const [recInterval, setRecInterval] = useState<number>(existingTask?.recurrence?.interval ?? 1);
+  const [recUnit, setRecUnit] = useState<RecurrenceUnit>(existingTask?.recurrence?.unit ?? 'weeks');
+  const [recWeekdays, setRecWeekdays] = useState<number[]>(
+    existingTask?.recurrence?.weekdays ?? [1, 3, 5]
+  );
+  const [recEndDate, setRecEndDate] = useState<string>(existingTask?.recurrence?.endDate ?? '');
+
+  // Reminders (supports notifying partner or self!)
+  const [reminders, setReminders] = useState<TaskReminder[]>(existingTask?.reminders ?? []);
+  const [remDateTime, setRemDateTime] = useState<string>(
+    `${scheduledDate || getTodayString()}T09:00`
+  );
+  const [remTargetUid, setRemTargetUid] = useState<string>(assigneeId);
+  const [remNote, setRemNote] = useState<string>('');
+
+  const autoPct = calculateDefaultBandwidth(durationMinutes, complexity, currentUser.bandwidth);
+  const effectivePct = bandwidthOverride ?? autoPct;
+
+  const builtRecurrence: RecurrenceRule | null = hasRecurrence
+    ? {
+        mode: recMode,
+        interval: Math.max(1, recInterval || 1),
+        unit: recUnit,
+        weekdays: recMode === 'fixed' && recUnit === 'weeks' ? recWeekdays : undefined,
+        endDate: recEndDate || null,
+      }
+    : null;
+
+  const toggleWeekday = (dayIdx: number) => {
+    setRecWeekdays((prev) =>
+      prev.includes(dayIdx)
+        ? prev.length > 1
+          ? prev.filter((d) => d !== dayIdx)
+          : prev
+        : [...prev, dayIdx].sort((a, b) => a - b)
+    );
+  };
+
+  const addSubtask = () => {
+    if (!newSubtaskTitle.trim()) return;
+    setSubtasks((prev) => [
+      ...prev,
+      { id: `st-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, title: newSubtaskTitle.trim(), done: false },
+    ]);
+    setNewSubtaskTitle('');
+  };
+
+  const addReminder = () => {
+    if (!remDateTime) return;
+    // Convert browser local datetime-local string to true UTC ISO so Cloud Functions fire in the exact right timezone
+    const parsed = new Date(remDateTime);
+    const utcIso = Number.isNaN(parsed.getTime()) ? remDateTime : parsed.toISOString();
+    setReminders((prev) => [
+      ...prev,
+      {
+        id: `rem-${Date.now()}`,
+        triggerAt: utcIso,
+        targetUid: isPrivate ? currentUser.uid : remTargetUid,
+        sent: false,
+        note: remNote.trim() || undefined,
+      },
+    ]);
+    setRemNote('');
+  };
+
+  const handleQuickTagCreate = () => {
+    if (!newTagName.trim()) return;
+    const created = createTag(newTagName.trim(), newTagColor);
+    setTagIds((prev) => [...prev, created.id]);
+    setNewTagName('');
+    setTagPopupOpen(false);
+  };
+
+  const handleSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim()) return;
+
+    const payload: Partial<Task> & { title: string } = {
+      title: title.trim(),
+      notes,
+      listId,
+      isPrivate,
+      assigneeId: isPrivate ? currentUser.uid : assigneeId,
+      scheduledDate: scheduledDate || null,
+      scheduledTime: scheduledTime || null,
+      durationMinutes,
+      complexity,
+      bandwidthOverridePct: bandwidthOverride,
+      tagIds,
+      subtasks,
+      recurrence: builtRecurrence,
+      reminders,
+    };
+
+    if (existingTask) {
+      updateTask(existingTask.id, payload);
+    } else {
+      createTask(payload);
+    }
+    onClose();
+  };
+
+  return (
+    <div className="dialog-backdrop" onClick={onClose}>
+      <form className="dialog-surface" onClick={(e) => e.stopPropagation()} onSubmit={handleSave}>
+        <div className="dialog-header">
+          <h2 style={{ fontSize: 18 }}>{existingTask ? 'Edit Task' : 'New Task'}</h2>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
+            <Icon name="close" />
+          </button>
+        </div>
+
+        <div className="dialog-body">
+          {/* Title & Notes */}
+          <div className="field-group">
+            <label className="field-label">Task Title</label>
+            <input
+              type="text"
+              className="m3-input"
+              placeholder="What needs to get done?"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              autoFocus
+              required
+            />
+          </div>
+
+          <div className="field-group">
+            <label className="field-label">Notes</label>
+            <textarea
+              className="m3-textarea"
+              rows={2}
+              placeholder="Add details, links, or context…"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+            />
+          </div>
+
+          {/* Gmail source banner if present */}
+          {existingTask?.gmailSource && (
+            <div className="m3-card" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--md-error)' }}>Linked Gmail Thread</div>
+                <div style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {existingTask.gmailSource.subject}
+                </div>
+              </div>
+              <a
+                href={existingTask.gmailSource.permalink}
+                target="_blank"
+                rel="noreferrer"
+                className="btn btn-outlined btn-sm"
+                style={{ textDecoration: 'none' }}
+              >
+                <Icon name="open_in_new" size={14} />
+                Open Email
+              </a>
+            </div>
+          )}
+
+          {/* BANDWIDTH CALCULATOR CARD */}
+          <div className="m3-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div>
+                <div style={{ fontWeight: 700, fontSize: 14, display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Icon name="speed" size={18} style={{ color: 'var(--md-primary)' }} />
+                  {metric.singular} Estimate
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+                  Auto-calculated from Time × Complexity
+                </div>
+              </div>
+              <span className="bw-pill" style={{ fontSize: 16, padding: '6px 14px' }}>
+                {effectivePct}%
+              </span>
+            </div>
+
+            {/* Duration */}
+            <div className="field-group">
+              <label className="field-label">Estimated Time</label>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                {DURATION_PRESETS.map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    className={`chip ${durationMinutes === m ? 'selected' : ''}`}
+                    onClick={() => setDurationMinutes(durationMinutes === m ? null : m)}
+                  >
+                    {m >= 60 ? `${m / 60}h` : `${m}m`}
+                  </button>
+                ))}
+                <input
+                  type="number"
+                  min={5}
+                  max={720}
+                  step={5}
+                  placeholder="Custom min"
+                  value={durationMinutes ?? ''}
+                  onChange={(e) => setDurationMinutes(e.target.value ? Number(e.target.value) : null)}
+                  className="m3-input"
+                  style={{ width: 112, padding: '5px 10px', fontSize: 12.5 }}
+                />
+              </div>
+            </div>
+
+            {/* Complexity */}
+            <div className="field-group">
+              <label className="field-label">Complexity / Energy Load</label>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 6 }}>
+                {COMPLEXITY_LIST.map((lvl) => (
+                  <button
+                    key={lvl}
+                    type="button"
+                    className={`chip ${complexity === lvl ? 'selected' : ''}`}
+                    style={{ justifyContent: 'center', padding: '7px 6px' }}
+                    onClick={() => setComplexity(complexity === lvl ? null : lvl)}
+                    title={COMPLEXITY_META[lvl].description}
+                  >
+                    <Icon name={COMPLEXITY_META[lvl].icon} size={15} />
+                    {COMPLEXITY_META[lvl].label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Manual Override Slider */}
+            <div className="field-group">
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <label className="field-label">
+                  Adjust {metric.singular} % {bandwidthOverride !== null ? '(Custom override)' : `(Auto: ${autoPct}%)`}
+                </label>
+                {bandwidthOverride !== null && (
+                  <button
+                    type="button"
+                    className="btn btn-text btn-sm"
+                    style={{ padding: '2px 8px' }}
+                    onClick={() => setBandwidthOverride(null)}
+                  >
+                    Reset to Auto ({autoPct}%)
+                  </button>
+                )}
+              </div>
+              <input
+                type="range"
+                min={1}
+                max={100}
+                value={effectivePct}
+                onChange={(e) => setBandwidthOverride(Number(e.target.value))}
+                style={{ width: '100%', accentColor: 'var(--md-primary)' }}
+              />
+            </div>
+          </div>
+
+          {/* Schedule, List, Assignee & Privacy */}
+          <div className="grid-2">
+            <div className="field-group">
+              <label className="field-label">Scheduled Date</label>
+              <input
+                type="date"
+                className="m3-input"
+                value={scheduledDate}
+                onChange={(e) => setScheduledDate(e.target.value)}
+              />
+            </div>
+            <div className="field-group">
+              <label className="field-label">Start Time (optional — syncs to Calendar)</label>
+              <input
+                type="time"
+                className="m3-input"
+                value={scheduledTime}
+                onChange={(e) => setScheduledTime(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="grid-2">
+            <div className="field-group">
+              <label className="field-label">List</label>
+              <select
+                className="m3-select"
+                value={listId}
+                onChange={(e) => {
+                  setListId(e.target.value);
+                  const chosen = visibleLists.find((l) => l.id === e.target.value);
+                  if (chosen?.isPrivate) setIsPrivate(true);
+                }}
+              >
+                {visibleLists.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name} {l.isPrivate ? '(Private)' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field-group">
+              <label className="field-label">Assigned To</label>
+              <select
+                className="m3-select"
+                value={isPrivate ? currentUser.uid : assigneeId}
+                disabled={isPrivate}
+                onChange={(e) => {
+                  setAssigneeId(e.target.value);
+                  setRemTargetUid(e.target.value);
+                }}
+              >
+                {allMembers.map((m) => (
+                  <option key={m.uid} value={m.uid}>
+                    {m.displayName} ({m.email})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '8px 12px',
+              borderRadius: 12,
+              background: 'var(--md-surface-container)',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Icon name="lock" size={18} />
+              <div>
+                <div style={{ fontWeight: 600, fontSize: 13 }}>Keep task private</div>
+                <div style={{ fontSize: 11.5, color: 'var(--md-on-surface-variant)' }}>
+                  Hidden from your household partner
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={isPrivate}
+              className={`m3-switch ${isPrivate ? 'on' : ''}`}
+              onClick={() => setIsPrivate((v) => !v)}
+            >
+              <span className="m3-switch-thumb" />
+            </button>
+          </div>
+
+          {/* Subtasks */}
+          <div className="field-group">
+            <label className="field-label">Subtasks ({subtasks.filter((s) => s.done).length}/{subtasks.length})</label>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {subtasks.map((st) => (
+                <div key={st.id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <input
+                    type="checkbox"
+                    checked={st.done}
+                    onChange={() =>
+                      setSubtasks((prev) =>
+                        prev.map((item) => (item.id === st.id ? { ...item, done: !item.done } : item))
+                      )
+                    }
+                  />
+                  <span style={{ flex: 1, textDecoration: st.done ? 'line-through' : 'none' }}>
+                    {st.title}
+                  </span>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    style={{ width: 28, height: 28 }}
+                    onClick={() => setSubtasks((prev) => prev.filter((item) => item.id !== st.id))}
+                  >
+                    <Icon name="close" size={16} />
+                  </button>
+                </div>
+              ))}
+              <div style={{ display: 'flex', gap: 8 }}>
+                <input
+                  type="text"
+                  className="m3-input"
+                  placeholder="Add a subtask step…"
+                  value={newSubtaskTitle}
+                  onChange={(e) => setNewSubtaskTitle(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      addSubtask();
+                    }
+                  }}
+                />
+                <button type="button" className="btn btn-tonal" onClick={addSubtask}>
+                  Add
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Recurrence Builder */}
+          <div className="m3-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Icon name="repeat" size={18} />
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 13.5 }}>Repeat / Recurrence</div>
+                  <div style={{ fontSize: 11.5, color: 'var(--md-on-surface-variant)' }}>
+                    {builtRecurrence ? formatRecurrenceSummary(builtRecurrence) : 'One-time task'}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={hasRecurrence}
+                className={`m3-switch ${hasRecurrence ? 'on' : ''}`}
+                onClick={() => setHasRecurrence((v) => !v)}
+              >
+                <span className="m3-switch-thumb" />
+              </button>
+            </div>
+
+            {hasRecurrence && (
+              <>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    type="button"
+                    className={`chip ${recMode === 'fixed' ? 'selected' : ''}`}
+                    onClick={() => setRecMode('fixed')}
+                  >
+                    Fixed Calendar Schedule
+                  </button>
+                  <button
+                    type="button"
+                    className={`chip ${recMode === 'after_completion' ? 'selected' : ''}`}
+                    onClick={() => setRecMode('after_completion')}
+                  >
+                    After Completion
+                  </button>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: 13 }}>Every</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={365}
+                    value={recInterval}
+                    onChange={(e) => setRecInterval(Math.max(1, Number(e.target.value) || 1))}
+                    className="m3-input"
+                    style={{ width: 72, padding: '6px 10px' }}
+                  />
+                  <select
+                    className="m3-select"
+                    value={recUnit}
+                    onChange={(e) => setRecUnit(e.target.value as RecurrenceUnit)}
+                    style={{ width: 130, padding: '6px 10px' }}
+                  >
+                    <option value="days">days</option>
+                    <option value="weeks">weeks</option>
+                    <option value="months">months</option>
+                    <option value="years">years</option>
+                  </select>
+                </div>
+
+                {recMode === 'fixed' && recUnit === 'weeks' && (
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {WEEKDAY_BUTTONS.map((day) => {
+                      const active = recWeekdays.includes(day.idx);
+                      return (
+                        <button
+                          key={day.idx}
+                          type="button"
+                          onClick={() => toggleWeekday(day.idx)}
+                          style={{
+                            width: 34,
+                            height: 34,
+                            borderRadius: '50%',
+                            border: active ? 'none' : '1px solid var(--md-outline-variant)',
+                            background: active ? 'var(--md-primary)' : 'var(--md-surface)',
+                            color: active ? 'var(--md-on-primary)' : 'var(--md-on-surface)',
+                            fontWeight: 700,
+                            fontSize: 12,
+                          }}
+                        >
+                          {day.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="field-group">
+                  <label className="field-label">End Date (optional)</label>
+                  <input
+                    type="date"
+                    className="m3-input"
+                    value={recEndDate}
+                    onChange={(e) => setRecEndDate(e.target.value)}
+                    style={{ maxWidth: 200 }}
+                  />
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Partner / Self Push Reminders */}
+          <div className="m3-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ fontWeight: 600, fontSize: 13.5, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Icon name="notifications_active" size={18} />
+              Scheduled Push Reminders
+            </div>
+            {reminders.map((r) => {
+              const target = allMembers.find((m) => m.uid === r.targetUid);
+              return (
+                <div
+                  key={r.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '6px 10px',
+                    borderRadius: 10,
+                    background: 'var(--md-surface-container)',
+                    fontSize: 12.5,
+                  }}
+                >
+                  <span>
+                    Notify <strong>{target?.displayName || 'Member'}</strong> at{' '}
+                    {formatDateTimeShort(r.triggerAt)}
+                    {r.note ? ` — "${r.note}"` : ''}
+                  </span>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    style={{ width: 26, height: 26 }}
+                    onClick={() => setReminders((prev) => prev.filter((item) => item.id !== r.id))}
+                  >
+                    <Icon name="close" size={15} />
+                  </button>
+                </div>
+              );
+            })}
+            <div className="grid-2">
+              <input
+                type="datetime-local"
+                className="m3-input"
+                value={remDateTime}
+                onChange={(e) => setRemDateTime(e.target.value)}
+              />
+              <select
+                className="m3-select"
+                value={isPrivate ? currentUser.uid : remTargetUid}
+                disabled={isPrivate}
+                onChange={(e) => setRemTargetUid(e.target.value)}
+              >
+                {allMembers.map((m) => (
+                  <option key={m.uid} value={m.uid}>
+                    Notify {m.displayName}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <input
+                type="text"
+                className="m3-input"
+                placeholder="Optional reminder note (e.g., Pharmacy closes at 6!)"
+                value={remNote}
+                onChange={(e) => setRemNote(e.target.value)}
+              />
+              <button type="button" className="btn btn-tonal" onClick={addReminder}>
+                Add Reminder
+              </button>
+            </div>
+          </div>
+
+          {/* Tags with compact + New Tag popup */}
+          <div className="field-group" style={{ position: 'relative' }}>
+            <label className="field-label">Tags</label>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+              {tags.map((tag) => {
+                const selected = tagIds.includes(tag.id);
+                return (
+                  <button
+                    key={tag.id}
+                    type="button"
+                    className={`chip ${selected ? 'selected' : ''}`}
+                    style={selected ? { background: `${tag.color}22`, color: tag.color } : undefined}
+                    onClick={() =>
+                      setTagIds((prev) =>
+                        prev.includes(tag.id) ? prev.filter((id) => id !== tag.id) : [...prev, tag.id]
+                      )
+                    }
+                  >
+                    <span
+                      style={{
+                        width: 7,
+                        height: 7,
+                        borderRadius: '50%',
+                        background: tag.color,
+                      }}
+                    />
+                    {tag.name}
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                className={`chip ${tagPopupOpen ? 'selected' : ''}`}
+                style={{ borderStyle: 'dashed' }}
+                onClick={() => setTagPopupOpen((v) => !v)}
+              >
+                <Icon name="add" size={14} />
+                New tag
+              </button>
+            </div>
+
+            {tagPopupOpen && (
+              <div
+                style={{
+                  marginTop: 6,
+                  padding: '10px 12px',
+                  borderRadius: 14,
+                  background: 'var(--md-surface-container)',
+                  border: '1px solid var(--md-outline-variant)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  flexWrap: 'wrap',
+                  maxWidth: 420,
+                }}
+              >
+                <input
+                  type="text"
+                  className="m3-input"
+                  style={{ flex: 1, minWidth: 130, padding: '6px 10px', fontSize: 13 }}
+                  placeholder="Tag name…"
+                  value={newTagName}
+                  onChange={(e) => setNewTagName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleQuickTagCreate();
+                    }
+                  }}
+                  autoFocus
+                />
+                <div style={{ display: 'flex', gap: 4 }}>
+                  {['#1a73e8', '#137333', '#b06000', '#7b1fa2', '#d93025', '#006a6a'].map((hex) => (
+                    <button
+                      key={hex}
+                      type="button"
+                      onClick={() => setNewTagColor(hex)}
+                      style={{
+                        width: 18,
+                        height: 18,
+                        borderRadius: '50%',
+                        background: hex,
+                        border:
+                          newTagColor === hex
+                            ? '2px solid var(--md-on-surface)'
+                            : '1px solid transparent',
+                      }}
+                    />
+                  ))}
+                </div>
+                <button type="button" className="btn btn-filled btn-sm" onClick={handleQuickTagCreate}>
+                  Add
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="dialog-footer">
+          <div>
+            {existingTask && (
+              <button
+                type="button"
+                className="btn btn-danger-text"
+                onClick={() => {
+                  deleteTask(existingTask.id);
+                  onClose();
+                }}
+              >
+                <Icon name="delete" size={18} />
+                Delete
+              </button>
+            )}
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" className="btn btn-text" onClick={onClose}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-filled">
+              {existingTask ? 'Save Changes' : 'Create Task'}
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  );
+};

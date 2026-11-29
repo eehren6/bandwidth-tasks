@@ -1,0 +1,277 @@
+import React, { useEffect, useState } from 'react';
+import { ComplexityLevel, Task } from '../types/models';
+import { useAppStore } from '../data/store';
+import {
+  COMPLEXITY_META,
+  getCalendarEventBandwidth,
+  getEffectiveTaskBandwidth,
+} from '../lib/bandwidth';
+import { formatTime12h, getTodayString } from '../lib/dateUtils';
+import { BandwidthHero } from './BandwidthHero';
+import { PendingAssignmentsBanner } from './PendingAssignmentsBanner';
+import { QuickAddBar } from './QuickAddBar';
+import { TaskCard } from './TaskCard';
+import { Icon } from './Icon';
+
+interface TodayViewProps {
+  onEditTask: (task: Task) => void;
+  onOpenNewTask: (prefill?: {
+    title?: string;
+    durationMinutes?: number | null;
+    complexity?: ComplexityLevel | null;
+    assigneeId?: string;
+    listId?: string;
+    scheduledDate?: string | null;
+  }) => void;
+}
+
+export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask }) => {
+  const {
+    currentUser,
+    visibleOtherMembers,
+    visibleTasks,
+    calendarEvents,
+    moveTaskToDate,
+    toggleCalendarEventIncluded,
+    updateCalendarEventComplexity,
+  } = useAppStore();
+
+  // 'mine' | 'all' | specific opted-in member UID
+  const [scopeFilter, setScopeFilter] = useState<string>('mine');
+  const today = getTodayString();
+
+  useEffect(() => {
+    setScopeFilter('mine');
+  }, [currentUser.uid]);
+
+  const filterByScope = (task: Task) => {
+    if (scopeFilter === 'mine') return task.assigneeId === currentUser.uid;
+    if (scopeFilter === 'all') return true;
+    return task.assigneeId === scopeFilter;
+  };
+
+  const overdueTasks = visibleTasks
+    .filter(
+      (t) =>
+        t.status === 'todo' &&
+        t.assignmentStatus !== 'pending' &&
+        t.scheduledDate !== null &&
+        t.scheduledDate < today &&
+        filterByScope(t)
+    )
+    .sort((a, b) => (a.scheduledDate || '').localeCompare(b.scheduledDate || ''));
+
+  const todayTodoTasks = visibleTasks
+    .filter(
+      (t) =>
+        t.status === 'todo' &&
+        t.assignmentStatus !== 'pending' &&
+        t.scheduledDate === today &&
+        filterByScope(t)
+    )
+    .sort(
+      (a, b) =>
+        getEffectiveTaskBandwidth(b, currentUser.bandwidth) -
+        getEffectiveTaskBandwidth(a, currentUser.bandwidth)
+    );
+
+  const todayDoneTasks = visibleTasks.filter(
+    (t) => t.status === 'done' && t.scheduledDate === today && filterByScope(t)
+  );
+
+  const myTodayEvents = calendarEvents.filter(
+    (ev) => ev.uid === currentUser.uid && ev.date === today && !ev.isAppManagedTask
+  );
+
+  return (
+    <div className="content-container">
+      <BandwidthHero dateStr={today} />
+
+      <PendingAssignmentsBanner onEditTask={onEditTask} />
+
+      {currentUser.dashboard.showQuickAdd && (
+        <QuickAddBar defaultDate={today} onOpenFullEditor={(prefill) => onOpenNewTask(prefill)} />
+      )}
+
+      {/* Overdue Tray */}
+      {currentUser.dashboard.showOverdueTray && overdueTasks.length > 0 && (
+        <section className="m3-card" style={{ borderColor: 'var(--md-error-container)' }}>
+          <div className="section-header">
+            <h3 className="section-title" style={{ color: 'var(--md-error)' }}>
+              <Icon name="schedule_send" size={20} />
+              Overdue ({overdueTasks.length})
+            </h3>
+            <button
+              type="button"
+              className="btn btn-tonal btn-sm"
+              onClick={() => overdueTasks.forEach((t) => moveTaskToDate(t.id, today))}
+            >
+              Move all to Today
+            </button>
+          </div>
+          <div className="task-list-stack">
+            {overdueTasks.map((task) => (
+              <TaskCard key={task.id} task={task} onEdit={onEditTask} highlightOverdue />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Google Calendar Events affecting Bandwidth */}
+      {currentUser.dashboard.showCalendarEvents && myTodayEvents.length > 0 && (
+        <section className="m3-card">
+          <div className="section-header">
+            <h3 className="section-title">
+              <Icon name="calendar_month" size={20} style={{ color: 'var(--md-tertiary)' }} />
+              Google Calendar Events Today
+            </h3>
+            <span style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+              {currentUser.bandwidth.includeCalendarEvents
+                ? 'Counted toward daily capacity'
+                : 'Excluded in settings'}
+            </span>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {myTodayEvents.map((ev) => {
+              const evPct = getCalendarEventBandwidth(ev, currentUser.bandwidth);
+              return (
+                <div
+                  key={ev.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    padding: '10px 12px',
+                    borderRadius: 12,
+                    background: 'var(--md-surface-container-lowest)',
+                    border: '1px solid var(--md-outline-variant)',
+                    opacity: ev.excludeFromBandwidth ? 0.58 : 1,
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                    <Icon name="event" size={18} style={{ color: 'var(--md-tertiary)' }} />
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: 13.5 }}>{ev.title}</div>
+                      <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+                        {formatTime12h(ev.startTime)} – {formatTime12h(ev.endTime)} ({ev.durationMinutes}m)
+                      </div>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <select
+                      className="m3-select"
+                      value={ev.complexity}
+                      onChange={(e) =>
+                        updateCalendarEventComplexity(ev.id, e.target.value as ComplexityLevel)
+                      }
+                      style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}
+                      disabled={ev.excludeFromBandwidth}
+                    >
+                      {(['low', 'medium', 'high', 'draining'] as ComplexityLevel[]).map((lvl) => (
+                        <option key={lvl} value={lvl}>
+                          {COMPLEXITY_META[lvl].label}
+                        </option>
+                      ))}
+                    </select>
+                    <span
+                      className="bw-pill"
+                      style={{
+                        background: 'var(--md-tertiary-container)',
+                        color: 'var(--md-on-tertiary-container)',
+                      }}
+                    >
+                      {ev.excludeFromBandwidth ? '0%' : `${evPct}%`}
+                    </span>
+                    <button
+                      type="button"
+                      className="chip"
+                      onClick={() => toggleCalendarEventIncluded(ev.id)}
+                    >
+                      {ev.excludeFromBandwidth ? 'Include' : 'Ignore'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Main Today Task List */}
+      <section>
+        <div className="section-header" style={{ flexWrap: 'wrap' }}>
+          <h3 className="section-title">
+            <Icon name="today" size={20} style={{ color: 'var(--md-primary)' }} />
+            Today&apos;s Tasks ({todayTodoTasks.length})
+          </h3>
+          {visibleOtherMembers.length > 0 && (
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className={`chip ${scopeFilter === 'mine' ? 'selected' : ''}`}
+                onClick={() => setScopeFilter('mine')}
+              >
+                My Tasks
+              </button>
+              <button
+                type="button"
+                className={`chip ${scopeFilter === 'all' ? 'selected' : ''}`}
+                onClick={() => setScopeFilter('all')}
+              >
+                All Shared
+              </button>
+              {visibleOtherMembers.map((member) => (
+                <button
+                  key={member.uid}
+                  type="button"
+                  className={`chip ${scopeFilter === member.uid ? 'selected' : ''}`}
+                  onClick={() => setScopeFilter(member.uid)}
+                >
+                  {member.displayName}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {todayTodoTasks.length === 0 ? (
+          <div className="m3-card" style={{ textAlign: 'center', padding: 32 }}>
+            <Icon name="task_alt" size={38} style={{ color: 'var(--md-primary)', marginBottom: 8 }} />
+            <div style={{ fontWeight: 700, fontSize: 16 }}>All clear for today!</div>
+            <div style={{ fontSize: 13, color: 'var(--md-on-surface-variant)', marginTop: 4 }}>
+              Add a task above or pull something forward from Upcoming if you have spare capacity.
+            </div>
+          </div>
+        ) : (
+          <div className="task-list-stack">
+            {todayTodoTasks.map((task) => (
+              <TaskCard key={task.id} task={task} onEdit={onEditTask} />
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Completed Today */}
+      {currentUser.dashboard.showCompletedToday && todayDoneTasks.length > 0 && (
+        <section>
+          <div className="section-header">
+            <h3 className="section-title" style={{ color: 'var(--md-on-surface-variant)' }}>
+              <Icon name="check_circle" size={19} style={{ color: 'var(--md-success)' }} />
+              Completed Today ({todayDoneTasks.length})
+            </h3>
+            <span style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+              Tap any green % pill to log actual effort
+            </span>
+          </div>
+          <div className="task-list-stack">
+            {todayDoneTasks.map((task) => (
+              <TaskCard key={task.id} task={task} onEdit={onEditTask} />
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,730 @@
+import React, { useMemo, useState } from 'react';
+import { ComplexityLevel, MAX_WORKSPACE_MEMBERS } from '../types/models';
+import { useAppStore } from '../data/store';
+import { MATERIAL_YOU_PRESETS } from '../lib/theme';
+import { COMPLEXITY_META } from '../lib/bandwidth';
+import { parseTickTickCsv } from '../lib/ticktickImport';
+import { Icon } from './Icon';
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const AVATAR_COLORS = ['#1a73e8', '#006a6a', '#6750a4', '#b3472a', '#1e6e3e', '#9c3b65', '#8d6000'];
+
+export const SettingsView: React.FC = () => {
+  const {
+    mode,
+    firebaseReady,
+    household,
+    currentUser,
+    allMembers,
+    updateCurrentUserProfile,
+    updateThemeSettings,
+    updateDashboardSettings,
+    updateBandwidthSettings,
+    addDemoMember,
+    removeDemoMember,
+    importTickTickBackup,
+    signInWithGoogle,
+    signOutGoogle,
+    joinHouseholdByCode,
+    enableNotifications,
+    resetDemoData,
+    pushToast,
+  } = useAppStore();
+
+  const [joinCode, setJoinCode] = useState('');
+  const [newMemberName, setNewMemberName] = useState('');
+  const [newMemberEmail, setNewMemberEmail] = useState('');
+
+  // TickTick CSV import state
+  const [tickTickCsvText, setTickTickCsvText] = useState<string>('');
+  const [tickTickFileName, setTickTickFileName] = useState<string>('');
+  const [includeCompleted, setIncludeCompleted] = useState<boolean>(false);
+  const [mapPriority, setMapPriority] = useState<boolean>(true);
+  const [importSummaryMsg, setImportSummaryMsg] = useState<string>('');
+
+  const tickTickPreview = useMemo(() => {
+    if (!tickTickCsvText) return null;
+    return parseTickTickCsv(tickTickCsvText, {
+      includeCompleted,
+      mapPriorityToComplexity: mapPriority,
+    });
+  }, [tickTickCsvText, includeCompleted, mapPriority]);
+
+  const handleTickTickFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    setTickTickCsvText(text);
+    setTickTickFileName(file.name);
+    setImportSummaryMsg('');
+    e.target.value = '';
+  };
+
+  const runTickTickImport = () => {
+    if (!tickTickPreview || tickTickPreview.warnings.length > 0) return;
+    const stats = importTickTickBackup(tickTickPreview);
+    setImportSummaryMsg(
+      `Imported ${stats.tasksImported} tasks, ${stats.notesImported} notes, ${stats.listsCreated} lists, and ${stats.tagsCreated} tags.`
+    );
+    setTickTickCsvText('');
+    setTickTickFileName('');
+  };
+
+  const handleWeekdayCapChange = (dayIdx: number, val: number) => {
+    const next = [...currentUser.bandwidth.weekdayCapacity] as [
+      number,
+      number,
+      number,
+      number,
+      number,
+      number,
+      number
+    ];
+    next[dayIdx] = Math.max(10, Math.min(200, val || 100));
+    updateBandwidthSettings({ weekdayCapacity: next });
+  };
+
+  const handleMultiplierChange = (lvl: ComplexityLevel, val: number) => {
+    updateBandwidthSettings({
+      complexityMultipliers: {
+        ...currentUser.bandwidth.complexityMultipliers,
+        [lvl]: Math.max(0.25, Math.min(4, val || 1)),
+      },
+    });
+  };
+
+  const copyInviteCode = () => {
+    navigator.clipboard?.writeText(household.inviteCode);
+    pushToast(`Copied workspace invite code: ${household.inviteCode}`);
+  };
+
+  return (
+    <div className="content-container">
+      {/* 1. Profile & Privacy */}
+      <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span
+            className="avatar-circle"
+            style={{ width: 34, height: 34, fontSize: 14, background: currentUser.avatarColor }}
+          >
+            {currentUser.initials}
+          </span>
+          <div>
+            <h2 style={{ fontSize: 18 }}>Your Profile &amp; Privacy</h2>
+            <div style={{ fontSize: 12.5, color: 'var(--md-on-surface-variant)' }}>
+              Your daily {currentUser.bandwidth.metricName} is always private to you
+            </div>
+          </div>
+        </div>
+
+        <div className="grid-2">
+          <div className="field-group">
+            <label className="field-label">Display Name</label>
+            <input
+              type="text"
+              className="m3-input"
+              value={currentUser.displayName}
+              onChange={(e) => updateCurrentUserProfile({ displayName: e.target.value })}
+              placeholder="Your name"
+            />
+          </div>
+          <div className="field-group">
+            <label className="field-label">Avatar Color</label>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', paddingTop: 6, flexWrap: 'wrap' }}>
+              {AVATAR_COLORS.map((hex) => (
+                <button
+                  key={hex}
+                  type="button"
+                  onClick={() => updateCurrentUserProfile({ avatarColor: hex })}
+                  style={{
+                    width: 26,
+                    height: 26,
+                    borderRadius: '50%',
+                    background: hex,
+                    border:
+                      currentUser.avatarColor === hex
+                        ? '3px solid var(--md-on-surface)'
+                        : '2px solid transparent',
+                  }}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            padding: '10px 14px',
+            borderRadius: 14,
+            background: 'var(--md-surface-container)',
+          }}
+        >
+          <div>
+            <div style={{ fontWeight: 600, fontSize: 13.5 }}>
+              Let workspace members view my non-private tasks
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+              Optional opt-in. Even when off, members can still assign you tasks and send reminders.
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={currentUser.shareTasksWithGroup}
+            className={`m3-switch ${currentUser.shareTasksWithGroup ? 'on' : ''}`}
+            onClick={() =>
+              updateCurrentUserProfile({ shareTasksWithGroup: !currentUser.shareTasksWithGroup })
+            }
+          >
+            <span className="m3-switch-thumb" />
+          </button>
+        </div>
+      </section>
+
+      {/* 2. Import from TickTick */}
+      <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Icon name="upload_file" size={22} style={{ color: 'var(--md-primary)' }} />
+            <div>
+              <h2 style={{ fontSize: 18 }}>Import from TickTick</h2>
+              <div style={{ fontSize: 12.5, color: 'var(--md-on-surface-variant)' }}>
+                Export your CSV in TickTick (Settings → Backup &amp; Restore → Generate Backup) and load it here
+              </div>
+            </div>
+          </div>
+          <label className="btn btn-filled btn-sm" style={{ cursor: 'pointer' }}>
+            <Icon name="folder_open" size={16} />
+            Choose TickTick CSV
+            <input type="file" accept=".csv,text/csv" onChange={handleTickTickFile} style={{ display: 'none' }} />
+          </label>
+        </div>
+
+        <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 13 }}>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={includeCompleted}
+              onChange={(e) => setIncludeCompleted(e.target.checked)}
+            />
+            Include completed tasks
+          </label>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={mapPriority}
+              onChange={(e) => setMapPriority(e.target.checked)}
+            />
+            Map TickTick Priority → Complexity
+          </label>
+        </div>
+
+        {tickTickPreview && (
+          <div className="m3-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+              Preview: {tickTickFileName}
+            </div>
+            {tickTickPreview.warnings.length > 0 ? (
+              <div className="bw-banner error">{tickTickPreview.warnings[0]}</div>
+            ) : (
+              <>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  <span className="meta-badge">{tickTickPreview.tasks.length} tasks</span>
+                  <span className="meta-badge">{tickTickPreview.notes.length} notes</span>
+                  <span className="meta-badge">{tickTickPreview.listNames.length} lists</span>
+                  <span className="meta-badge">{tickTickPreview.tagNames.length} tags</span>
+                  {tickTickPreview.skippedCompletedCount > 0 && (
+                    <span className="meta-badge">
+                      {tickTickPreview.skippedCompletedCount} completed skipped
+                    </span>
+                  )}
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-text btn-sm"
+                    onClick={() => {
+                      setTickTickCsvText('');
+                      setTickTickFileName('');
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-filled btn-sm"
+                    onClick={runTickTickImport}
+                    disabled={tickTickPreview.tasks.length === 0 && tickTickPreview.notes.length === 0}
+                  >
+                    <Icon name="download_done" size={16} />
+                    Import into Workspace
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {importSummaryMsg && (
+          <div
+            style={{
+              padding: '10px 14px',
+              borderRadius: 12,
+              background: 'var(--md-success-container)',
+              color: 'var(--md-on-success-container)',
+              fontSize: 13,
+              fontWeight: 600,
+            }}
+          >
+            {importSummaryMsg}
+          </div>
+        )}
+      </section>
+
+      {/* 3. Material You Theme Studio */}
+      <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <Icon name="palette" size={22} style={{ color: 'var(--md-primary)' }} />
+          <div>
+            <h2 style={{ fontSize: 18 }}>Material You Theme Studio</h2>
+            <div style={{ fontSize: 12.5, color: 'var(--md-on-surface-variant)' }}>
+              Powered by Google&apos;s official Material 3 HCT dynamic color palette
+            </div>
+          </div>
+        </div>
+
+        <div className="field-group">
+          <label className="field-label">Accent Seed Color</label>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+            {MATERIAL_YOU_PRESETS.map((preset) => {
+              const active = currentUser.theme.seedColor.toLowerCase() === preset.hex.toLowerCase();
+              return (
+                <button
+                  key={preset.hex}
+                  type="button"
+                  onClick={() => updateThemeSettings({ seedColor: preset.hex })}
+                  className={`chip ${active ? 'selected' : ''}`}
+                  style={{ padding: '6px 12px' }}
+                >
+                  <span
+                    style={{
+                      width: 14,
+                      height: 14,
+                      borderRadius: '50%',
+                      background: preset.hex,
+                      border: '1px solid rgba(0,0,0,0.15)',
+                    }}
+                  />
+                  {preset.name}
+                </button>
+              );
+            })}
+            <label className="chip" style={{ cursor: 'pointer' }}>
+              <input
+                type="color"
+                value={currentUser.theme.seedColor}
+                onChange={(e) => updateThemeSettings({ seedColor: e.target.value })}
+                style={{ width: 18, height: 18, border: 'none', padding: 0, background: 'transparent' }}
+              />
+              Custom
+            </label>
+          </div>
+        </div>
+
+        <div className="grid-2">
+          <div className="field-group">
+            <label className="field-label">Appearance Mode</label>
+            <div style={{ display: 'flex', gap: 6 }}>
+              {(['system', 'light', 'dark'] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  className={`chip ${currentUser.theme.mode === m ? 'selected' : ''}`}
+                  onClick={() => updateThemeSettings({ mode: m })}
+                >
+                  <Icon
+                    name={m === 'dark' ? 'dark_mode' : m === 'light' ? 'light_mode' : 'contrast'}
+                    size={15}
+                  />
+                  {m[0].toUpperCase() + m.slice(1)}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="field-group">
+            <label className="field-label">Interface Density</label>
+            <div style={{ display: 'flex', gap: 6 }}>
+              {(['comfortable', 'compact'] as const).map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  className={`chip ${currentUser.theme.density === d ? 'selected' : ''}`}
+                  onClick={() => updateThemeSettings({ density: d })}
+                >
+                  <Icon name={d === 'compact' ? 'density_small' : 'density_medium'} size={15} />
+                  {d[0].toUpperCase() + d.slice(1)}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 4. Dashboard Customization */}
+      <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <Icon name="dashboard_customize" size={22} style={{ color: 'var(--md-primary)' }} />
+          <div>
+            <h2 style={{ fontSize: 18 }}>Dashboard &amp; Layout</h2>
+            <div style={{ fontSize: 12.5, color: 'var(--md-on-surface-variant)' }}>
+              Choose which helpers appear on your Today view
+            </div>
+          </div>
+        </div>
+
+        {(
+          [
+            ['showCalendarEvents', 'Show Google Calendar Events Card', 'View and adjust today’s synced calendar events'],
+            ['showOverdueTray', 'Show Overdue Reschedule Tray', 'Surface unfinished past tasks with 1-tap Move to Today'],
+            ['showQuickAdd', 'Show Quick-Add Composer', 'Fast inline task entry bar at the top of Today'],
+            ['showCompletedToday', 'Show Completed Today Section', 'Keep finished tasks visible so you can adjust actual effort'],
+          ] as const
+        ).map(([key, title, desc]) => {
+          const isOn = currentUser.dashboard[key];
+          return (
+            <div
+              key={key}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                padding: '8px 0',
+                borderBottom: '1px solid var(--md-outline-variant)',
+              }}
+            >
+              <div>
+                <div style={{ fontWeight: 600, fontSize: 13.5 }}>{title}</div>
+                <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>{desc}</div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={isOn}
+                className={`m3-switch ${isOn ? 'on' : ''}`}
+                onClick={() => updateDashboardSettings({ [key]: !isOn })}
+              >
+                <span className="m3-switch-thumb" />
+              </button>
+            </div>
+          );
+        })}
+      </section>
+
+      {/* 5. Personal Bandwidth Engine Configuration */}
+      <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <Icon name="speed" size={22} style={{ color: 'var(--md-primary)' }} />
+          <div>
+            <h2 style={{ fontSize: 18 }}>Personal {currentUser.bandwidth.metricName} Engine</h2>
+            <div style={{ fontSize: 12.5, color: 'var(--md-on-surface-variant)' }}>
+              Fine-tune daily active hours, weekday capacity, multipliers, or rename the metric
+            </div>
+          </div>
+        </div>
+
+        <div className="grid-3">
+          <div className="field-group">
+            <label className="field-label">Metric Display Name</label>
+            <input
+              type="text"
+              className="m3-input"
+              value={currentUser.bandwidth.metricName}
+              onChange={(e) => updateBandwidthSettings({ metricName: e.target.value })}
+              placeholder="Bandwidth"
+            />
+          </div>
+          <div className="field-group">
+            <label className="field-label">Active Hours = 100% Day</label>
+            <input
+              type="number"
+              min={2}
+              max={16}
+              step={0.5}
+              className="m3-input"
+              value={currentUser.bandwidth.dailyActiveHours}
+              onChange={(e) =>
+                updateBandwidthSettings({ dailyActiveHours: Math.max(2, Number(e.target.value) || 8) })
+              }
+            />
+          </div>
+          <div className="field-group">
+            <label className="field-label">Amber Warning Threshold (%)</label>
+            <input
+              type="number"
+              min={50}
+              max={100}
+              className="m3-input"
+              value={currentUser.bandwidth.warningThresholdPct}
+              onChange={(e) =>
+                updateBandwidthSettings({ warningThresholdPct: Number(e.target.value) || 85 })
+              }
+            />
+          </div>
+        </div>
+
+        <div className="field-group">
+          <label className="field-label">Default Capacity % by Day of Week</label>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(80px, 1fr))', gap: 8 }}>
+            {WEEKDAYS.map((day, idx) => (
+              <div key={day} className="m3-card" style={{ padding: 8, textAlign: 'center' }}>
+                <div style={{ fontSize: 11.5, fontWeight: 700, marginBottom: 4 }}>{day}</div>
+                <input
+                  type="number"
+                  min={10}
+                  max={200}
+                  step={5}
+                  className="m3-input"
+                  style={{ padding: '4px 6px', textAlign: 'center', fontSize: 13 }}
+                  value={currentUser.bandwidth.weekdayCapacity[idx]}
+                  onChange={(e) => handleWeekdayCapChange(idx, Number(e.target.value))}
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="field-group">
+          <label className="field-label">Complexity Multipliers</label>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 8 }}>
+            {(['low', 'medium', 'high', 'draining'] as ComplexityLevel[]).map((lvl) => (
+              <div key={lvl} className="m3-card" style={{ padding: 10 }}>
+                <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>
+                  {COMPLEXITY_META[lvl].label}
+                </div>
+                <input
+                  type="number"
+                  step={0.05}
+                  min={0.25}
+                  max={4}
+                  className="m3-input"
+                  style={{ padding: '5px 8px' }}
+                  value={currentUser.bandwidth.complexityMultipliers[lvl]}
+                  onChange={(e) => handleMultiplierChange(lvl, Number(e.target.value))}
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+          <div>
+            <div style={{ fontWeight: 600, fontSize: 13.5 }}>Count Google Calendar Events in Daily Load</div>
+            <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+              Automatically deduct synced calendar meetings from your daily headroom
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={currentUser.bandwidth.includeCalendarEvents}
+            className={`m3-switch ${currentUser.bandwidth.includeCalendarEvents ? 'on' : ''}`}
+            onClick={() =>
+              updateBandwidthSettings({
+                includeCalendarEvents: !currentUser.bandwidth.includeCalendarEvents,
+              })
+            }
+          >
+            <span className="m3-switch-thumb" />
+          </button>
+        </div>
+      </section>
+
+      {/* 6. Workspace Members (up to 5), Firebase Sync & Google Integrations */}
+      <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Icon name="group" size={22} style={{ color: 'var(--md-primary)' }} />
+            <div>
+              <h2 style={{ fontSize: 18 }}>
+                Workspace Members ({allMembers.length} / {MAX_WORKSPACE_MEMBERS})
+              </h2>
+              <div style={{ fontSize: 12.5, color: 'var(--md-on-surface-variant)' }}>
+                Flexible for solo, couple, household, or small team up to {MAX_WORKSPACE_MEMBERS} Google accounts
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <button type="button" className="btn btn-tonal btn-sm" onClick={copyInviteCode}>
+              <Icon name="content_copy" size={15} />
+              Invite: {household.inviteCode}
+            </button>
+            {mode === 'firebase' ? (
+              <button type="button" className="btn btn-outlined btn-sm" onClick={signOutGoogle}>
+                Sign Out
+              </button>
+            ) : (
+              <button type="button" className="btn btn-filled btn-sm" onClick={signInWithGoogle}>
+                <Icon name="login" size={16} />
+                {firebaseReady ? 'Sign in with Google' : 'Connect Firebase'}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Member list */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {allMembers.map((member) => (
+            <div
+              key={member.uid}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                padding: '8px 12px',
+                borderRadius: 12,
+                background: 'var(--md-surface-container-low)',
+                border: '1px solid var(--md-outline-variant)',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span className="avatar-circle" style={{ background: member.avatarColor }}>
+                  {member.initials}
+                </span>
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 13.5 }}>
+                    {member.displayName} {member.uid === currentUser.uid ? '(You)' : ''}
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+                    {member.email}
+                  </div>
+                </div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span className="meta-badge">
+                  <Icon name={member.shareTasksWithGroup ? 'visibility' : 'visibility_off'} size={13} />
+                  {member.shareTasksWithGroup ? 'Tasks visible' : 'Tasks private'}
+                </span>
+                {mode === 'demo' && member.uid !== currentUser.uid && (
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    style={{ width: 28, height: 28 }}
+                    onClick={() => removeDemoMember(member.uid)}
+                    title={`Remove ${member.displayName}`}
+                  >
+                    <Icon name="person_remove" size={16} />
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Add up to 5 members in Preview Mode */}
+        {mode === 'demo' && allMembers.length < MAX_WORKSPACE_MEMBERS && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (addDemoMember(newMemberName, newMemberEmail)) {
+                setNewMemberName('');
+                setNewMemberEmail('');
+              }
+            }}
+            style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}
+          >
+            <input
+              type="text"
+              className="m3-input"
+              style={{ flex: 1, minWidth: 140 }}
+              placeholder="Add member name (e.g. Jordan)"
+              value={newMemberName}
+              onChange={(e) => setNewMemberName(e.target.value)}
+            />
+            <input
+              type="email"
+              className="m3-input"
+              style={{ flex: 1, minWidth: 160 }}
+              placeholder="Email (optional)"
+              value={newMemberEmail}
+              onChange={(e) => setNewMemberEmail(e.target.value)}
+            />
+            <button type="submit" className="btn btn-tonal">
+              <Icon name="person_add" size={16} />
+              Add Member
+            </button>
+          </form>
+        )}
+
+        {/* Join via invite code */}
+        {mode === 'firebase' && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              await joinHouseholdByCode(joinCode);
+              setJoinCode('');
+            }}
+            style={{ display: 'flex', gap: 8 }}
+          >
+            <input
+              type="text"
+              className="m3-input"
+              placeholder="Have a workspace invite code? Enter it here…"
+              value={joinCode}
+              onChange={(e) => setJoinCode(e.target.value)}
+            />
+            <button type="submit" className="btn btn-outlined">
+              Join
+            </button>
+          </form>
+        )}
+
+        {/* Push Notifications */}
+        <div
+          className="m3-card"
+          style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}
+        >
+          <div>
+            <div style={{ fontWeight: 700, fontSize: 14 }}>Cross-Device Push Reminders</div>
+            <div style={{ fontSize: 12.5, color: 'var(--md-on-surface-variant)' }}>
+              Receive alerts on Android, Windows, and Web when a scheduled task reminder triggers
+            </div>
+          </div>
+          <button type="button" className="btn btn-tonal btn-sm" onClick={enableNotifications}>
+            <Icon name="notifications_active" size={16} />
+            {currentUser.notificationsEnabled ? 'Test / Refresh Push' : 'Enable Notifications'}
+          </button>
+        </div>
+
+        {/* Google Calendar & Gmail Bridge */}
+        <div className="m3-card" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div style={{ fontWeight: 700, fontSize: 14, display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Icon name="extension" size={18} style={{ color: 'var(--md-primary)' }} />
+            Google Calendar 2-Way Sync &amp; Gmail Add-on
+          </div>
+          <p style={{ margin: 0, fontSize: 12.5, color: 'var(--md-on-surface-variant)' }}>
+            Ready-to-deploy Firebase Cloud Functions (<code>functions/src/index.ts</code>) and Google Apps Script bridge (
+            <code>integrations/apps-script/Code.gs</code>) power 2-way Calendar sync, primary event Bandwidth import, the
+            Gmail Add-on sidebar, and the <code>To-Task</code> label importer.
+          </p>
+        </div>
+
+        {mode === 'demo' && (
+          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <button type="button" className="btn btn-danger-text btn-sm" onClick={resetDemoData}>
+              <Icon name="restart_alt" size={16} />
+              Reset Demo Sample Data
+            </button>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+};

@@ -1,0 +1,366 @@
+import React, { useState } from 'react';
+import { Task } from '../types/models';
+import { useAppStore } from '../data/store';
+import {
+  COMPLEXITY_META,
+  getCompletedTaskBandwidth,
+  getEffectiveTaskBandwidth,
+} from '../lib/bandwidth';
+import { formatDateTimeShort, formatDuration, formatFriendlyDate, formatTime12h, getTodayString } from '../lib/dateUtils';
+import { formatRecurrenceSummary } from '../lib/recurrence';
+import { Icon } from './Icon';
+
+interface TaskCardProps {
+  task: Task;
+  onEdit: (task: Task) => void;
+  showListBadge?: boolean;
+  showDateBadge?: boolean;
+  highlightOverdue?: boolean;
+}
+
+export const TaskCard: React.FC<TaskCardProps> = ({
+  task,
+  onEdit,
+  showListBadge = true,
+  showDateBadge = false,
+  highlightOverdue = false,
+}) => {
+  const {
+    currentUser,
+    allMembers,
+    visibleLists,
+    tags,
+    toggleTaskComplete,
+    pushTaskToTomorrow,
+    moveTaskToDate,
+    toggleSubtask,
+    setTaskActualBandwidth,
+  } = useAppStore();
+
+  const [editingActual, setEditingActual] = useState(false);
+  const [actualDraft, setActualDraft] = useState('');
+  const [showSubtasks, setShowSubtasks] = useState(false);
+
+  const isDone = task.status === 'done';
+  const plannedPct = getEffectiveTaskBandwidth(task, currentUser.bandwidth);
+  const usedPct = getCompletedTaskBandwidth(task, currentUser.bandwidth);
+  const displayPct = isDone ? usedPct : plannedPct;
+
+  const list = visibleLists.find((l) => l.id === task.listId);
+  const assignee = allMembers.find((m) => m.uid === task.assigneeId);
+  const taskTags = tags.filter((t) => task.tagIds.includes(t.id));
+
+  const doneSubtasks = task.subtasks.filter((s) => s.done).length;
+  const totalSubtasks = task.subtasks.length;
+  const subtaskPct = totalSubtasks > 0 ? Math.round((doneSubtasks / totalSubtasks) * 100) : 0;
+
+  const openActualEditor = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setActualDraft(String(usedPct));
+    setEditingActual(true);
+  };
+
+  const saveActual = (e: React.FormEvent) => {
+    e.preventDefault();
+    const val = Number(actualDraft);
+    if (!Number.isNaN(val) && val >= 0 && val <= 200) {
+      setTaskActualBandwidth(task.id, Math.round(val));
+    }
+    setEditingActual(false);
+  };
+
+  return (
+    <article className={`task-card ${isDone ? 'done' : ''}`}>
+      <button
+        type="button"
+        className={`task-check-btn ${isDone ? 'checked' : ''}`}
+        onClick={() => toggleTaskComplete(task.id)}
+        aria-label={isDone ? 'Mark as incomplete' : 'Mark as complete'}
+      >
+        {isDone && <Icon name="check" size={15} />}
+      </button>
+
+      <div className="task-body" onClick={() => onEdit(task)}>
+        <div className="task-title-row">
+          <span className="task-title">{task.title}</span>
+          {task.isPrivate && (
+            <span className="meta-badge private" title="Private to your account">
+              <Icon name="lock" size={12} />
+              Private
+            </span>
+          )}
+          {task.assignmentStatus === 'pending' && task.assigneeId !== currentUser.uid && (
+            <span className="meta-badge" title="Waiting for assignee to accept">
+              <Icon name="hourglass_empty" size={12} />
+              Awaiting {assignee?.displayName || 'assignee'}
+            </span>
+          )}
+          {task.assignmentStatus === 'declined' && (
+            <span
+              className="meta-badge"
+              style={{
+                background: 'var(--md-error-container)',
+                color: 'var(--md-on-error-container)',
+              }}
+              title={task.declineReason || 'Declined by assignee'}
+            >
+              <Icon name="person_off" size={12} />
+              {task.declineReason || 'Declined'}
+            </span>
+          )}
+        </div>
+
+        <div className="task-meta-row">
+          {showListBadge && list && (
+            <span className="meta-badge">
+              <span
+                style={{
+                  width: 7,
+                  height: 7,
+                  borderRadius: '50%',
+                  background: list.color,
+                  display: 'inline-block',
+                }}
+              />
+              {list.name}
+            </span>
+          )}
+
+          {(showDateBadge || highlightOverdue) && task.scheduledDate && (
+            <span
+              className="meta-badge"
+              style={
+                highlightOverdue
+                  ? { background: 'var(--md-error-container)', color: 'var(--md-on-error-container)' }
+                  : undefined
+              }
+            >
+              <Icon name="calendar_today" size={12} />
+              {formatFriendlyDate(task.scheduledDate)}
+            </span>
+          )}
+
+          {task.scheduledTime && (
+            <span className="meta-badge">
+              <Icon name="schedule" size={12} />
+              {formatTime12h(task.scheduledTime)}
+              {task.durationMinutes ? ` (${formatDuration(task.durationMinutes)})` : ''}
+            </span>
+          )}
+
+          {!task.scheduledTime && task.durationMinutes && (
+            <span className="meta-badge">
+              <Icon name="hourglass_top" size={12} />
+              {formatDuration(task.durationMinutes)}
+            </span>
+          )}
+
+          {task.complexity && (
+            <span className="meta-badge">
+              <Icon name={COMPLEXITY_META[task.complexity].icon} size={12} />
+              {COMPLEXITY_META[task.complexity].shortLabel}
+            </span>
+          )}
+
+          {task.recurrence && (
+            <span className="meta-badge" title={formatRecurrenceSummary(task.recurrence)}>
+              <Icon name="repeat" size={12} />
+              {formatRecurrenceSummary(task.recurrence)}
+            </span>
+          )}
+
+          {task.googleCalendarEventId && (
+            <span className="meta-badge" title="Synced 2-way with Google Calendar">
+              <Icon name="event_available" size={12} />
+              Synced
+            </span>
+          )}
+
+          {task.reminders.length > 0 && (
+            <span
+              className="meta-badge reminder"
+              title={`Reminder at ${formatDateTimeShort(task.reminders[0].triggerAt)}`}
+            >
+              <Icon name="notifications_active" size={12} />
+              {formatDateTimeShort(task.reminders[0].triggerAt)}
+            </span>
+          )}
+
+          {task.gmailSource && (
+            <a
+              href={task.gmailSource.permalink}
+              target="_blank"
+              rel="noreferrer"
+              className="meta-badge gmail"
+              onClick={(e) => e.stopPropagation()}
+              title={`Open Gmail thread: ${task.gmailSource.subject}`}
+            >
+              <Icon name="mail" size={12} />
+              Gmail
+            </a>
+          )}
+
+          {taskTags.map((tag) => (
+            <span
+              key={tag.id}
+              className="meta-badge"
+              style={{
+                border: `1px solid ${tag.color}55`,
+                color: tag.color,
+                background: `${tag.color}14`,
+              }}
+            >
+              #{tag.name}
+            </span>
+          ))}
+        </div>
+
+        {/* Subtasks progress & expandable inline checklist */}
+        {totalSubtasks > 0 && (
+          <div className="subtask-bar" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              onClick={() => setShowSubtasks((v) => !v)}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 8,
+                border: 'none',
+                background: 'transparent',
+                padding: 0,
+                fontSize: 12,
+                color: 'var(--md-on-surface-variant)',
+                width: 'fit-content',
+              }}
+            >
+              <Icon name={showSubtasks ? 'expand_less' : 'checklist'} size={15} />
+              <span>
+                {doneSubtasks}/{totalSubtasks} subtasks
+              </span>
+              <div className="subtask-progress-track">
+                <div className="subtask-progress-fill" style={{ width: `${subtaskPct}%` }} />
+              </div>
+            </button>
+
+            {showSubtasks && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, paddingLeft: 4, marginTop: 2 }}>
+                {task.subtasks.map((st) => (
+                  <label
+                    key={st.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      fontSize: 12.5,
+                      cursor: 'pointer',
+                      textDecoration: st.done ? 'line-through' : 'none',
+                      color: st.done ? 'var(--md-on-surface-variant)' : 'var(--md-on-surface)',
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={st.done}
+                      onChange={() => toggleSubtask(task.id, st.id)}
+                    />
+                    {st.title}
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Inline actual bandwidth adjustment after completion */}
+        {isDone && editingActual && (
+          <form
+            onSubmit={saveActual}
+            onClick={(e) => e.stopPropagation()}
+            style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8 }}
+          >
+            <span style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>Actual used %:</span>
+            <input
+              type="number"
+              min={0}
+              max={200}
+              value={actualDraft}
+              onChange={(e) => setActualDraft(e.target.value)}
+              className="m3-input"
+              style={{ width: 72, padding: '4px 8px', fontSize: 12.5 }}
+              autoFocus
+            />
+            <button type="submit" className="btn btn-filled btn-sm">
+              Save
+            </button>
+            <button
+              type="button"
+              className="btn btn-text btn-sm"
+              onClick={() => setEditingActual(false)}
+            >
+              Cancel
+            </button>
+          </form>
+        )}
+      </div>
+
+      {/* Right side: Assignee + Bandwidth Pill + Quick Reschedule */}
+      <div className="task-actions">
+        {assignee && (
+          <span
+            className="avatar-circle sm"
+            style={{ background: assignee.avatarColor }}
+            title={`Assigned to ${assignee.displayName}`}
+          >
+            {assignee.initials}
+          </span>
+        )}
+
+        {isDone ? (
+          <button
+            type="button"
+            className="bw-pill used"
+            onClick={openActualEditor}
+            title="Click to adjust actual Bandwidth used"
+          >
+            <Icon name="check_circle" size={14} filled />
+            {displayPct}%
+          </button>
+        ) : (
+          <button
+            type="button"
+            className={`bw-pill ${displayPct >= 30 ? 'heavy' : ''}`}
+            onClick={() => onEdit(task)}
+            title={
+              task.bandwidthOverridePct !== null
+                ? 'Custom Bandwidth override (click to edit)'
+                : 'Auto-calculated from Time & Complexity (click to adjust)'
+            }
+          >
+            {displayPct}%
+          </button>
+        )}
+
+        {!isDone && highlightOverdue && (
+          <button
+            type="button"
+            className="btn btn-tonal btn-sm"
+            onClick={() => moveTaskToDate(task.id, getTodayString())}
+            title="Move overdue task to Today"
+          >
+            Today
+          </button>
+        )}
+
+        {!isDone && !highlightOverdue && (
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => pushTaskToTomorrow(task.id)}
+            title="Push to tomorrow"
+          >
+            <Icon name="event_upcoming" size={18} />
+          </button>
+        )}
+      </div>
+    </article>
+  );
+};

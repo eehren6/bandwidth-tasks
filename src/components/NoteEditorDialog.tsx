@@ -1,0 +1,519 @@
+import React, { useState } from 'react';
+import {
+  Note,
+  NoteAttachment,
+  NoteChecklistItem,
+  NoteCustomField,
+  NoteFieldType,
+} from '../types/models';
+import { useAppStore } from '../data/store';
+import { formatPhoneInput } from '../lib/phoneUtils';
+import { deleteNoteImageFromStorage, uploadNoteImage } from '../lib/storage';
+import { Icon } from './Icon';
+
+interface NoteEditorDialogProps {
+  existingNote?: Note | null;
+  onClose: () => void;
+}
+
+const NOTE_TINTS: { label: string; value: string | null }[] = [
+  { label: 'Default', value: null },
+  { label: 'Blue', value: '#e8f0fe' },
+  { label: 'Green', value: '#e6f4ea' },
+  { label: 'Lavender', value: '#f3e8fd' },
+  { label: 'Amber', value: '#fef7e0' },
+  { label: 'Rose', value: '#fce8e6' },
+  { label: 'Teal', value: '#e4f7fb' },
+];
+
+const FIELD_TYPES: { type: NoteFieldType; label: string; icon: string; placeholder: string }[] = [
+  { type: 'phone', label: 'Phone Number', icon: 'call', placeholder: '(555) 123-4567' },
+  { type: 'secret', label: 'Masked Code / Secret', icon: 'password', placeholder: 'Gate code, Wi-Fi password…' },
+  { type: 'text', label: 'Custom Text', icon: 'short_text', placeholder: 'Value…' },
+  { type: 'url', label: 'Website Link', icon: 'link', placeholder: 'https://…' },
+  { type: 'email', label: 'Email Address', icon: 'mail', placeholder: 'name@example.com' },
+  { type: 'address', label: 'Address (Maps)', icon: 'location_on', placeholder: '123 Main St, City' },
+];
+
+export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({ existingNote, onClose }) => {
+  const { household, currentUser, tags, createNote, updateNote, deleteNote, convertNoteToTask, pushToast } = useAppStore();
+
+  const [title, setTitle] = useState(existingNote?.title ?? '');
+  const [content, setContent] = useState(existingNote?.content ?? '');
+  const [color, setColor] = useState<string | null>(existingNote?.color ?? null);
+  const [pinned, setPinned] = useState(existingNote?.pinned ?? false);
+  const [isPrivate, setIsPrivate] = useState(existingNote?.isPrivate ?? false);
+  const [tagIds, setTagIds] = useState<string[]>(existingNote?.tagIds ?? []);
+
+  // Checklist
+  const [checklist, setChecklist] = useState<NoteChecklistItem[]>(existingNote?.checklist ?? []);
+  const [newCheckItem, setNewCheckItem] = useState('');
+
+  // Image Attachments
+  const [attachments, setAttachments] = useState<NoteAttachment[]>(existingNote?.attachments ?? []);
+  const [uploading, setUploading] = useState(false);
+
+  // Custom Fields
+  const [customFields, setCustomFields] = useState<NoteCustomField[]>(
+    existingNote?.customFields ?? []
+  );
+  const [fieldType, setFieldType] = useState<NoteFieldType>('phone');
+  const [fieldLabel, setFieldLabel] = useState('');
+  const [fieldValue, setFieldValue] = useState('');
+  const [fieldMasked, setFieldMasked] = useState(true);
+
+  const addChecklistItem = () => {
+    if (!newCheckItem.trim()) return;
+    setChecklist((prev) => [
+      ...prev,
+      { id: `nc-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, text: newCheckItem.trim(), done: false },
+    ]);
+    setNewCheckItem('');
+  };
+
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    setUploading(true);
+    try {
+      const added: NoteAttachment[] = [];
+      for (const file of files) {
+        if (!file.type.startsWith('image/')) continue;
+        const uploaded = await uploadNoteImage(file, household.id, currentUser.uid);
+        added.push({
+          id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          name: file.name,
+          dataUrl: uploaded.dataUrl,
+          storagePath: uploaded.storagePath,
+          mimeType: 'image/jpeg',
+          addedAt: new Date().toISOString(),
+        });
+      }
+      setAttachments((prev) => [...prev, ...added]);
+    } catch {
+      pushToast('Could not upload one of the selected images');
+    } finally {
+      setUploading(false);
+      e.target.value = '';
+    }
+  };
+
+  const addCustomField = () => {
+    if (!fieldLabel.trim() || !fieldValue.trim()) return;
+    const formattedValue = fieldType === 'phone' ? formatPhoneInput(fieldValue) : fieldValue.trim();
+    setCustomFields((prev) => [
+      ...prev,
+      {
+        id: `cf-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        label: fieldLabel.trim(),
+        type: fieldType,
+        value: formattedValue,
+        masked: fieldType === 'phone' || fieldType === 'secret' ? fieldMasked : false,
+      },
+    ]);
+    setFieldLabel('');
+    setFieldValue('');
+  };
+
+  const handleSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim() && !content.trim() && checklist.length === 0 && customFields.length === 0) {
+      return;
+    }
+    const payload = {
+      title: title.trim() || 'Untitled Note',
+      content,
+      color,
+      pinned,
+      isPrivate,
+      tagIds,
+      checklist,
+      attachments,
+      customFields,
+    };
+    if (existingNote) {
+      updateNote(existingNote.id, payload);
+    } else {
+      createNote(payload);
+    }
+    onClose();
+  };
+
+  const selectedFieldMeta = FIELD_TYPES.find((f) => f.type === fieldType) || FIELD_TYPES[0];
+
+  return (
+    <div className="dialog-backdrop" onClick={onClose}>
+      <form className="dialog-surface" onClick={(e) => e.stopPropagation()} onSubmit={handleSave}>
+        <div className="dialog-header">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <h2 style={{ fontSize: 18 }}>{existingNote ? 'Edit Note' : 'New Note'}</h2>
+            <button
+              type="button"
+              className={`chip ${pinned ? 'selected' : ''}`}
+              onClick={() => setPinned((v) => !v)}
+              title="Pin note to top"
+            >
+              <Icon name="push_pin" size={15} filled={pinned} />
+              {pinned ? 'Pinned' : 'Pin'}
+            </button>
+          </div>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
+            <Icon name="close" />
+          </button>
+        </div>
+
+        <div className="dialog-body">
+          <div className="field-group">
+            <label className="field-label">Title</label>
+            <input
+              type="text"
+              className="m3-input"
+              placeholder="Note title…"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              autoFocus
+            />
+          </div>
+
+          <div className="field-group">
+            <label className="field-label">Notes</label>
+            <textarea
+              className="m3-textarea"
+              rows={3}
+              placeholder="Write anything down…"
+              value={content}
+              onChange={(e) => setContent(e.target.value)}
+            />
+          </div>
+
+          {/* Checklist / List of stuff */}
+          <div className="m3-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ fontWeight: 700, fontSize: 13.5, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Icon name="checklist" size={18} style={{ color: 'var(--md-primary)' }} />
+              Checklist / List Items ({checklist.length})
+            </div>
+            {checklist.map((item) => (
+              <div key={item.id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <input
+                  type="checkbox"
+                  checked={item.done}
+                  onChange={() =>
+                    setChecklist((prev) =>
+                      prev.map((c) => (c.id === item.id ? { ...c, done: !c.done } : c))
+                    )
+                  }
+                />
+                <span style={{ flex: 1, textDecoration: item.done ? 'line-through' : 'none' }}>
+                  {item.text}
+                </span>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  style={{ width: 26, height: 26 }}
+                  onClick={() => setChecklist((prev) => prev.filter((c) => c.id !== item.id))}
+                >
+                  <Icon name="close" size={15} />
+                </button>
+              </div>
+            ))}
+            <div style={{ display: 'flex', gap: 8 }}>
+              <input
+                type="text"
+                className="m3-input"
+                placeholder="Add list item…"
+                value={newCheckItem}
+                onChange={(e) => setNewCheckItem(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addChecklistItem();
+                  }
+                }}
+              />
+              <button type="button" className="btn btn-tonal" onClick={addChecklistItem}>
+                Add
+              </button>
+            </div>
+          </div>
+
+          {/* Custom Fields (Phone with mask + tel:, Secret, URL, Address, Email, Text) */}
+          <div className="m3-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ fontWeight: 700, fontSize: 13.5, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Icon name="tune" size={18} style={{ color: 'var(--md-primary)' }} />
+              Custom Fields (Phone, Codes, Links, Addresses)
+            </div>
+
+            {customFields.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {customFields.map((f) => {
+                  const meta = FIELD_TYPES.find((ft) => ft.type === f.type);
+                  return (
+                    <div
+                      key={f.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        padding: '7px 10px',
+                        borderRadius: 10,
+                        background: 'var(--md-surface-container-lowest)',
+                        border: '1px solid var(--md-outline-variant)',
+                        fontSize: 12.5,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                        <Icon name={meta?.icon || 'label'} size={16} style={{ color: 'var(--md-primary)' }} />
+                        <strong>{f.label}:</strong>
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {f.value}
+                        </span>
+                        {f.masked && (
+                          <span className="meta-badge private" style={{ fontSize: 10.5 }}>
+                            Masked
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        style={{ width: 26, height: 26 }}
+                        onClick={() => setCustomFields((prev) => prev.filter((item) => item.id !== f.id))}
+                      >
+                        <Icon name="close" size={15} />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="grid-2">
+              <select
+                className="m3-select"
+                value={fieldType}
+                onChange={(e) => {
+                  const next = e.target.value as NoteFieldType;
+                  setFieldType(next);
+                  setFieldMasked(next === 'phone' || next === 'secret');
+                }}
+              >
+                {FIELD_TYPES.map((ft) => (
+                  <option key={ft.type} value={ft.type}>
+                    {ft.label}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                className="m3-input"
+                placeholder="Label (e.g. Plumber, Gate Code)"
+                value={fieldLabel}
+                onChange={(e) => setFieldLabel(e.target.value)}
+              />
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <input
+                type={fieldType === 'phone' ? 'tel' : 'text'}
+                className="m3-input"
+                style={{ flex: 1, minWidth: 160 }}
+                placeholder={selectedFieldMeta.placeholder}
+                value={fieldValue}
+                onChange={(e) =>
+                  setFieldValue(
+                    fieldType === 'phone' ? formatPhoneInput(e.target.value) : e.target.value
+                  )
+                }
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addCustomField();
+                  }
+                }}
+              />
+              {(fieldType === 'phone' || fieldType === 'secret') && (
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12 }}>
+                  <input
+                    type="checkbox"
+                    checked={fieldMasked}
+                    onChange={(e) => setFieldMasked(e.target.checked)}
+                  />
+                  Mask
+                </label>
+              )}
+              <button type="button" className="btn btn-tonal btn-sm" onClick={addCustomField}>
+                Add Field
+              </button>
+            </div>
+          </div>
+
+          {/* Image Attachments */}
+          <div className="m3-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div style={{ fontWeight: 700, fontSize: 13.5, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <Icon name="image" size={18} style={{ color: 'var(--md-primary)' }} />
+                Images ({attachments.length})
+              </div>
+              <label className="btn btn-outlined btn-sm" style={{ cursor: 'pointer' }}>
+                <Icon name="add_photo_alternate" size={16} />
+                {uploading ? 'Processing…' : 'Attach Image'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  onChange={handleImageUpload}
+                  style={{ display: 'none' }}
+                />
+              </label>
+            </div>
+
+            {attachments.length > 0 && (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(96px, 1fr))', gap: 8 }}>
+                {attachments.map((att) => (
+                  <div
+                    key={att.id}
+                    style={{
+                      position: 'relative',
+                      borderRadius: 10,
+                      overflow: 'hidden',
+                      border: '1px solid var(--md-outline-variant)',
+                      aspectRatio: '1',
+                    }}
+                  >
+                    <img
+                      src={att.dataUrl}
+                      alt={att.name}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void deleteNoteImageFromStorage(att.storagePath);
+                        setAttachments((prev) => prev.filter((a) => a.id !== att.id));
+                      }}
+                      style={{
+                        position: 'absolute',
+                        top: 4,
+                        right: 4,
+                        width: 24,
+                        height: 24,
+                        borderRadius: '50%',
+                        border: 'none',
+                        background: 'rgba(0,0,0,0.65)',
+                        color: '#fff',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                      title="Remove image"
+                    >
+                      <Icon name="close" size={14} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Note Tint, Privacy & Tags */}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span className="field-label" style={{ marginRight: 4 }}>Color:</span>
+              {NOTE_TINTS.map((tint) => (
+                <button
+                  key={tint.label}
+                  type="button"
+                  title={tint.label}
+                  onClick={() => setColor(tint.value)}
+                  style={{
+                    width: 24,
+                    height: 24,
+                    borderRadius: '50%',
+                    background: tint.value || 'var(--md-surface-container-lowest)',
+                    border:
+                      color === tint.value
+                        ? '2.5px solid var(--md-primary)'
+                        : '1px solid var(--md-outline)',
+                  }}
+                />
+              ))}
+            </div>
+
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={isPrivate}
+                onChange={(e) => setIsPrivate(e.target.checked)}
+              />
+              <Icon name="lock" size={15} />
+              Private note
+            </label>
+          </div>
+
+          {tags.length > 0 && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              {tags.map((tag) => {
+                const selected = tagIds.includes(tag.id);
+                return (
+                  <button
+                    key={tag.id}
+                    type="button"
+                    className={`chip ${selected ? 'selected' : ''}`}
+                    style={selected ? { background: `${tag.color}22`, color: tag.color } : undefined}
+                    onClick={() =>
+                      setTagIds((prev) =>
+                        prev.includes(tag.id) ? prev.filter((id) => id !== tag.id) : [...prev, tag.id]
+                      )
+                    }
+                  >
+                    #{tag.name}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className="dialog-footer">
+          <div style={{ display: 'flex', gap: 6 }}>
+            {existingNote && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-danger-text btn-sm"
+                  onClick={() => {
+                    deleteNote(existingNote.id);
+                    onClose();
+                  }}
+                >
+                  <Icon name="delete" size={16} />
+                  Delete
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-outlined btn-sm"
+                  onClick={() => {
+                    convertNoteToTask(existingNote.id);
+                    onClose();
+                  }}
+                >
+                  <Icon name="add_task" size={16} />
+                  To Task
+                </button>
+              </>
+            )}
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" className="btn btn-text" onClick={onClose}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-filled">
+              {existingNote ? 'Save Note' : 'Create Note'}
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  );
+};

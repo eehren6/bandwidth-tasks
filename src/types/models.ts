@@ -1,0 +1,239 @@
+export type ComplexityLevel = 'low' | 'medium' | 'high' | 'draining';
+
+export type RecurrenceMode = 'fixed' | 'after_completion';
+export type RecurrenceUnit = 'days' | 'weeks' | 'months' | 'years';
+
+export interface RecurrenceRule {
+  mode: RecurrenceMode;
+  interval: number;
+  unit: RecurrenceUnit;
+  /** 0 = Sunday ... 6 = Saturday. Used when mode === 'fixed' and unit === 'weeks'. */
+  weekdays?: number[];
+  endDate?: string | null;
+}
+
+export interface Subtask {
+  id: string;
+  title: string;
+  done: boolean;
+}
+
+export interface TaskReminder {
+  id: string;
+  /** ISO datetime string (local or UTC) */
+  triggerAt: string;
+  /** UID of the workspace member who receives the push reminder */
+  targetUid: string;
+  sent: boolean;
+  note?: string;
+}
+
+export interface GmailSource {
+  threadId: string;
+  messageId?: string;
+  subject: string;
+  snippet?: string;
+  permalink: string;
+}
+
+export type AssignmentStatus = 'accepted' | 'pending' | 'declined';
+
+export interface Task {
+  id: string;
+  householdId: string;
+  listId: string;
+  isPrivate: boolean;
+  ownerId: string;
+  assigneeId: string;
+  /** Tracks incoming tasks assigned by another workspace member */
+  assignmentStatus?: AssignmentStatus;
+  assignedByUid?: string | null;
+  declineReason?: string | null;
+  title: string;
+  notes: string;
+  tagIds: string[];
+  subtasks: Subtask[];
+  status: 'todo' | 'done';
+  /** YYYY-MM-DD local date string, or null if unscheduled */
+  scheduledDate: string | null;
+  /** HH:mm 24-hour local time, or null if all-day / anytime */
+  scheduledTime: string | null;
+  durationMinutes: number | null;
+  complexity: ComplexityLevel | null;
+  /** Manual override percentage; when null, calculated from duration + complexity */
+  bandwidthOverridePct: number | null;
+  /** Optional adjusted percentage logged after completion */
+  actualBandwidthPct: number | null;
+  recurrence: RecurrenceRule | null;
+  reminders: TaskReminder[];
+  googleCalendarEventId: string | null;
+  gmailSource: GmailSource | null;
+  completedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ListSortMode = 'bandwidth_desc' | 'time_asc' | 'created_desc' | 'title_asc';
+export type ListGroupMode = 'none' | 'assignee' | 'complexity' | 'tag';
+
+export interface TaskList {
+  id: string;
+  householdId: string;
+  name: string;
+  description?: string;
+  icon: string;
+  color: string;
+  isPrivate: boolean;
+  ownerId: string;
+  defaultSort: ListSortMode;
+  defaultGroup: ListGroupMode;
+  order: number;
+}
+
+export interface Tag {
+  id: string;
+  householdId: string;
+  name: string;
+  color: string;
+}
+
+/* ==========================================================================
+   Notes Feature (Lists of stuff, Images, Custom Fields with Phone Masking)
+   ========================================================================== */
+
+export interface NoteChecklistItem {
+  id: string;
+  text: string;
+  done: boolean;
+}
+
+export interface NoteAttachment {
+  id: string;
+  name: string;
+  /** Compressed data URL (local) or Firebase Storage download URL */
+  dataUrl: string;
+  /** Optional Firebase Storage path for cleanup on delete */
+  storagePath?: string;
+  mimeType: string;
+  addedAt: string;
+}
+
+export type NoteFieldType = 'phone' | 'text' | 'secret' | 'url' | 'email' | 'address';
+
+export interface NoteCustomField {
+  id: string;
+  label: string;
+  type: NoteFieldType;
+  value: string;
+  /** Mask sensitive values (e.g. phone numbers or codes) until revealed */
+  masked?: boolean;
+}
+
+export interface Note {
+  id: string;
+  householdId: string;
+  ownerId: string;
+  isPrivate: boolean;
+  pinned: boolean;
+  title: string;
+  content: string;
+  color: string | null;
+  tagIds: string[];
+  checklist: NoteChecklistItem[];
+  attachments: NoteAttachment[];
+  customFields: NoteCustomField[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CalendarEventItem {
+  id: string;
+  uid: string;
+  householdId: string;
+  /** YYYY-MM-DD */
+  date: string;
+  /** HH:mm */
+  startTime: string;
+  /** HH:mm */
+  endTime: string;
+  durationMinutes: number;
+  title: string;
+  complexity: ComplexityLevel;
+  excludeFromBandwidth: boolean;
+  calendarName: string;
+  isAppManagedTask?: boolean;
+}
+
+export interface DailyCapacityOverride {
+  id: string;
+  uid: string;
+  householdId: string;
+  /** YYYY-MM-DD */
+  date: string;
+  capacityPct: number;
+  label: string;
+}
+
+export interface ThemeSettings {
+  seedColor: string;
+  mode: 'light' | 'dark' | 'system';
+  density: 'comfortable' | 'compact';
+}
+
+export interface DashboardSettings {
+  showCalendarEvents: boolean;
+  showOverdueTray: boolean;
+  showCompletedToday: boolean;
+  showQuickAdd: boolean;
+}
+
+export interface BandwidthSettings {
+  metricName: string;
+  dailyActiveHours: number;
+  /** Sun=0 through Sat=6 capacity percentages */
+  weekdayCapacity: [number, number, number, number, number, number, number];
+  includeCalendarEvents: boolean;
+  defaultCalendarComplexity: ComplexityLevel;
+  warningThresholdPct: number;
+  complexityMultipliers: Record<ComplexityLevel, number>;
+}
+
+export interface UserProfile {
+  uid: string;
+  displayName: string;
+  email: string;
+  initials: string;
+  avatarColor: string;
+  photoURL?: string;
+  householdId: string;
+  /** Opt-in: allow other workspace members to browse your non-private tasks */
+  shareTasksWithGroup: boolean;
+  theme: ThemeSettings;
+  dashboard: DashboardSettings;
+  bandwidth: BandwidthSettings;
+  notificationsEnabled: boolean;
+  calendarSyncEnabled: boolean;
+  gmailSyncEnabled: boolean;
+}
+
+export const MAX_WORKSPACE_MEMBERS = 5;
+
+export interface Household {
+  id: string;
+  name: string;
+  inviteCode: string;
+  memberUids: string[];
+  memberEmails: string[];
+  createdAt: string;
+}
+
+export type ActiveNavView =
+  | { type: 'today' }
+  | { type: 'all_tasks' }
+  | { type: 'upcoming' }
+  | { type: 'notes' }
+  | { type: 'history' }
+  | { type: 'help' }
+  | { type: 'list'; listId: string }
+  | { type: 'tags'; tagId?: string }
+  | { type: 'settings' };

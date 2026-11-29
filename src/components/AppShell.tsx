@@ -1,0 +1,551 @@
+import React, { useState } from 'react';
+import { ActiveNavView } from '../types/models';
+import { useAppStore } from '../data/store';
+import { getMetricTerminology } from '../config/terminology';
+import { getTodayString } from '../lib/dateUtils';
+import { CreateListDialog } from './CreateListDialog';
+import { Icon } from './Icon';
+
+interface AppShellProps {
+  activeView: ActiveNavView;
+  onSelectView: (view: ActiveNavView) => void;
+  onOpenNewTask: () => void;
+  onOpenSearch: () => void;
+  title: string;
+  children: React.ReactNode;
+}
+
+export const AppShell: React.FC<AppShellProps> = ({
+  activeView,
+  onSelectView,
+  onOpenNewTask,
+  onOpenSearch,
+  title,
+  children,
+}) => {
+  const {
+    mode,
+    firebaseReady,
+    currentUser,
+    allMembers,
+    visibleLists,
+    visibleTasks,
+    pendingAssignedTasks,
+    visibleNotes,
+    toasts,
+    dismissToast,
+    switchDemoUser,
+    signInWithGoogle,
+    updateThemeSettings,
+  } = useAppStore();
+
+  const [createListOpen, setCreateListOpen] = useState(false);
+  const [mobileListsOpen, setMobileListsOpen] = useState(false);
+
+  const metric = getMetricTerminology(currentUser.bandwidth.metricName);
+  const today = getTodayString();
+
+  const todayCount = visibleTasks.filter(
+    (t) =>
+      t.status === 'todo' &&
+      t.assignmentStatus !== 'pending' &&
+      t.assigneeId === currentUser.uid &&
+      t.scheduledDate !== null &&
+      t.scheduledDate <= today
+  ).length;
+
+  const openCount = visibleTasks.filter(
+    (t) => t.status === 'todo' && t.assigneeId === currentUser.uid
+  ).length;
+
+  const toggleLightDark = () => {
+    const next = currentUser.theme.mode === 'dark' ? 'light' : 'dark';
+    updateThemeSettings({ mode: next });
+  };
+
+  return (
+    <div className="app-shell">
+      {/* Desktop Material 3 Navigation Drawer */}
+      <aside className="nav-drawer">
+        <div className="brand-header">
+          <div className="brand-logo">
+            <Icon name="speed" size={20} filled />
+          </div>
+          <div>
+            <div className="brand-title">{metric.singular}</div>
+            <div className="brand-sub">Tasks &amp; Notes</div>
+          </div>
+        </div>
+
+        <button type="button" className="fab-desktop" onClick={onOpenNewTask}>
+          <Icon name="add" size={22} />
+          New Task
+        </button>
+
+        <nav style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+          <button
+            type="button"
+            className={`nav-item ${activeView.type === 'today' ? 'active' : ''}`}
+            onClick={() => onSelectView({ type: 'today' })}
+          >
+            <Icon name="today" filled={activeView.type === 'today'} />
+            <span>Today</span>
+            {todayCount > 0 && <span className="nav-item-badge">{todayCount}</span>}
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${activeView.type === 'all_tasks' ? 'active' : ''}`}
+            onClick={() => onSelectView({ type: 'all_tasks' })}
+          >
+            <Icon name="checklist_rtl" filled={activeView.type === 'all_tasks'} />
+            <span>All Open Tasks</span>
+            {(openCount > 0 || pendingAssignedTasks.length > 0) && (
+              <span className="nav-item-badge">
+                {openCount}
+                {pendingAssignedTasks.length > 0 ? ` · ${pendingAssignedTasks.length} new` : ''}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${activeView.type === 'upcoming' ? 'active' : ''}`}
+            onClick={() => onSelectView({ type: 'upcoming' })}
+          >
+            <Icon name="calendar_view_week" filled={activeView.type === 'upcoming'} />
+            <span>Upcoming (7d)</span>
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${activeView.type === 'notes' ? 'active' : ''}`}
+            onClick={() => onSelectView({ type: 'notes' })}
+          >
+            <Icon name="sticky_note_2" filled={activeView.type === 'notes'} />
+            <span>Notes</span>
+            {visibleNotes.length > 0 && (
+              <span className="nav-item-badge">{visibleNotes.length}</span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${activeView.type === 'tags' ? 'active' : ''}`}
+            onClick={() => onSelectView({ type: 'tags' })}
+          >
+            <Icon name="label" filled={activeView.type === 'tags'} />
+            <span>Tags</span>
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${activeView.type === 'history' ? 'active' : ''}`}
+            onClick={() => onSelectView({ type: 'history' })}
+          >
+            <Icon name="history" filled={activeView.type === 'history'} />
+            <span>History &amp; Trends</span>
+          </button>
+        </nav>
+
+        <div className="nav-section-label">
+          <span>Custom Lists</span>
+          <button
+            type="button"
+            className="icon-btn"
+            style={{ width: 26, height: 26 }}
+            onClick={() => setCreateListOpen(true)}
+            title="Create custom list"
+          >
+            <Icon name="add" size={18} />
+          </button>
+        </div>
+
+        <nav style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: 1 }}>
+          {visibleLists.map((list) => {
+            const count = visibleTasks.filter(
+              (t) => t.listId === list.id && t.status === 'todo'
+            ).length;
+            const isActive = activeView.type === 'list' && activeView.listId === list.id;
+            return (
+              <button
+                key={list.id}
+                type="button"
+                className={`nav-item ${isActive ? 'active' : ''}`}
+                onClick={() => onSelectView({ type: 'list', listId: list.id })}
+              >
+                <Icon
+                  name={list.icon}
+                  filled={isActive}
+                  style={{ color: isActive ? undefined : list.color }}
+                />
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {list.name}
+                </span>
+                {list.isPrivate && <Icon name="lock" size={14} style={{ opacity: 0.7 }} />}
+                {count > 0 && <span className="nav-item-badge">{count}</span>}
+              </button>
+            );
+          })}
+
+          <button
+            type="button"
+            className="nav-item"
+            style={{ opacity: 0.85, marginTop: 4 }}
+            onClick={() => setCreateListOpen(true)}
+          >
+            <Icon name="playlist_add" size={20} />
+            <span>New Custom List</span>
+          </button>
+        </nav>
+
+        <div style={{ borderTop: '1px solid var(--md-outline-variant)', paddingTop: 8, display: 'flex', flexDirection: 'column', gap: 2 }}>
+          <button
+            type="button"
+            className={`nav-item ${activeView.type === 'help' ? 'active' : ''}`}
+            onClick={() => onSelectView({ type: 'help' })}
+          >
+            <Icon name="menu_book" filled={activeView.type === 'help'} />
+            <span>Help &amp; Guide</span>
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${activeView.type === 'settings' ? 'active' : ''}`}
+            onClick={() => onSelectView({ type: 'settings' })}
+          >
+            <Icon name="settings" filled={activeView.type === 'settings'} />
+            <span>Settings &amp; Import</span>
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content Surface */}
+      <div className="main-surface">
+        <header className="top-bar">
+          <div className="top-bar-left">
+            <h1 className="top-bar-title">{title}</h1>
+            {mode === 'demo' && (
+              <span
+                className="meta-badge"
+                title="Local preview mode — switch accounts or add up to 5 members in Settings"
+              >
+                Preview
+              </span>
+            )}
+          </div>
+
+          <div className="top-bar-right">
+            {/* Prominent Sign-In pill when in Preview Mode, or signed-in Google account pill */}
+            {mode === 'demo' && firebaseReady && (
+              <button
+                type="button"
+                className="btn btn-filled btn-sm"
+                onClick={signInWithGoogle}
+                title="Sign in with your Google account"
+              >
+                <Icon name="login" size={16} />
+                Sign In
+              </button>
+            )}
+
+            {mode === 'firebase' && (
+              <button
+                type="button"
+                className="account-pill-btn active"
+                style={{
+                  border: '1px solid var(--md-outline-variant)',
+                  background: 'var(--md-surface-container)',
+                }}
+                onClick={() => onSelectView({ type: 'settings' })}
+                title={`Signed in as ${currentUser.email}`}
+              >
+                <span className="avatar-circle sm" style={{ background: currentUser.avatarColor }}>
+                  {currentUser.initials}
+                </span>
+                <span style={{ maxWidth: 110, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {currentUser.displayName}
+                </span>
+              </button>
+            )}
+
+            {/* Demo workspace member switcher (pills for <=3 members, select for 4-5 members) */}
+            {mode === 'demo' && allMembers.length > 1 && allMembers.length <= 3 && (
+              <div className="account-switcher" title="Switch active workspace member">
+                {allMembers.map((member) => (
+                  <button
+                    key={member.uid}
+                    type="button"
+                    className={`account-pill-btn ${member.uid === currentUser.uid ? 'active' : ''}`}
+                    onClick={() => switchDemoUser(member.uid)}
+                  >
+                    <span className="avatar-circle sm" style={{ background: member.avatarColor }}>
+                      {member.initials}
+                    </span>
+                    <span>{member.displayName}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {mode === 'demo' && allMembers.length > 3 && (
+              <select
+                className="m3-select"
+                value={currentUser.uid}
+                onChange={(e) => switchDemoUser(e.target.value)}
+                style={{ width: 'auto', padding: '5px 10px', fontSize: 12.5, borderRadius: 9999 }}
+                title="Switch active workspace member"
+              >
+                {allMembers.map((m) => (
+                  <option key={m.uid} value={m.uid}>
+                    {m.displayName}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={onOpenSearch}
+              title="Search tasks, notes & lists (Ctrl+K)"
+            >
+              <Icon name="search" />
+            </button>
+
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={toggleLightDark}
+              title="Toggle Light / Dark mode"
+            >
+              <Icon name={currentUser.theme.mode === 'dark' ? 'light_mode' : 'dark_mode'} />
+            </button>
+
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => onSelectView({ type: 'settings' })}
+              title="Settings, TickTick Import & Customization"
+            >
+              <Icon name="tune" />
+            </button>
+          </div>
+        </header>
+
+        <main className="content-scroll">{children}</main>
+      </div>
+
+      {/* Mobile Floating Action Button */}
+      <button type="button" className="mobile-fab" onClick={onOpenNewTask} aria-label="New Task">
+        <Icon name="add" size={26} />
+      </button>
+
+      {/* Mobile Bottom Navigation Bar (Material 3 — 5 daily tabs, Settings lives in top bar & drawer) */}
+      <nav className="mobile-bottom-nav" aria-label="Primary navigation">
+        <button
+          type="button"
+          className={`mobile-nav-btn ${activeView.type === 'today' ? 'active' : ''}`}
+          onClick={() => onSelectView({ type: 'today' })}
+        >
+          <span className="mobile-nav-pill">
+            <Icon name="today" filled={activeView.type === 'today'} />
+          </span>
+          Today
+        </button>
+
+        <button
+          type="button"
+          className={`mobile-nav-btn ${activeView.type === 'upcoming' ? 'active' : ''}`}
+          onClick={() => onSelectView({ type: 'upcoming' })}
+        >
+          <span className="mobile-nav-pill">
+            <Icon name="calendar_view_week" filled={activeView.type === 'upcoming'} />
+          </span>
+          7-Day
+        </button>
+
+        <button
+          type="button"
+          className={`mobile-nav-btn ${activeView.type === 'all_tasks' ? 'active' : ''}`}
+          onClick={() => onSelectView({ type: 'all_tasks' })}
+        >
+          <span className="mobile-nav-pill">
+            <Icon name="checklist_rtl" filled={activeView.type === 'all_tasks'} />
+          </span>
+          Open
+        </button>
+
+        <button
+          type="button"
+          className={`mobile-nav-btn ${activeView.type === 'notes' ? 'active' : ''}`}
+          onClick={() => onSelectView({ type: 'notes' })}
+        >
+          <span className="mobile-nav-pill">
+            <Icon name="sticky_note_2" filled={activeView.type === 'notes'} />
+          </span>
+          Notes
+        </button>
+
+        <button
+          type="button"
+          className={`mobile-nav-btn ${
+            activeView.type === 'list' ||
+            activeView.type === 'tags' ||
+            activeView.type === 'history'
+              ? 'active'
+              : ''
+          }`}
+          onClick={() => setMobileListsOpen(true)}
+        >
+          <span className="mobile-nav-pill">
+            <Icon
+              name="checklist"
+              filled={activeView.type === 'list' || activeView.type === 'tags'}
+            />
+          </span>
+          Lists
+        </button>
+      </nav>
+
+      {/* Mobile Lists, Views & Settings Bottom Sheet */}
+      {mobileListsOpen && (
+        <div className="dialog-backdrop" onClick={() => setMobileListsOpen(false)}>
+          <div className="dialog-surface" style={{ maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
+            <div className="dialog-header">
+              <h3 style={{ fontSize: 17 }}>Lists &amp; More</h3>
+              <button type="button" className="icon-btn" onClick={() => setMobileListsOpen(false)}>
+                <Icon name="close" />
+              </button>
+            </div>
+            <div className="dialog-body" style={{ gap: 6 }}>
+              <button
+                type="button"
+                className={`nav-item ${activeView.type === 'history' ? 'active' : ''}`}
+                onClick={() => {
+                  onSelectView({ type: 'history' });
+                  setMobileListsOpen(false);
+                }}
+              >
+                <Icon name="history" />
+                <span>History &amp; Trends</span>
+              </button>
+
+              <button
+                type="button"
+                className={`nav-item ${activeView.type === 'help' ? 'active' : ''}`}
+                onClick={() => {
+                  onSelectView({ type: 'help' });
+                  setMobileListsOpen(false);
+                }}
+              >
+                <Icon name="menu_book" />
+                <span>Help &amp; User Guide</span>
+              </button>
+
+              <button
+                type="button"
+                className={`nav-item ${activeView.type === 'settings' ? 'active' : ''}`}
+                onClick={() => {
+                  onSelectView({ type: 'settings' });
+                  setMobileListsOpen(false);
+                }}
+              >
+                <Icon name="settings" />
+                <span>Settings &amp; Import</span>
+              </button>
+
+              <div style={{ borderTop: '1px solid var(--md-outline-variant)', margin: '6px 0' }} />
+              {visibleLists.map((list) => (
+                <button
+                  key={list.id}
+                  type="button"
+                  className={`nav-item ${
+                    activeView.type === 'list' && activeView.listId === list.id ? 'active' : ''
+                  }`}
+                  onClick={() => {
+                    onSelectView({ type: 'list', listId: list.id });
+                    setMobileListsOpen(false);
+                  }}
+                >
+                  <Icon name={list.icon} style={{ color: list.color }} />
+                  <span>{list.name}</span>
+                  {list.isPrivate && <Icon name="lock" size={14} />}
+                </button>
+              ))}
+
+              <button
+                type="button"
+                className="nav-item"
+                onClick={() => {
+                  setMobileListsOpen(false);
+                  setCreateListOpen(true);
+                }}
+              >
+                <Icon name="playlist_add" style={{ color: 'var(--md-primary)' }} />
+                <span style={{ color: 'var(--md-primary)', fontWeight: 600 }}>New Custom List</span>
+              </button>
+
+              <div style={{ borderTop: '1px solid var(--md-outline-variant)', margin: '6px 0' }} />
+
+              <button
+                type="button"
+                className={`nav-item ${activeView.type === 'tags' ? 'active' : ''}`}
+                onClick={() => {
+                  onSelectView({ type: 'tags' });
+                  setMobileListsOpen(false);
+                }}
+              >
+                <Icon name="label" />
+                <span>Browse by Tags</span>
+              </button>
+
+              <button
+                type="button"
+                className={`nav-item ${activeView.type === 'history' ? 'active' : ''}`}
+                onClick={() => {
+                  onSelectView({ type: 'history' });
+                  setMobileListsOpen(false);
+                }}
+              >
+                <Icon name="history" />
+                <span>History &amp; Trends</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Custom List Creation Dialog */}
+      {createListOpen && (
+        <CreateListDialog
+          onClose={() => setCreateListOpen(false)}
+          onCreated={(created) => onSelectView({ type: 'list', listId: created.id })}
+        />
+      )}
+
+      {/* Material 3 Snackbar Toasts */}
+      {toasts.length > 0 && (
+        <div className="toast-stack" role="status" aria-live="polite">
+          {toasts.map((t) => (
+            <div key={t.id} className="toast-item">
+              <span>{t.message}</span>
+              {t.actionLabel && t.onAction && (
+                <button
+                  type="button"
+                  className="toast-action"
+                  onClick={() => {
+                    t.onAction?.();
+                    dismissToast(t.id);
+                  }}
+                >
+                  {t.actionLabel}
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
