@@ -43,6 +43,12 @@ import {
 import { isNativeAndroid } from '../lib/androidBridge';
 import { registerPushToken, showLocalBrowserNotification } from '../lib/notifications';
 import {
+  clearStoredCalendarToken,
+  getStoredCalendarToken,
+  requestGoogleCalendarAccessToken,
+  runTwoWayGoogleCalendarSync,
+} from '../lib/googleCalendar';
+import {
   ACTIVE_USER_KEY,
   createDefaultUserProfile,
   createEmptyLiveSnapshot,
@@ -128,6 +134,12 @@ export interface AppStoreContextValue {
   };
 
   // Calendar events & Daily capacity overrides
+  calendarConnected: boolean;
+  calendarSyncing: boolean;
+  lastCalendarSyncAt: string | null;
+  connectGoogleCalendar: () => Promise<boolean>;
+  disconnectGoogleCalendar: () => void;
+  syncGoogleCalendarNow: (interactive?: boolean) => Promise<boolean>;
   toggleCalendarEventIncluded: (eventId: string) => void;
   updateCalendarEventComplexity: (eventId: string, complexity: ComplexityLevel) => void;
   setDailyCapacityOverride: (dateStr: string, capacityPct: number | null, label?: string) => void;
@@ -159,6 +171,9 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(isFirebaseConfigured);
   const [tasksHydrated, setTasksHydrated] = useState<boolean>(!isFirebaseConfigured);
+  const [calendarSyncing, setCalendarSyncing] = useState<boolean>(false);
+  const [calendarTokenVersion, setCalendarTokenVersion] = useState<number>(0);
+  const [lastCalendarSyncAt, setLastCalendarSyncAt] = useState<string | null>(null);
 
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
@@ -438,6 +453,8 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   }, [pushToast]);
 
   const signOutGoogle = useCallback(async () => {
+    clearStoredCalendarToken();
+    setCalendarTokenVersion((v) => v + 1);
     if (isNativeAndroid()) {
       await FirebaseAuthentication.signOut().catch(() => {
         // Ignore if not signed in natively
@@ -1023,6 +1040,154 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     [activeHouseholdId, currentUser.uid, visibleLists, syncDoc, pushToast]
   );
 
+  const calendarConnected = useMemo(() => {
+    void calendarTokenVersion;
+    return isLiveFirebase && Boolean(getStoredCalendarToken(currentUser.uid));
+  }, [calendarTokenVersion, isLiveFirebase, currentUser.uid]);
+
+  const syncGoogleCalendarNow = useCallback(
+    async (interactive = false): Promise<boolean> => {
+      if (!isLiveFirebase || !firebaseUser) {
+        pushToast('Sign in with Google first to sync Google Calendar');
+        return false;
+      }
+      setCalendarSyncing(true);
+      try {
+        let token = getStoredCalendarToken(currentUser.uid);
+        if (!token) {
+          if (!interactive) return false;
+          token = await requestGoogleCalendarAccessToken(currentUser.uid);
+          setCalendarTokenVersion((v) => v + 1);
+        }
+
+        const runWithToken = async (tok: string) =>
+          runTwoWayGoogleCalendarSync({
+            accessToken: tok,
+            uid: currentUser.uid,
+            householdId: activeHouseholdId,
+            defaultComplexity: currentUser.bandwidth.defaultCalendarComplexity,
+            tasks: snapshotRef.current.tasks,
+            existingCalendarEvents: snapshotRef.current.calendarEvents,
+          });
+
+        let result;
+        try {
+          result = await runWithToken(token);
+        } catch (err) {
+          if (err instanceof Error && err.message === 'CALENDAR_TOKEN_EXPIRED' && interactive) {
+            const refreshed = await requestGoogleCalendarAccessToken(currentUser.uid);
+            setCalendarTokenVersion((v) => v + 1);
+            result = await runWithToken(refreshed);
+          } else {
+            throw err;
+          }
+        }
+
+        // Replace current user's Google Calendar external events in state + Firestore
+        const existingMine = snapshotRef.current.calendarEvents.filter(
+          (ev) => ev.uid === currentUser.uid && !ev.isAppManagedTask
+        );
+        const nextIds = new Set(result.externalEvents.map((ev) => ev.id));
+        const removed = existingMine.filter((ev) => !nextIds.has(ev.id));
+
+        setSnapshot((prev) => {
+          const others = prev.calendarEvents.filter(
+            (ev) => ev.uid !== currentUser.uid || Boolean(ev.isAppManagedTask)
+          );
+          const nextTasks =
+            result.taskPatches.length === 0
+              ? prev.tasks
+              : prev.tasks.map((t) => {
+                  const found = result.taskPatches.find((p) => p.taskId === t.id);
+                  return found ? { ...t, ...found.patch, updatedAt: new Date().toISOString() } : t;
+                });
+          return {
+            ...prev,
+            calendarEvents: [...others, ...result.externalEvents],
+            tasks: nextTasks,
+          };
+        });
+
+        removed.forEach((ev) => removeDoc('calendarEvents', ev.id));
+        result.externalEvents.forEach((ev) => syncDoc('calendarEvents', ev.id, ev));
+        result.taskPatches.forEach((p) => {
+          const updated = snapshotRef.current.tasks.find((t) => t.id === p.taskId);
+          if (updated) {
+            syncDoc('tasks', p.taskId, { ...updated, ...p.patch, updatedAt: new Date().toISOString() });
+          }
+        });
+
+        setLastCalendarSyncAt(new Date().toISOString());
+        if (interactive) {
+          pushToast(
+            `Calendar synced (${result.externalEvents.length} events, ${result.pushedCount} pushed, ${result.pulledCount} updated)`
+          );
+        }
+        return true;
+      } catch (err) {
+        setCalendarTokenVersion((v) => v + 1);
+        const msg = err instanceof Error ? err.message : 'Google Calendar sync failed';
+        if (interactive) {
+          pushToast(
+            msg === 'CALENDAR_TOKEN_EXPIRED'
+              ? 'Google Calendar session expired — tap Sync again to reconnect'
+              : msg
+          );
+        }
+        return false;
+      } finally {
+        setCalendarSyncing(false);
+      }
+    },
+    [
+      isLiveFirebase,
+      firebaseUser,
+      currentUser.uid,
+      currentUser.bandwidth.defaultCalendarComplexity,
+      activeHouseholdId,
+      removeDoc,
+      syncDoc,
+      pushToast,
+    ]
+  );
+
+  const connectGoogleCalendar = useCallback(async (): Promise<boolean> => {
+    if (!isLiveFirebase || !firebaseUser) {
+      pushToast('Sign in with Google first to connect Google Calendar');
+      return false;
+    }
+    try {
+      await requestGoogleCalendarAccessToken(currentUser.uid);
+      setCalendarTokenVersion((v) => v + 1);
+      const existingProfile = snapshotRef.current.users[currentUser.uid] || currentUser;
+      const updatedProfile = { ...existingProfile, calendarSyncEnabled: true };
+      setSnapshot((prev) => ({
+        ...prev,
+        users: { ...prev.users, [currentUser.uid]: updatedProfile },
+      }));
+      syncDoc('users', currentUser.uid, updatedProfile);
+      await syncGoogleCalendarNow(true);
+      return true;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not connect Google Calendar';
+      pushToast(msg);
+      return false;
+    }
+  }, [isLiveFirebase, firebaseUser, currentUser, syncDoc, syncGoogleCalendarNow, pushToast]);
+
+  const disconnectGoogleCalendar = useCallback(() => {
+    clearStoredCalendarToken();
+    setCalendarTokenVersion((v) => v + 1);
+    const existingProfile = snapshotRef.current.users[currentUser.uid] || currentUser;
+    const updatedProfile = { ...existingProfile, calendarSyncEnabled: false };
+    setSnapshot((prev) => ({
+      ...prev,
+      users: { ...prev.users, [currentUser.uid]: updatedProfile },
+    }));
+    syncDoc('users', currentUser.uid, updatedProfile);
+    pushToast('Disconnected Google Calendar');
+  }, [currentUser, syncDoc, pushToast]);
+
   const toggleCalendarEventIncluded = useCallback(
     (eventId: string) => {
       const existing = snapshotRef.current.calendarEvents.find((ev) => ev.id === eventId);
@@ -1201,6 +1366,12 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       createTag,
       deleteTag,
       importTickTickBackup,
+      calendarConnected,
+      calendarSyncing,
+      lastCalendarSyncAt,
+      connectGoogleCalendar,
+      disconnectGoogleCalendar,
+      syncGoogleCalendarNow,
       toggleCalendarEventIncluded,
       updateCalendarEventComplexity,
       setDailyCapacityOverride,
@@ -1261,6 +1432,12 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       createTag,
       deleteTag,
       importTickTickBackup,
+      calendarConnected,
+      calendarSyncing,
+      lastCalendarSyncAt,
+      connectGoogleCalendar,
+      disconnectGoogleCalendar,
+      syncGoogleCalendarNow,
       toggleCalendarEventIncluded,
       updateCalendarEventComplexity,
       setDailyCapacityOverride,

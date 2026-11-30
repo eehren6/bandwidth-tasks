@@ -1,0 +1,422 @@
+import { GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
+import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
+import { CalendarEventItem, ComplexityLevel, Task } from '../types/models';
+import { getFirebaseAuth } from './firebase';
+import { isNativeAndroid } from './androidBridge';
+import { isActionableTask } from './bandwidth';
+
+export const GOOGLE_CALENDAR_SCOPES = [
+  'https://www.googleapis.com/auth/calendar.readonly',
+  'https://www.googleapis.com/auth/calendar.events',
+];
+
+const TOKEN_STORAGE_KEY = 'bandwidth_gcal_oauth_token_v1';
+const CALENDAR_API_BASE = 'https://www.googleapis.com/calendar/v3';
+
+interface StoredCalendarToken {
+  accessToken: string;
+  expiresAt: number;
+  uid: string;
+}
+
+export interface GoogleCalendarApiEvent {
+  id: string;
+  status?: string;
+  summary?: string;
+  description?: string;
+  start?: {
+    dateTime?: string;
+    date?: string;
+  };
+  end?: {
+    dateTime?: string;
+    date?: string;
+  };
+  extendedProperties?: {
+    private?: Record<string, string>;
+  };
+}
+
+export function getStoredCalendarToken(uid: string): string | null {
+  if (!uid || typeof sessionStorage === 'undefined') return null;
+  try {
+    const raw = sessionStorage.getItem(TOKEN_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredCalendarToken;
+    if (
+      parsed.uid !== uid ||
+      !parsed.accessToken ||
+      typeof parsed.expiresAt !== 'number' ||
+      Date.now() >= parsed.expiresAt - 60_000
+    ) {
+      return null;
+    }
+    return parsed.accessToken;
+  } catch {
+    return null;
+  }
+}
+
+export function saveStoredCalendarToken(uid: string, accessToken: string, expiresInSec = 3300): void {
+  if (!uid || !accessToken || typeof sessionStorage === 'undefined') return;
+  try {
+    const payload: StoredCalendarToken = {
+      uid,
+      accessToken,
+      expiresAt: Date.now() + expiresInSec * 1000,
+    };
+    sessionStorage.setItem(TOKEN_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function clearStoredCalendarToken(): void {
+  if (typeof sessionStorage === 'undefined') return;
+  try {
+    sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export async function requestGoogleCalendarAccessToken(uid: string): Promise<string> {
+  if (isNativeAndroid()) {
+    const result = await FirebaseAuthentication.signInWithGoogle({
+      scopes: GOOGLE_CALENDAR_SCOPES,
+    });
+    const token = result.credential?.accessToken;
+    if (!token) {
+      throw new Error('Google Calendar permission did not return an access token');
+    }
+    saveStoredCalendarToken(uid, token);
+    return token;
+  }
+
+  const auth = getFirebaseAuth();
+  if (!auth) {
+    throw new Error('Firebase Auth is not configured');
+  }
+
+  const provider = new GoogleAuthProvider();
+  for (const scope of GOOGLE_CALENDAR_SCOPES) {
+    provider.addScope(scope);
+  }
+  provider.setCustomParameters({
+    prompt: 'consent',
+    include_granted_scopes: 'true',
+  });
+
+  const result = await signInWithPopup(auth, provider);
+  const credential = GoogleAuthProvider.credentialFromResult(result);
+  const token = credential?.accessToken;
+  if (!token) {
+    throw new Error('Google Calendar permission did not return an access token');
+  }
+  saveStoredCalendarToken(uid, token);
+  return token;
+}
+
+function toLocalDateStr(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function toLocalTimeStr(date: Date): string {
+  const h = String(date.getHours()).padStart(2, '0');
+  const m = String(date.getMinutes()).padStart(2, '0');
+  return `${h}:${m}`;
+}
+
+function addOneDay(dateStr: string): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(y, m - 1, d + 1);
+  return toLocalDateStr(dt);
+}
+
+export function sanitizeCalendarDocId(uid: string, eventId: string): string {
+  return `${uid}_${eventId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+}
+
+export function mapGoogleEventsToCalendarItems(params: {
+  events: GoogleCalendarApiEvent[];
+  uid: string;
+  householdId: string;
+  defaultComplexity: ComplexityLevel;
+  existingEvents: CalendarEventItem[];
+}): CalendarEventItem[] {
+  const { events, uid, householdId, defaultComplexity, existingEvents } = params;
+  const existingById = new Map(existingEvents.map((ev) => [ev.id, ev]));
+
+  const items: CalendarEventItem[] = [];
+  for (const ev of events) {
+    if (!ev.id || ev.status === 'cancelled') continue;
+    if (ev.extendedProperties?.private?.bandwidthTaskId) continue;
+    if (!ev.start?.dateTime || !ev.end?.dateTime) continue;
+
+    const start = new Date(ev.start.dateTime);
+    const end = new Date(ev.end.dateTime);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) continue;
+
+    const durationMinutes = Math.max(15, Math.round((end.getTime() - start.getTime()) / 60_000));
+    const docId = sanitizeCalendarDocId(uid, ev.id);
+    const existing = existingById.get(docId);
+
+    items.push({
+      id: docId,
+      uid,
+      householdId,
+      date: toLocalDateStr(start),
+      startTime: toLocalTimeStr(start),
+      endTime: toLocalTimeStr(end),
+      durationMinutes,
+      title: ev.summary?.trim() || 'Calendar Event',
+      complexity: existing?.complexity || defaultComplexity,
+      excludeFromBandwidth: existing?.excludeFromBandwidth ?? false,
+      calendarName: 'Google Calendar',
+      isAppManagedTask: false,
+    });
+  }
+  return items;
+}
+
+export function buildGoogleEventBodyFromTask(task: Task): Record<string, unknown> {
+  const scheduledDate = task.scheduledDate!;
+  const base: Record<string, unknown> = {
+    summary: task.title,
+    description: task.notes || '',
+    extendedProperties: {
+      private: {
+        bandwidthTaskId: task.id,
+      },
+    },
+  };
+
+  if (task.scheduledTime) {
+    const [y, m, d] = scheduledDate.split('-').map(Number);
+    const [hh, mm] = task.scheduledTime.split(':').map(Number);
+    const start = new Date(y, m - 1, d, hh, mm, 0, 0);
+    const duration = task.durationMinutes || 30;
+    const end = new Date(start.getTime() + duration * 60_000);
+    base.start = { dateTime: start.toISOString() };
+    base.end = { dateTime: end.toISOString() };
+  } else {
+    base.start = { date: scheduledDate };
+    base.end = { date: addOneDay(scheduledDate) };
+  }
+
+  return base;
+}
+
+export function extractTaskPatchFromGoogleEvent(
+  task: Task,
+  ev: GoogleCalendarApiEvent
+): Partial<Task> | null {
+  if (ev.status === 'cancelled') {
+    if (!task.googleCalendarEventId) return null;
+    return { googleCalendarEventId: null };
+  }
+
+  if (ev.start?.dateTime && ev.end?.dateTime) {
+    const start = new Date(ev.start.dateTime);
+    const end = new Date(ev.end.dateTime);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return null;
+
+    const nextDate = toLocalDateStr(start);
+    const nextTime = toLocalTimeStr(start);
+    const nextDur = Math.max(15, Math.round((end.getTime() - start.getTime()) / 60_000));
+
+    if (
+      task.scheduledDate !== nextDate ||
+      task.scheduledTime !== nextTime ||
+      (task.durationMinutes || 30) !== nextDur ||
+      task.googleCalendarEventId !== ev.id
+    ) {
+      return {
+        googleCalendarEventId: ev.id,
+        scheduledDate: nextDate,
+        scheduledTime: nextTime,
+        durationMinutes: nextDur,
+      };
+    }
+    return null;
+  }
+
+  if (ev.start?.date) {
+    const nextDate = ev.start.date;
+    if (
+      task.scheduledDate !== nextDate ||
+      task.scheduledTime !== null ||
+      task.googleCalendarEventId !== ev.id
+    ) {
+      return {
+        googleCalendarEventId: ev.id,
+        scheduledDate: nextDate,
+        scheduledTime: null,
+      };
+    }
+  }
+
+  return null;
+}
+
+async function calendarFetch<T>(
+  accessToken: string,
+  path: string,
+  init?: RequestInit
+): Promise<T> {
+  const res = await fetch(`${CALENDAR_API_BASE}${path}`, {
+    ...init,
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+      ...(init?.headers || {}),
+    },
+  });
+
+  if (res.status === 401) {
+    clearStoredCalendarToken();
+    throw new Error('CALENDAR_TOKEN_EXPIRED');
+  }
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Google Calendar API error (${res.status}): ${errText.slice(0, 160)}`);
+  }
+
+  if (res.status === 204) {
+    return {} as T;
+  }
+
+  return (await res.json()) as T;
+}
+
+export interface CalendarSyncResult {
+  externalEvents: CalendarEventItem[];
+  taskPatches: Array<{ taskId: string; patch: Partial<Task> }>;
+  pushedCount: number;
+  pulledCount: number;
+}
+
+export async function runTwoWayGoogleCalendarSync(params: {
+  accessToken: string;
+  uid: string;
+  householdId: string;
+  defaultComplexity: ComplexityLevel;
+  tasks: Task[];
+  existingCalendarEvents: CalendarEventItem[];
+}): Promise<CalendarSyncResult> {
+  const {
+    accessToken,
+    uid,
+    householdId,
+    defaultComplexity,
+    tasks,
+    existingCalendarEvents,
+  } = params;
+
+  const startWindow = new Date();
+  startWindow.setHours(0, 0, 0, 0);
+  const endWindow = new Date(startWindow.getTime() + 14 * 24 * 60 * 60 * 1000);
+  const startDateStr = toLocalDateStr(startWindow);
+  const endDateStr = toLocalDateStr(endWindow);
+
+  const queryParams = new URLSearchParams({
+    timeMin: startWindow.toISOString(),
+    timeMax: endWindow.toISOString(),
+    singleEvents: 'true',
+    orderBy: 'startTime',
+    maxResults: '150',
+  });
+
+  const listResp = await calendarFetch<{ items?: GoogleCalendarApiEvent[] }>(
+    accessToken,
+    `/calendars/primary/events?${queryParams.toString()}`
+  );
+  const allEvents = Array.isArray(listResp.items) ? listResp.items : [];
+
+  const externalEvents = mapGoogleEventsToCalendarItems({
+    events: allEvents,
+    uid,
+    householdId,
+    defaultComplexity,
+    existingEvents: existingCalendarEvents,
+  });
+
+  // Map existing Bandwidth-managed events by taskId
+  const managedByTaskId = new Map<string, GoogleCalendarApiEvent>();
+  for (const ev of allEvents) {
+    const taskId = ev.extendedProperties?.private?.bandwidthTaskId;
+    if (taskId) {
+      managedByTaskId.set(taskId, ev);
+    }
+  }
+
+  const taskPatches: Array<{ taskId: string; patch: Partial<Task> }> = [];
+  let pushedCount = 0;
+  let pulledCount = 0;
+
+  const myScheduledOpenTasks = tasks.filter(
+    (t) =>
+      t.assigneeId === uid &&
+      t.status === 'todo' &&
+      isActionableTask(t) &&
+      t.scheduledDate !== null &&
+      t.scheduledDate >= startDateStr &&
+      t.scheduledDate <= endDateStr
+  );
+
+  for (const task of myScheduledOpenTasks) {
+    const remoteEv = managedByTaskId.get(task.id);
+
+    if (remoteEv) {
+      // Pull schedule changes made in Google Calendar if the calendar event differs
+      const pullPatch = extractTaskPatchFromGoogleEvent(task, remoteEv);
+      if (pullPatch && remoteEv.summary === task.title) {
+        taskPatches.push({ taskId: task.id, patch: pullPatch });
+        pulledCount++;
+      } else if (remoteEv.summary !== task.title || pullPatch) {
+        const body = buildGoogleEventBodyFromTask(task);
+        await calendarFetch<GoogleCalendarApiEvent>(
+          accessToken,
+          `/calendars/primary/events/${encodeURIComponent(remoteEv.id)}`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify(body),
+          }
+        );
+        if (task.googleCalendarEventId !== remoteEv.id) {
+          taskPatches.push({ taskId: task.id, patch: { googleCalendarEventId: remoteEv.id } });
+        }
+        pushedCount++;
+      }
+      continue;
+    }
+
+    // Create new event on Google Calendar if not yet created
+    if (!task.googleCalendarEventId) {
+      const body = buildGoogleEventBodyFromTask(task);
+      const created = await calendarFetch<GoogleCalendarApiEvent>(
+        accessToken,
+        '/calendars/primary/events',
+        {
+          method: 'POST',
+          body: JSON.stringify(body),
+        }
+      );
+      if (created.id) {
+        taskPatches.push({ taskId: task.id, patch: { googleCalendarEventId: created.id } });
+        pushedCount++;
+      }
+    }
+  }
+
+  return {
+    externalEvents,
+    taskPatches,
+    pushedCount,
+    pulledCount,
+  };
+}

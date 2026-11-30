@@ -28,10 +28,14 @@ interface TodayViewProps {
 
 export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask }) => {
   const {
+    mode,
     currentUser,
     visibleOtherMembers,
     visibleTasks,
     calendarEvents,
+    calendarConnected,
+    calendarSyncing,
+    syncGoogleCalendarNow,
     moveTaskToDate,
     clearCompletedToday,
     toggleCalendarEventIncluded,
@@ -131,11 +135,25 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
               <Icon name="calendar_month" size={20} style={{ color: 'var(--md-tertiary)' }} />
               Google Calendar Events Today
             </h3>
-            <span style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
-              {currentUser.bandwidth.includeCalendarEvents
-                ? 'Counted toward daily capacity'
-                : 'Excluded in settings'}
-            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+                {currentUser.bandwidth.includeCalendarEvents
+                  ? 'Counted toward daily capacity'
+                  : 'Excluded in settings'}
+              </span>
+              {mode === 'firebase' && (calendarConnected || currentUser.calendarSyncEnabled) && (
+                <button
+                  type="button"
+                  className="btn btn-outlined btn-sm"
+                  disabled={calendarSyncing}
+                  onClick={() => void syncGoogleCalendarNow(true)}
+                  title="Sync Google Calendar events and scheduled tasks"
+                >
+                  <Icon name="sync" size={15} />
+                  {calendarSyncing ? 'Syncing…' : 'Sync'}
+                </button>
+              )}
+            </div>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {myTodayEvents.map((ev) => {

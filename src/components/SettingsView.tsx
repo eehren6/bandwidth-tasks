@@ -38,6 +38,12 @@ export const SettingsView: React.FC = () => {
     signInWithGoogle,
     signOutGoogle,
     joinHouseholdByCode,
+    calendarConnected,
+    calendarSyncing,
+    lastCalendarSyncAt,
+    connectGoogleCalendar,
+    disconnectGoogleCalendar,
+    syncGoogleCalendarNow,
     enableNotifications,
     resetDemoData,
     pushToast,
@@ -875,16 +881,72 @@ export const SettingsView: React.FC = () => {
           </button>
         </div>
 
-        {/* Google Calendar & Gmail Bridge */}
-        <div className="m3-card" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <div style={{ fontWeight: 700, fontSize: 14, display: 'flex', alignItems: 'center', gap: 6 }}>
-            <Icon name="extension" size={18} style={{ color: 'var(--md-primary)' }} />
-            Google Calendar 2-Way Sync &amp; Gmail Add-on
+        {/* Google Calendar 2-Way Sync */}
+        <div className="m3-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 10,
+            }}
+          >
+            <div>
+              <div style={{ fontWeight: 700, fontSize: 14, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <Icon name="calendar_month" size={18} style={{ color: 'var(--md-primary)' }} />
+                Google Calendar 2-Way Sync
+              </div>
+              <div style={{ fontSize: 12.5, color: 'var(--md-on-surface-variant)', marginTop: 2 }}>
+                {mode === 'demo'
+                  ? 'Sign in with Google to connect your Google Calendar and import meetings into daily capacity.'
+                  : calendarConnected
+                    ? `Connected${lastCalendarSyncAt ? ` · Last synced ${new Date(lastCalendarSyncAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}`
+                    : currentUser.calendarSyncEnabled
+                      ? 'Reconnect to refresh your Google Calendar session.'
+                      : 'Pull Google Calendar meetings into daily Bandwidth and push scheduled tasks.'}
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {mode === 'firebase' && (calendarConnected || currentUser.calendarSyncEnabled) ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-filled btn-sm"
+                    disabled={calendarSyncing}
+                    onClick={() => void syncGoogleCalendarNow(true)}
+                  >
+                    <Icon name="sync" size={16} />
+                    {calendarSyncing ? 'Syncing…' : calendarConnected ? 'Sync Now' : 'Reconnect & Sync'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-outlined btn-sm"
+                    disabled={calendarSyncing}
+                    onClick={disconnectGoogleCalendar}
+                  >
+                    Disconnect
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-tonal btn-sm"
+                  disabled={calendarSyncing || mode === 'demo'}
+                  onClick={() => void connectGoogleCalendar()}
+                >
+                  <Icon name="event_available" size={16} />
+                  {calendarSyncing ? 'Connecting…' : 'Connect Google Calendar'}
+                </button>
+              )}
+            </div>
           </div>
-          <p style={{ margin: 0, fontSize: 12.5, color: 'var(--md-on-surface-variant)' }}>
-            Ready-to-deploy Firebase Cloud Functions (<code>functions/src/index.ts</code>) and Google Apps Script bridge (
-            <code>integrations/apps-script/Code.gs</code>) power 2-way Calendar sync, primary event Bandwidth import, the
-            Gmail Add-on sidebar, and the <code>To-Task</code> label importer.
+
+          <p style={{ margin: 0, fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+            Optional power-user background bridge (<code>functions/src/index.ts</code> +{' '}
+            <code>integrations/apps-script/Code.gs</code>) is also available for 24/7 Apps Script sync &amp; Gmail
+            add-on support.
           </p>
         </div>
 
