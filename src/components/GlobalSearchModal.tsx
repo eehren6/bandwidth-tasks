@@ -4,6 +4,7 @@ import { useAppStore } from '../data/store';
 import { getEffectiveTaskBandwidth } from '../lib/bandwidth';
 import { formatFriendlyDate } from '../lib/dateUtils';
 import { Icon } from './Icon';
+import { ModalDialog } from './ModalDialog';
 
 interface GlobalSearchModalProps {
   onClose: () => void;
@@ -67,40 +68,40 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
   const totalMatches = matchingLists.length + matchingTasks.length + matchingNotes.length;
 
   return (
-    <div className="dialog-backdrop" onClick={onClose}>
+    <ModalDialog
+      onClose={onClose}
+      ariaLabel="Global search"
+      surfaceStyle={{ maxWidth: 600, maxHeight: '82vh' }}
+    >
       <div
-        className="dialog-surface"
-        style={{ maxWidth: 600, maxHeight: '82vh' }}
-        onClick={(e) => e.stopPropagation()}
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 10,
+          padding: '14px 18px',
+          borderBottom: '1px solid var(--md-outline-variant)',
+        }}
       >
-        <div
+        <Icon name="search" size={22} style={{ color: 'var(--md-primary)' }} />
+        <input
+          type="text"
+          aria-label="Search tasks, notes, checklists, lists, or tags"
+          placeholder="Search tasks, notes, checklists, lists, or tags…"
+          value={queryText}
+          onChange={(e) => setQueryText(e.target.value)}
+          autoFocus
           style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 10,
-            padding: '14px 18px',
-            borderBottom: '1px solid var(--md-outline-variant)',
+            flex: 1,
+            border: 'none',
+            background: 'transparent',
+            outline: 'none',
+            fontSize: 15,
           }}
-        >
-          <Icon name="search" size={22} style={{ color: 'var(--md-primary)' }} />
-          <input
-            type="text"
-            placeholder="Search tasks, notes, checklists, lists, or tags…"
-            value={queryText}
-            onChange={(e) => setQueryText(e.target.value)}
-            autoFocus
-            style={{
-              flex: 1,
-              border: 'none',
-              background: 'transparent',
-              outline: 'none',
-              fontSize: 15,
-            }}
-          />
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close search">
-            <Icon name="close" />
-          </button>
-        </div>
+        />
+        <button type="button" className="icon-btn" onClick={onClose} aria-label="Close search">
+          <Icon name="close" />
+        </button>
+      </div>
 
         <div className="dialog-body" style={{ gap: 14 }}>
           {totalMatches === 0 && (
@@ -211,7 +212,6 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </ModalDialog>
   );
 };

@@ -6,6 +6,7 @@ import { openExternalUrl } from '../lib/androidBridge';
 import { resolveIsDark } from '../lib/theme';
 import { NoteEditorDialog } from './NoteEditorDialog';
 import { Icon } from './Icon';
+import { ImageLightbox } from './ModalDialog';
 
 export const NotesView: React.FC = () => {
   const { currentUser, visibleNotes, allMembers, tags, toggleNoteChecklistItem, updateNote, pushToast } = useAppStore();
@@ -93,6 +94,7 @@ export const NotesView: React.FC = () => {
               className="icon-btn"
               style={{ width: 28, height: 28 }}
               onClick={(e) => toggleReveal(field.id, e)}
+              aria-label={isRevealed ? 'Hide value' : 'Reveal value'}
               title={isRevealed ? 'Hide value' : 'Reveal value'}
             >
               <Icon name={isRevealed ? 'visibility_off' : 'visibility'} size={16} />
@@ -123,6 +125,7 @@ export const NotesView: React.FC = () => {
               }}
               className="icon-btn"
               style={{ width: 28, height: 28, textDecoration: 'none' }}
+              aria-label={`Open link ${field.label}`}
               title="Open link"
             >
               <Icon name="open_in_new" size={16} />
@@ -134,6 +137,7 @@ export const NotesView: React.FC = () => {
               href={`mailto:${field.value}`}
               className="icon-btn"
               style={{ width: 28, height: 28, textDecoration: 'none' }}
+              aria-label={`Send email to ${field.label}`}
               title="Send email"
             >
               <Icon name="mail" size={16} />
@@ -154,6 +158,7 @@ export const NotesView: React.FC = () => {
               }}
               className="icon-btn"
               style={{ width: 28, height: 28, textDecoration: 'none' }}
+              aria-label={`Open ${field.label} in Google Maps`}
               title="Open in Google Maps"
             >
               <Icon name="map" size={16} />
@@ -166,6 +171,7 @@ export const NotesView: React.FC = () => {
               className="icon-btn"
               style={{ width: 28, height: 28 }}
               onClick={(e) => copyField(field, e)}
+              aria-label={`Copy ${field.label}`}
               title="Copy"
             >
               <Icon name="content_copy" size={15} />
@@ -204,6 +210,7 @@ export const NotesView: React.FC = () => {
           <Icon name="search" size={18} style={{ color: 'var(--md-on-surface-variant)' }} />
           <input
             type="text"
+            aria-label="Search notes, lists, contacts"
             placeholder="Search notes, lists, contacts…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -214,6 +221,7 @@ export const NotesView: React.FC = () => {
               type="button"
               className="icon-btn"
               style={{ width: 24, height: 24 }}
+              aria-label="Clear search"
               onClick={() => setSearch('')}
             >
               <Icon name="close" size={15} />
@@ -265,7 +273,17 @@ export const NotesView: React.FC = () => {
             return (
               <article
                 key={note.id}
+                role="button"
+                tabIndex={0}
+                aria-label={`Edit note: ${note.title}`}
                 onClick={() => setEditorNote(note)}
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setEditorNote(note);
+                  }
+                }}
                 className="m3-card elevated"
                 style={{
                   background: cardBg,
@@ -317,6 +335,7 @@ export const NotesView: React.FC = () => {
                       e.stopPropagation();
                       updateNote(note.id, { pinned: !note.pinned });
                     }}
+                    aria-label={note.pinned ? 'Unpin note' : 'Pin note to top'}
                     title={note.pinned ? 'Unpin' : 'Pin to top'}
                   >
                     <Icon
@@ -440,28 +459,11 @@ export const NotesView: React.FC = () => {
 
       {/* Image Lightbox */}
       {lightboxImage && (
-        <div className="dialog-backdrop" onClick={() => setLightboxImage(null)}>
-          <div
-            style={{
-              maxWidth: '90vw',
-              maxHeight: '90vh',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              gap: 10,
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <img
-              src={lightboxImage.src}
-              alt={lightboxImage.name}
-              style={{ maxWidth: '88vw', maxHeight: '80vh', borderRadius: 16, objectFit: 'contain' }}
-            />
-            <button type="button" className="btn btn-filled btn-sm" onClick={() => setLightboxImage(null)}>
-              Close Preview
-            </button>
-          </div>
-        </div>
+        <ImageLightbox
+          src={lightboxImage.src}
+          alt={lightboxImage.name}
+          onClose={() => setLightboxImage(null)}
+        />
       )}
     </div>
   );

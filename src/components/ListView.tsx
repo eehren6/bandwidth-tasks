@@ -8,6 +8,7 @@ import {
 } from '../types/models';
 import { useAppStore } from '../data/store';
 import { COMPLEXITY_META, getEffectiveTaskBandwidth } from '../lib/bandwidth';
+import { LIST_COLORS, LIST_ICONS } from '../lib/listPalette';
 import { QuickAddBar } from './QuickAddBar';
 import { TaskCard } from './TaskCard';
 import { Icon } from './Icon';
@@ -25,32 +26,6 @@ interface ListViewProps {
   }) => void;
   onDeletedList: () => void;
 }
-
-const LIST_ICONS = [
-  'home',
-  'shopping_cart',
-  'receipt_long',
-  'lock',
-  'work',
-  'fitness_center',
-  'flight',
-  'pets',
-  'auto_awesome',
-  'restaurant',
-  'build',
-  'school',
-];
-
-const LIST_COLORS = [
-  '#1a73e8',
-  '#006a6a',
-  '#1e6e3e',
-  '#6750a4',
-  '#b3472a',
-  '#9c3b65',
-  '#8d6000',
-  '#3b5ba9',
-];
 
 export const ListView: React.FC<ListViewProps> = ({
   list,

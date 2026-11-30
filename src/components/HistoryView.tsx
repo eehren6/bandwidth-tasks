@@ -16,10 +16,11 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ onEditTask }) => {
   const { currentUser, visibleTasks, calendarEvents, dailyOverrides } = useAppStore();
   const metric = getMetricTerminology(currentUser.bandwidth.metricName);
 
+  const todayStr = getTodayString();
   const pastSevenDays = useMemo(() => {
-    const today = parseLocalDate(getTodayString());
+    const today = parseLocalDate(todayStr);
     return Array.from({ length: 7 }, (_, i) => toLocalDateString(addDays(today, i - 6)));
-  }, []);
+  }, [todayStr]);
 
   const trendData = useMemo(() => {
     return pastSevenDays.map((dateStr) => {

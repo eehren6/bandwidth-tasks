@@ -138,6 +138,7 @@ export const BandwidthHero: React.FC<BandwidthHeroProps> = ({ dateStr = getToday
                 setCustomCapInput(String(mySummary.capacityPct));
                 setEditingCapacity((v) => !v);
               }}
+              aria-label="Set custom capacity for today"
               title="Set custom capacity for today"
             >
               <Icon name="tune" size={18} />

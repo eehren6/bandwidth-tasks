@@ -18,6 +18,7 @@ import { openExternalUrl } from '../lib/androidBridge';
 import { deleteNoteImageFromStorage, uploadNoteImage } from '../lib/storage';
 import { MemberPickerChips } from './MemberPickerChips';
 import { Icon } from './Icon';
+import { ImageLightbox, ModalDialog } from './ModalDialog';
 
 interface TaskEditorDialogProps {
   existingTask?: Task | null;
@@ -294,14 +295,19 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
   };
 
   return (
-    <div className="dialog-backdrop" onClick={handleCancel}>
-      <form className="dialog-surface" onClick={(e) => e.stopPropagation()} onSubmit={handleSave} onPaste={handlePaste}>
-        <div className="dialog-header">
-          <h2 style={{ fontSize: 18 }}>{existingTask ? 'Edit Task' : 'New Task'}</h2>
-          <button type="button" className="icon-btn" onClick={handleCancel} aria-label="Close">
-            <Icon name="close" />
-          </button>
-        </div>
+    <ModalDialog
+      as="form"
+      onClose={handleCancel}
+      ariaLabel={existingTask ? 'Edit Task' : 'New Task'}
+      onSubmit={handleSave}
+      onPaste={handlePaste}
+    >
+      <div className="dialog-header">
+        <h2 style={{ fontSize: 18 }}>{existingTask ? 'Edit Task' : 'New Task'}</h2>
+        <button type="button" className="icon-btn" onClick={handleCancel} aria-label="Close">
+          <Icon name="close" />
+        </button>
+      </div>
 
         <div className="dialog-body">
           {/* Title & Notes */}
@@ -407,22 +413,11 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
           </div>
 
           {lightboxSrc && (
-            <div
-              className="dialog-backdrop"
-              style={{ zIndex: 999 }}
-              onClick={() => setLightboxSrc(null)}
-            >
-              <img
-                src={lightboxSrc}
-                alt="Attachment preview"
-                style={{
-                  maxWidth: '92vw',
-                  maxHeight: '86vh',
-                  borderRadius: 14,
-                  boxShadow: '0 12px 40px rgba(0,0,0,0.45)',
-                }}
-              />
-            </div>
+            <ImageLightbox
+              src={lightboxSrc}
+              alt="Attachment preview"
+              onClose={() => setLightboxSrc(null)}
+            />
           )}
 
           {/* Gmail source banner if present */}
@@ -642,6 +637,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
             <button
               type="button"
               role="switch"
+              aria-label="Keep task private"
               aria-checked={isPrivate}
               className={`m3-switch ${isPrivate ? 'on' : ''}`}
               onClick={() => setIsPrivate((v) => !v)}
@@ -672,6 +668,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
                     type="button"
                     className="icon-btn"
                     style={{ width: 28, height: 28 }}
+                    aria-label={`Remove subtask ${st.title}`}
                     onClick={() => setSubtasks((prev) => prev.filter((item) => item.id !== st.id))}
                   >
                     <Icon name="close" size={16} />
@@ -714,6 +711,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
               <button
                 type="button"
                 role="switch"
+                aria-label="Repeat / Recurrence"
                 aria-checked={hasRecurrence}
                 className={`m3-switch ${hasRecurrence ? 'on' : ''}`}
                 onClick={() => setHasRecurrence((v) => !v)}
@@ -836,6 +834,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
                     type="button"
                     className="icon-btn"
                     style={{ width: 26, height: 26 }}
+                    aria-label="Remove reminder"
                     onClick={() => setReminders((prev) => prev.filter((item) => item.id !== r.id))}
                   >
                     <Icon name="close" size={15} />
@@ -1001,7 +1000,6 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
             </button>
           </div>
         </div>
-      </form>
-    </div>
+    </ModalDialog>
   );
 };

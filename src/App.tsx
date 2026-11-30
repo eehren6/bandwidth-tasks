@@ -1,20 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { ActiveNavView, ComplexityLevel, Note, Task } from './types/models';
 import { AppStoreProvider, useAppStore } from './data/store';
 import { AppShell } from './components/AppShell';
 import { TodayView } from './components/TodayView';
-import { AllTasksView } from './components/AllTasksView';
-import { UpcomingView } from './components/UpcomingView';
-import { NotesView } from './components/NotesView';
-import { HistoryView } from './components/HistoryView';
-import { HelpGuideView } from './components/HelpGuideView';
-import { WidgetModeView } from './components/WidgetModeView';
-import { ListView } from './components/ListView';
-import { TagsView } from './components/TagsView';
-import { SettingsView } from './components/SettingsView';
-import { TaskEditorDialog } from './components/TaskEditorDialog';
-import { NoteEditorDialog } from './components/NoteEditorDialog';
-import { GlobalSearchModal } from './components/GlobalSearchModal';
 import { LoginScreen } from './components/LoginScreen';
 import { CelebrationBanner } from './components/CelebrationBanner';
 import { UpdateAvailableBanner } from './components/UpdateAvailableBanner';
@@ -28,6 +16,43 @@ import {
   listenAndroidQuickActions,
   syncAndroidWidget,
 } from './lib/androidBridge';
+
+const AllTasksView = lazy(() =>
+  import('./components/AllTasksView').then((m) => ({ default: m.AllTasksView }))
+);
+const UpcomingView = lazy(() =>
+  import('./components/UpcomingView').then((m) => ({ default: m.UpcomingView }))
+);
+const NotesView = lazy(() =>
+  import('./components/NotesView').then((m) => ({ default: m.NotesView }))
+);
+const HistoryView = lazy(() =>
+  import('./components/HistoryView').then((m) => ({ default: m.HistoryView }))
+);
+const HelpGuideView = lazy(() =>
+  import('./components/HelpGuideView').then((m) => ({ default: m.HelpGuideView }))
+);
+const WidgetModeView = lazy(() =>
+  import('./components/WidgetModeView').then((m) => ({ default: m.WidgetModeView }))
+);
+const ListView = lazy(() =>
+  import('./components/ListView').then((m) => ({ default: m.ListView }))
+);
+const TagsView = lazy(() =>
+  import('./components/TagsView').then((m) => ({ default: m.TagsView }))
+);
+const SettingsView = lazy(() =>
+  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+const TaskEditorDialog = lazy(() =>
+  import('./components/TaskEditorDialog').then((m) => ({ default: m.TaskEditorDialog }))
+);
+const NoteEditorDialog = lazy(() =>
+  import('./components/NoteEditorDialog').then((m) => ({ default: m.NoteEditorDialog }))
+);
+const GlobalSearchModal = lazy(() =>
+  import('./components/GlobalSearchModal').then((m) => ({ default: m.GlobalSearchModal }))
+);
 
 interface EditorState {
   open: boolean;
@@ -324,7 +349,11 @@ const WorkspaceApp: React.FC = () => {
   }
 
   if (isWidgetMode) {
-    return <WidgetModeView />;
+    return (
+      <Suspense fallback={null}>
+        <WidgetModeView />
+      </Suspense>
+    );
   }
 
   const openNewTask = (prefill?: EditorState['prefill']) => {
@@ -376,50 +405,80 @@ const WorkspaceApp: React.FC = () => {
         onOpenSearch={() => setSearchOpen(true)}
         title={pageTitle}
       >
-        {activeView.type === 'today' && (
+        {activeView.type === 'today' ? (
           <TodayView onEditTask={openEditTask} onOpenNewTask={openNewTask} />
+        ) : (
+          <Suspense
+            fallback={
+              <div
+                style={{
+                  padding: 36,
+                  textAlign: 'center',
+                  color: 'var(--md-on-surface-variant)',
+                  fontSize: 13.5,
+                }}
+              >
+                Loading view…
+              </div>
+            }
+          >
+            {activeView.type === 'all_tasks' && (
+              <AllTasksView onEditTask={openEditTask} onOpenNewTask={openNewTask} />
+            )}
+            {activeView.type === 'upcoming' && (
+              <UpcomingView onEditTask={openEditTask} onOpenNewTask={openNewTask} />
+            )}
+            {activeView.type === 'notes' && <NotesView />}
+            {activeView.type === 'history' && <HistoryView onEditTask={openEditTask} />}
+            {activeView.type === 'help' && <HelpGuideView />}
+            {activeView.type === 'list' && activeList && (
+              <ListView
+                key={activeList.id}
+                list={activeList}
+                onEditTask={openEditTask}
+                onOpenNewTask={openNewTask}
+                onDeletedList={() => setActiveView({ type: 'today' })}
+              />
+            )}
+            {activeView.type === 'tags' && (
+              <TagsView initialTagId={activeView.tagId} onEditTask={openEditTask} />
+            )}
+            {activeView.type === 'settings' && <SettingsView />}
+          </Suspense>
         )}
-        {activeView.type === 'all_tasks' && (
-          <AllTasksView onEditTask={openEditTask} onOpenNewTask={openNewTask} />
-        )}
-        {activeView.type === 'upcoming' && (
-          <UpcomingView onEditTask={openEditTask} onOpenNewTask={openNewTask} />
-        )}
-        {activeView.type === 'notes' && <NotesView />}
-        {activeView.type === 'history' && <HistoryView onEditTask={openEditTask} />}
-        {activeView.type === 'help' && <HelpGuideView />}
-        {activeView.type === 'list' && activeList && (
-          <ListView
-            key={activeList.id}
-            list={activeList}
-            onEditTask={openEditTask}
-            onOpenNewTask={openNewTask}
-            onDeletedList={() => setActiveView({ type: 'today' })}
-          />
-        )}
-        {activeView.type === 'tags' && (
-          <TagsView initialTagId={activeView.tagId} onEditTask={openEditTask} />
-        )}
-        {activeView.type === 'settings' && <SettingsView />}
       </AppShell>
 
-      {editor.open && (
-        <TaskEditorDialog
-          existingTask={editor.existingTask}
-          prefill={editor.prefill}
-          onClose={() => setEditor({ open: false })}
-        />
-      )}
+      <Suspense fallback={null}>
+        {editor.open && (
+          <TaskEditorDialog
+            existingTask={editor.existingTask}
+            prefill={editor.prefill}
+            onClose={() => setEditor({ open: false })}
+          />
+        )}
 
-      {(quickEditNote || quickCreateNoteOpen) && (
-        <NoteEditorDialog
-          existingNote={quickEditNote}
-          onClose={() => {
-            setQuickEditNote(null);
-            setQuickCreateNoteOpen(false);
-          }}
-        />
-      )}
+        {(quickEditNote || quickCreateNoteOpen) && (
+          <NoteEditorDialog
+            existingNote={quickEditNote}
+            onClose={() => {
+              setQuickEditNote(null);
+              setQuickCreateNoteOpen(false);
+            }}
+          />
+        )}
+
+        {searchOpen && (
+          <GlobalSearchModal
+            onClose={() => setSearchOpen(false)}
+            onSelectTask={(task) => openEditTask(task)}
+            onSelectNote={(note) => {
+              setActiveView({ type: 'notes' });
+              setQuickEditNote(note);
+            }}
+            onSelectView={(view) => setActiveView(view)}
+          />
+        )}
+      </Suspense>
 
       {availableUpdate && !celebration && (
         <UpdateAvailableBanner
@@ -437,18 +496,6 @@ const WorkspaceApp: React.FC = () => {
           title={celebration.title}
           subtitle={celebration.subtitle}
           onDismiss={() => setCelebration(null)}
-        />
-      )}
-
-      {searchOpen && (
-        <GlobalSearchModal
-          onClose={() => setSearchOpen(false)}
-          onSelectTask={(task) => openEditTask(task)}
-          onSelectNote={(note) => {
-            setActiveView({ type: 'notes' });
-            setQuickEditNote(note);
-          }}
-          onSelectView={(view) => setActiveView(view)}
         />
       )}
     </>

@@ -11,6 +11,7 @@ import { formatRecurrenceSummary } from '../lib/recurrence';
 import { openExternalUrl } from '../lib/androidBridge';
 import { fireMiniConfetti } from '../lib/confetti';
 import { Icon } from './Icon';
+import { ImageLightbox } from './ModalDialog';
 
 interface TaskCardProps {
   task: Task;
@@ -76,6 +77,8 @@ export const TaskCard: React.FC<TaskCardProps> = ({
     <article className={`task-card ${isDone ? 'done' : ''}`}>
       <button
         type="button"
+        role="checkbox"
+        aria-checked={isDone}
         className={`task-check-btn ${isDone ? 'checked' : ''}`}
         onClick={(e) => {
           if (!isDone) {
@@ -86,12 +89,25 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           }
           toggleTaskComplete(task.id);
         }}
-        aria-label={isDone ? 'Mark as incomplete' : 'Mark as complete'}
+        aria-label={isDone ? `Mark "${task.title}" as incomplete` : `Mark "${task.title}" as complete`}
       >
         {isDone && <Icon name="check" size={15} />}
       </button>
 
-      <div className="task-body" onClick={() => onEdit(task)}>
+      <div
+        className="task-body"
+        role="button"
+        tabIndex={0}
+        aria-label={`Edit task: ${task.title}`}
+        onClick={() => onEdit(task)}
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget) return;
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onEdit(task);
+          }
+        }}
+      >
         <div className="task-title-row">
           <span className="task-title">{task.title}</span>
           {task.isPrivate && (
@@ -269,25 +285,11 @@ export const TaskCard: React.FC<TaskCardProps> = ({
         )}
 
         {lightboxSrc && (
-          <div
-            className="dialog-backdrop"
-            style={{ zIndex: 999 }}
-            onClick={(e) => {
-              e.stopPropagation();
-              setLightboxSrc(null);
-            }}
-          >
-            <img
-              src={lightboxSrc}
-              alt="Task attachment"
-              style={{
-                maxWidth: '92vw',
-                maxHeight: '86vh',
-                borderRadius: 14,
-                boxShadow: '0 12px 40px rgba(0,0,0,0.45)',
-              }}
-            />
-          </div>
+          <ImageLightbox
+            src={lightboxSrc}
+            alt="Task attachment"
+            onClose={() => setLightboxSrc(null)}
+          />
         )}
 
         {/* Subtasks progress & expandable inline checklist */}
@@ -430,6 +432,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
             type="button"
             className="icon-btn"
             onClick={() => pushTaskToTomorrow(task.id)}
+            aria-label="Push to tomorrow"
             title="Push to tomorrow"
           >
             <Icon name="event_upcoming" size={18} />

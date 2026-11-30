@@ -76,6 +76,7 @@ export const TagsView: React.FC<TagsViewProps> = ({ initialTagId, onEditTask }) 
                     if (selectedTagId === tag.id) setSelectedTagId(null);
                     deleteTag(tag.id);
                   }}
+                  aria-label={`Delete tag ${tag.name}`}
                   title={`Delete tag ${tag.name}`}
                 >
                   <Icon name="close" size={14} />

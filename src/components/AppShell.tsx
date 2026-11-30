@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
 import { ActiveNavView } from '../types/models';
 import { useAppStore } from '../data/store';
+import { ToastViewport } from '../data/toastContext';
 import { getMetricTerminology } from '../config/terminology';
 import { isActionableTask } from '../lib/bandwidth';
 import { getTodayString } from '../lib/dateUtils';
 import { CreateListDialog } from './CreateListDialog';
 import { Icon } from './Icon';
+import { ModalDialog } from './ModalDialog';
 
 interface AppShellProps {
   activeView: ActiveNavView;
@@ -35,8 +37,6 @@ export const AppShell: React.FC<AppShellProps> = ({
     visibleTasks,
     pendingAssignedTasks,
     visibleNotes,
-    toasts,
-    dismissToast,
     switchDemoUser,
     signInWithGoogle,
     updateThemeSettings,
@@ -158,6 +158,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             className="icon-btn"
             style={{ width: 26, height: 26 }}
             onClick={() => setCreateListOpen(true)}
+            aria-label="Create custom list"
             title="Create custom list"
           >
             <Icon name="add" size={18} />
@@ -311,6 +312,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               type="button"
               className="icon-btn"
               onClick={onOpenSearch}
+              aria-label="Search tasks, notes and lists"
               title="Search tasks, notes & lists (Ctrl+K)"
             >
               <Icon name="search" />
@@ -320,6 +322,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               type="button"
               className="icon-btn"
               onClick={toggleLightDark}
+              aria-label="Toggle Light or Dark mode"
               title="Toggle Light / Dark mode"
             >
               <Icon name={currentUser.theme.mode === 'dark' ? 'light_mode' : 'dark_mode'} />
@@ -329,6 +332,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               type="button"
               className="icon-btn"
               onClick={() => onSelectView({ type: 'settings' })}
+              aria-label="Settings and customization"
               title="Settings, TickTick Import & Customization"
             >
               <Icon name="tune" />
@@ -420,14 +424,22 @@ export const AppShell: React.FC<AppShellProps> = ({
 
       {/* Mobile Lists, Views & Settings Bottom Sheet */}
       {mobileListsOpen && (
-        <div className="dialog-backdrop" onClick={() => setMobileListsOpen(false)}>
-          <div className="dialog-surface" style={{ maxWidth: 420 }} onClick={(e) => e.stopPropagation()}>
-            <div className="dialog-header">
-              <h3 style={{ fontSize: 17 }}>Lists &amp; More</h3>
-              <button type="button" className="icon-btn" onClick={() => setMobileListsOpen(false)}>
-                <Icon name="close" />
-              </button>
-            </div>
+        <ModalDialog
+          onClose={() => setMobileListsOpen(false)}
+          ariaLabel="Lists and More"
+          surfaceStyle={{ maxWidth: 420 }}
+        >
+          <div className="dialog-header">
+            <h3 style={{ fontSize: 17 }}>Lists &amp; More</h3>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setMobileListsOpen(false)}
+              aria-label="Close Lists and More"
+            >
+              <Icon name="close" />
+            </button>
+          </div>
             <div className="dialog-body" style={{ gap: 6 }}>
               <button
                 type="button"
@@ -510,8 +522,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 <span>Browse by Tags</span>
               </button>
             </div>
-          </div>
-        </div>
+        </ModalDialog>
       )}
 
       {/* Custom List Creation Dialog */}
@@ -522,28 +533,8 @@ export const AppShell: React.FC<AppShellProps> = ({
         />
       )}
 
-      {/* Material 3 Snackbar Toasts */}
-      {toasts.length > 0 && (
-        <div className="toast-stack" role="status" aria-live="polite">
-          {toasts.map((t) => (
-            <div key={t.id} className="toast-item">
-              <span>{t.message}</span>
-              {t.actionLabel && t.onAction && (
-                <button
-                  type="button"
-                  className="toast-action"
-                  onClick={() => {
-                    t.onAction?.();
-                    dismissToast(t.id);
-                  }}
-                >
-                  {t.actionLabel}
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
+      {/* Material 3 Snackbar Toasts (isolated from AppShell re-renders) */}
+      <ToastViewport />
     </div>
   );
 };

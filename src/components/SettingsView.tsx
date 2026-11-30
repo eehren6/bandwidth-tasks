@@ -258,6 +258,7 @@ export const SettingsView: React.FC = () => {
           <button
             type="button"
             role="switch"
+            aria-label="Let workspace members view my non-private tasks"
             aria-checked={currentUser.shareTasksWithGroup}
             className={`m3-switch ${currentUser.shareTasksWithGroup ? 'on' : ''}`}
             onClick={() =>
@@ -499,6 +500,7 @@ export const SettingsView: React.FC = () => {
               <button
                 type="button"
                 role="switch"
+                aria-label={title}
                 aria-checked={isOn}
                 className={`m3-switch ${isOn ? 'on' : ''}`}
                 onClick={() => updateDashboardSettings({ [key]: !isOn })}
@@ -616,6 +618,7 @@ export const SettingsView: React.FC = () => {
           <button
             type="button"
             role="switch"
+            aria-label="Count Google Calendar Events in Daily Load"
             aria-checked={currentUser.bandwidth.includeCalendarEvents}
             className={`m3-switch ${currentUser.bandwidth.includeCalendarEvents ? 'on' : ''}`}
             onClick={() =>
@@ -702,6 +705,7 @@ export const SettingsView: React.FC = () => {
                     className="icon-btn"
                     style={{ width: 28, height: 28 }}
                     onClick={() => removeDemoMember(member.uid)}
+                    aria-label={`Remove ${member.displayName}`}
                     title={`Remove ${member.displayName}`}
                   >
                     <Icon name="person_remove" size={16} />
@@ -784,6 +788,7 @@ export const SettingsView: React.FC = () => {
             </div>
             <input
               type="range"
+              aria-label="Widget Background Opacity"
               min={25}
               max={100}
               step={1}

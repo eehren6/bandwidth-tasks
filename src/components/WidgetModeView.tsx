@@ -43,8 +43,16 @@ export const WidgetModeView: React.FC = () => {
   const [showControls, setShowControls] = useState<boolean>(false);
   const [captureMode, setCaptureMode] = useState<'task' | 'note'>('task');
   const [quickInput, setQuickInput] = useState('');
+  const [today, setToday] = useState<string>(() => getTodayString());
 
-  const today = getTodayString();
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const next = getTodayString();
+      setToday((prev) => (prev === next ? prev : next));
+    }, 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+
   const metric = getMetricTerminology(currentUser.bandwidth.metricName);
 
   useEffect(() => {
@@ -187,6 +195,7 @@ export const WidgetModeView: React.FC = () => {
               className="icon-btn"
               style={{ width: 28, height: 28 }}
               onClick={() => setAlwaysOnTop((v) => !v)}
+              aria-label={alwaysOnTop ? 'Unpin from top' : 'Pin always on top'}
               title={alwaysOnTop ? 'Unpin from top' : 'Pin always on top'}
             >
               <Icon
@@ -201,6 +210,7 @@ export const WidgetModeView: React.FC = () => {
               className="icon-btn"
               style={{ width: 28, height: 28 }}
               onClick={() => setShowControls((v) => !v)}
+              aria-label="Transparency and Widget Options"
               title="Transparency & Widget Options"
             >
               <Icon name="opacity" size={16} />
@@ -216,6 +226,7 @@ export const WidgetModeView: React.FC = () => {
                   window.location.href = '/';
                 }
               }}
+              aria-label="Open full Bandwidth app"
               title="Open full Bandwidth app"
             >
               <Icon name="open_in_new" size={16} />
@@ -318,10 +329,12 @@ export const WidgetModeView: React.FC = () => {
                 >
                   <button
                     type="button"
+                    role="checkbox"
+                    aria-checked={done}
                     className={`task-check-btn ${done ? 'checked' : ''}`}
                     style={{ width: 18, height: 18, marginTop: 0 }}
                     onClick={() => toggleTaskComplete(t.id)}
-                    aria-label={done ? 'Uncheck' : 'Complete'}
+                    aria-label={done ? `Uncheck ${t.title}` : `Complete ${t.title}`}
                   >
                     {done && <Icon name="check" size={13} />}
                   </button>

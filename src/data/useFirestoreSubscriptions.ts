@@ -1,0 +1,358 @@
+import React, { useEffect } from 'react';
+import { getRedirectResult, onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
+import { collection, doc, getDoc, onSnapshot, query, setDoc, where } from 'firebase/firestore';
+import {
+  CalendarEventItem,
+  DailyCapacityOverride,
+  Household,
+  Note,
+  Tag,
+  Task,
+  TaskList,
+  UserProfile,
+} from '../types/models';
+import { HouseholdStateSnapshot } from './seedData';
+import { getFirebaseAuth, getFirebaseDb, isFirebaseConfigured } from '../lib/firebase';
+import { normalizeNote, normalizeTask, normalizeUserProfile } from '../lib/normalize';
+import {
+  createDefaultUserProfile,
+  createEmptyLiveSnapshot,
+  stripUndefined,
+} from './storeHelpers';
+
+interface UseFirestoreSubscriptionsArgs {
+  isLiveFirebase: boolean;
+  firebaseUser: FirebaseUser | null;
+  previewOverrideRef: React.MutableRefObject<boolean>;
+  setFirebaseUser: React.Dispatch<React.SetStateAction<FirebaseUser | null>>;
+  setAuthLoading: React.Dispatch<React.SetStateAction<boolean>>;
+  setPreviewOverride: React.Dispatch<React.SetStateAction<boolean>>;
+  setTasksHydrated: React.Dispatch<React.SetStateAction<boolean>>;
+  setSnapshot: React.Dispatch<React.SetStateAction<HouseholdStateSnapshot>>;
+  pushToast: (message: string) => void;
+}
+
+export function useFirestoreSubscriptions({
+  isLiveFirebase,
+  firebaseUser,
+  previewOverrideRef,
+  setFirebaseUser,
+  setAuthLoading,
+  setPreviewOverride,
+  setTasksHydrated,
+  setSnapshot,
+  pushToast,
+}: UseFirestoreSubscriptionsArgs): void {
+  // Listen to Firebase Auth state & bootstrap first-time workspace
+  useEffect(() => {
+    if (!isFirebaseConfigured) {
+      setAuthLoading(false);
+      return;
+    }
+    const auth = getFirebaseAuth();
+    if (!auth) {
+      setAuthLoading(false);
+      return;
+    }
+    const safetyTimer = window.setTimeout(() => {
+      setAuthLoading(false);
+    }, 3500);
+
+    getRedirectResult(auth).catch((err) => {
+      console.warn('Redirect sign-in check:', err);
+    });
+
+    const unsubAuth = onAuthStateChanged(auth, async (user) => {
+      window.clearTimeout(safetyTimer);
+      setFirebaseUser(user);
+      setAuthLoading(false);
+
+      if (!user) {
+        if (!previewOverrideRef.current) {
+          setSnapshot(createEmptyLiveSnapshot());
+          setTasksHydrated(false);
+        }
+        return;
+      }
+
+      setPreviewOverride(false);
+      setTasksHydrated(false);
+      setSnapshot(createEmptyLiveSnapshot());
+
+      try {
+        const db = getFirebaseDb();
+        if (db) {
+          const userRef = doc(db, 'users', user.uid);
+          const userSnap = await getDoc(userRef);
+          if (!userSnap.exists()) {
+            const hhId = `ws-${user.uid.slice(0, 8)}`;
+            const inviteCode = `BW-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+            const displayName = user.displayName || user.email?.split('@')[0] || 'User';
+            const newProfile = createDefaultUserProfile({
+              uid: user.uid,
+              displayName,
+              email: user.email || '',
+              householdId: hhId,
+              photoURL: user.photoURL || undefined,
+              shareTasksWithGroup: false,
+            });
+            await setDoc(doc(db, 'households', hhId), {
+              id: hhId,
+              name: `${displayName}'s Workspace`,
+              inviteCode,
+              memberUids: [user.uid],
+              memberEmails: user.email ? [user.email] : [],
+              createdAt: new Date().toISOString(),
+            });
+            await setDoc(doc(db, 'invites', inviteCode), {
+              code: inviteCode,
+              householdId: hhId,
+              name: `${displayName}'s Workspace`,
+            });
+            await setDoc(userRef, stripUndefined(newProfile));
+            await setDoc(doc(db, 'lists', `list-${hhId}-main`), {
+              id: `list-${hhId}-main`,
+              householdId: hhId,
+              name: 'General',
+              description: 'Shared workspace tasks',
+              icon: 'home',
+              color: '#1a73e8',
+              isPrivate: false,
+              ownerId: user.uid,
+              defaultSort: 'bandwidth_desc',
+              defaultGroup: 'none',
+              order: 0,
+            });
+          }
+        }
+      } catch (err) {
+        console.error('Error initializing user workspace:', err);
+        pushToast('Could not finish loading profile from Firestore — check connection/rules');
+      }
+    });
+
+    return () => {
+      window.clearTimeout(safetyTimer);
+      unsubAuth();
+    };
+  }, [
+    previewOverrideRef,
+    pushToast,
+    setAuthLoading,
+    setFirebaseUser,
+    setPreviewOverride,
+    setSnapshot,
+    setTasksHydrated,
+  ]);
+
+  // Subscribe to real-time Firestore collections using static-rule-provable queries
+  useEffect(() => {
+    if (!isLiveFirebase || !firebaseUser) return;
+    const db = getFirebaseDb();
+    if (!db) return;
+
+    let subscribedHouseholdId: string | null = null;
+    let backfilledInviteCode: string | null = null;
+    const householdCleanups: Array<() => void> = [];
+    const runHouseholdCleanups = () => {
+      while (householdCleanups.length) {
+        householdCleanups.pop()?.();
+      }
+    };
+
+    const unsubCal = onSnapshot(
+      query(collection(db, 'calendarEvents'), where('uid', '==', firebaseUser.uid)),
+      (qs) => {
+        setSnapshot((prev) => ({
+          ...prev,
+          calendarEvents: qs.docs.map((d) => d.data() as CalendarEventItem),
+        }));
+      }
+    );
+    const unsubOverrides = onSnapshot(
+      query(collection(db, 'dailyOverrides'), where('uid', '==', firebaseUser.uid)),
+      (qs) => {
+        setSnapshot((prev) => ({
+          ...prev,
+          dailyOverrides: qs.docs.map((d) => d.data() as DailyCapacityOverride),
+        }));
+      }
+    );
+
+    const unsubMe = onSnapshot(doc(db, 'users', firebaseUser.uid), (meSnap) => {
+      if (!meSnap.exists()) return;
+      const me = normalizeUserProfile(meSnap.data() as Partial<UserProfile>, firebaseUser.uid);
+      const hhId = me.householdId;
+
+      setSnapshot((prev) => ({
+        ...prev,
+        users: { ...prev.users, [me.uid]: me },
+      }));
+
+      if (!hhId || hhId === subscribedHouseholdId) {
+        return;
+      }
+      subscribedHouseholdId = hhId;
+      runHouseholdCleanups();
+
+      householdCleanups.push(
+        onSnapshot(doc(db, 'households', hhId), (hhSnap) => {
+          if (hhSnap.exists()) {
+            const hhData = hhSnap.data() as Household;
+            setSnapshot((prev) => ({ ...prev, household: hhData }));
+            if (hhData.inviteCode && hhData.inviteCode !== backfilledInviteCode) {
+              backfilledInviteCode = hhData.inviteCode;
+              setDoc(
+                doc(db, 'invites', hhData.inviteCode),
+                { code: hhData.inviteCode, householdId: hhData.id, name: hhData.name },
+                { merge: true }
+              ).catch(() => {
+                // Ignore if offline
+              });
+            }
+          }
+        })
+      );
+
+      householdCleanups.push(
+        onSnapshot(query(collection(db, 'users'), where('householdId', '==', hhId)), (qs) => {
+          const usersMap: Record<string, UserProfile> = {};
+          qs.forEach((d) => {
+            usersMap[d.id] = normalizeUserProfile(d.data() as Partial<UserProfile>, d.id);
+          });
+          setSnapshot((prev) => ({ ...prev, users: usersMap }));
+        })
+      );
+
+      const sharedLists = new Map<string, TaskList>();
+      const ownedLists = new Map<string, TaskList>();
+      const emitLists = () => {
+        const merged = new Map<string, TaskList>([...sharedLists, ...ownedLists]);
+        const sorted = Array.from(merged.values()).sort((a, b) => a.order - b.order);
+        setSnapshot((prev) => ({ ...prev, lists: sorted }));
+      };
+      householdCleanups.push(
+        onSnapshot(
+          query(collection(db, 'lists'), where('householdId', '==', hhId), where('isPrivate', '==', false)),
+          (qs) => {
+            sharedLists.clear();
+            qs.docs.forEach((d) => sharedLists.set(d.id, d.data() as TaskList));
+            emitLists();
+          }
+        )
+      );
+      householdCleanups.push(
+        onSnapshot(
+          query(collection(db, 'lists'), where('ownerId', '==', firebaseUser.uid)),
+          (qs) => {
+            ownedLists.clear();
+            qs.docs.forEach((d) => ownedLists.set(d.id, d.data() as TaskList));
+            emitLists();
+          }
+        )
+      );
+
+      householdCleanups.push(
+        onSnapshot(query(collection(db, 'tags'), where('householdId', '==', hhId)), (qs) => {
+          setSnapshot((prev) => ({ ...prev, tags: qs.docs.map((d) => d.data() as Tag) }));
+        })
+      );
+
+      const sharedTasks = new Map<string, Task>();
+      const ownedTasks = new Map<string, Task>();
+      const assignedTasks = new Map<string, Task>();
+      let sharedReady = false;
+      let ownedReady = false;
+      let assignedReady = false;
+      const emitTasks = () => {
+        const merged = new Map<string, Task>([...sharedTasks, ...ownedTasks, ...assignedTasks]);
+        setSnapshot((prev) => ({ ...prev, tasks: Array.from(merged.values()) }));
+        if (sharedReady && ownedReady && assignedReady) {
+          setTasksHydrated(true);
+        }
+      };
+      householdCleanups.push(
+        onSnapshot(
+          query(collection(db, 'tasks'), where('householdId', '==', hhId), where('isPrivate', '==', false)),
+          (qs) => {
+            sharedTasks.clear();
+            qs.docs.forEach((d) => sharedTasks.set(d.id, normalizeTask(d.data() as Partial<Task>, d.id)));
+            sharedReady = true;
+            emitTasks();
+          },
+          (err) => {
+            console.error('Shared tasks listener error:', err);
+            sharedReady = true;
+            emitTasks();
+          }
+        )
+      );
+      householdCleanups.push(
+        onSnapshot(
+          query(collection(db, 'tasks'), where('ownerId', '==', firebaseUser.uid)),
+          (qs) => {
+            ownedTasks.clear();
+            qs.docs.forEach((d) => ownedTasks.set(d.id, normalizeTask(d.data() as Partial<Task>, d.id)));
+            ownedReady = true;
+            emitTasks();
+          },
+          (err) => {
+            console.error('Owned tasks listener error:', err);
+            ownedReady = true;
+            emitTasks();
+          }
+        )
+      );
+      householdCleanups.push(
+        onSnapshot(
+          query(collection(db, 'tasks'), where('assigneeId', '==', firebaseUser.uid)),
+          (qs) => {
+            assignedTasks.clear();
+            qs.docs.forEach((d) => assignedTasks.set(d.id, normalizeTask(d.data() as Partial<Task>, d.id)));
+            assignedReady = true;
+            emitTasks();
+          },
+          (err) => {
+            console.error('Assigned tasks listener error:', err);
+            assignedReady = true;
+            emitTasks();
+          }
+        )
+      );
+
+      const sharedNotes = new Map<string, Note>();
+      const ownedNotes = new Map<string, Note>();
+      const emitNotes = () => {
+        const merged = new Map<string, Note>([...sharedNotes, ...ownedNotes]);
+        setSnapshot((prev) => ({ ...prev, notes: Array.from(merged.values()) }));
+      };
+      householdCleanups.push(
+        onSnapshot(
+          query(collection(db, 'notes'), where('householdId', '==', hhId), where('isPrivate', '==', false)),
+          (qs) => {
+            sharedNotes.clear();
+            qs.docs.forEach((d) => sharedNotes.set(d.id, normalizeNote(d.data() as Partial<Note>, d.id)));
+            emitNotes();
+          }
+        )
+      );
+      householdCleanups.push(
+        onSnapshot(
+          query(collection(db, 'notes'), where('ownerId', '==', firebaseUser.uid)),
+          (qs) => {
+            ownedNotes.clear();
+            qs.docs.forEach((d) => ownedNotes.set(d.id, normalizeNote(d.data() as Partial<Note>, d.id)));
+            emitNotes();
+          }
+        )
+      );
+    });
+
+    return () => {
+      unsubMe();
+      unsubCal();
+      unsubOverrides();
+      runHouseholdCleanups();
+    };
+  }, [isLiveFirebase, firebaseUser, setSnapshot, setTasksHydrated]);
+}

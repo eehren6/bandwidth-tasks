@@ -11,6 +11,7 @@ import { formatPhoneInput } from '../lib/phoneUtils';
 import { deleteNoteImageFromStorage, uploadNoteImage } from '../lib/storage';
 import { MemberPickerChips } from './MemberPickerChips';
 import { Icon } from './Icon';
+import { ModalDialog } from './ModalDialog';
 
 interface NoteEditorDialogProps {
   existingNote?: Note | null;
@@ -186,9 +187,14 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({ existingNote
   const selectedFieldMeta = FIELD_TYPES.find((f) => f.type === fieldType) || FIELD_TYPES[0];
 
   return (
-    <div className="dialog-backdrop" onClick={handleCancel}>
-      <form className="dialog-surface" onClick={(e) => e.stopPropagation()} onSubmit={handleSave} onPaste={handlePaste}>
-        <div className="dialog-header">
+    <ModalDialog
+      as="form"
+      onClose={handleCancel}
+      ariaLabel={existingNote ? 'Edit Note' : 'New Note'}
+      onSubmit={handleSave}
+      onPaste={handlePaste}
+    >
+      <div className="dialog-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <h2 style={{ fontSize: 18 }}>{existingNote ? 'Edit Note' : 'New Note'}</h2>
             <button
@@ -254,6 +260,7 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({ existingNote
                   type="button"
                   className="icon-btn"
                   style={{ width: 26, height: 26 }}
+                  aria-label={`Remove item ${item.text}`}
                   onClick={() => setChecklist((prev) => prev.filter((c) => c.id !== item.id))}
                 >
                   <Icon name="close" size={15} />
@@ -322,6 +329,7 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({ existingNote
                         type="button"
                         className="icon-btn"
                         style={{ width: 26, height: 26 }}
+                        aria-label={`Remove field ${f.label}`}
                         onClick={() => setCustomFields((prev) => prev.filter((item) => item.id !== f.id))}
                       >
                         <Icon name="close" size={15} />
@@ -585,7 +593,6 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({ existingNote
             </button>
           </div>
         </div>
-      </form>
-    </div>
+    </ModalDialog>
   );
 };
