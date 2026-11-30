@@ -2,11 +2,13 @@ import React, { useMemo, useState } from 'react';
 import { Note, NoteCustomField } from '../types/models';
 import { useAppStore } from '../data/store';
 import { maskPhoneNumber, toTelHref } from '../lib/phoneUtils';
+import { openExternalUrl } from '../lib/androidBridge';
+import { resolveIsDark } from '../lib/theme';
 import { NoteEditorDialog } from './NoteEditorDialog';
 import { Icon } from './Icon';
 
 export const NotesView: React.FC = () => {
-  const { visibleNotes, allMembers, tags, toggleNoteChecklistItem, updateNote, pushToast } = useAppStore();
+  const { currentUser, visibleNotes, allMembers, tags, toggleNoteChecklistItem, updateNote, pushToast } = useAppStore();
 
   const [search, setSearch] = useState('');
   const [filterMode, setFilterMode] = useState<'all' | 'pinned' | 'private'>('all');
@@ -114,6 +116,11 @@ export const NotesView: React.FC = () => {
               href={field.value.startsWith('http') ? field.value : `https://${field.value}`}
               target="_blank"
               rel="noreferrer"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                openExternalUrl(field.value.startsWith('http') ? field.value : `https://${field.value}`);
+              }}
               className="icon-btn"
               style={{ width: 28, height: 28, textDecoration: 'none' }}
               title="Open link"
@@ -138,6 +145,13 @@ export const NotesView: React.FC = () => {
               href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(field.value)}`}
               target="_blank"
               rel="noreferrer"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                openExternalUrl(
+                  `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(field.value)}`
+                );
+              }}
               className="icon-btn"
               style={{ width: 28, height: 28, textDecoration: 'none' }}
               title="Open in Google Maps"
@@ -245,7 +259,7 @@ export const NotesView: React.FC = () => {
         >
           {filteredNotes.map((note) => {
             const noteTags = tags.filter((t) => note.tagIds.includes(t.id));
-            const isDark = document.documentElement.dataset.themeMode === 'dark';
+            const isDark = resolveIsDark(currentUser.theme.mode);
             const cardBg = note.color && !isDark ? note.color : 'var(--md-surface-container-lowest)';
 
             return (

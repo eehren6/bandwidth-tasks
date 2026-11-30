@@ -1,6 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { isNativeAndroid } from './lib/androidBridge';
 import './index.css';
 
@@ -13,12 +14,13 @@ if (isNativeAndroid() && typeof navigator !== 'undefined' && 'serviceWorker' in 
     .then(async (regs) => {
       if (regs.length === 0) return;
       const hadController = Boolean(navigator.serviceWorker.controller);
-      await Promise.all(regs.map((r) => r.unregister()));
+      const results = await Promise.all(regs.map((r) => r.unregister()));
       if ('caches' in window) {
         const keys = await caches.keys();
         await Promise.all(keys.map((k) => caches.delete(k)));
       }
-      if (hadController) {
+      if (hadController && results.some(Boolean) && !sessionStorage.getItem('bw_sw_cleared')) {
+        sessionStorage.setItem('bw_sw_cleared', '1');
         window.location.reload();
       }
     })
@@ -29,6 +31,8 @@ if (isNativeAndroid() && typeof navigator !== 'undefined' && 'serviceWorker' in 
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <App />
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
   </React.StrictMode>
 );

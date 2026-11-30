@@ -58,7 +58,9 @@ npm.cmd run build
 npx.cmd cap sync android
 ```
 
-- **Cloud APK Build**: Every push to `main` builds `app-debug.apk` via `.github/workflows/build-android-apk.yml`. Sign in to GitHub, open the latest run under the **Actions** tab, and download **`bandwidth-android-debug-apk`** from the **Artifacts** section at the bottom of the run summary.
+- **1-Tap Cloud APK & Self-Updater**: Every push to `main` builds a signed APK via `.github/workflows/build-android-apk.yml` and publishes it directly to the rolling `android-latest` pre-release:
+  `https://github.com/eehren6/bandwidth-tasks/releases/download/android-latest/bandwidth-latest-debug.apk`
+  Installed Android devices also detect new builds automatically and offer 1-tap in-app updates (or via **Settings → App Updates → Check for Updates**).
 - **Local Build**: Open `android/` in Android Studio and run on a connected device or emulator.
 
 ## Windows Desktop Widget

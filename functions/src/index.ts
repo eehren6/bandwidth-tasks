@@ -1,3 +1,4 @@
+import * as crypto from 'crypto';
 import * as admin from 'firebase-admin';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { onRequest, onCall, HttpsError } from 'firebase-functions/v2/https';
@@ -7,11 +8,33 @@ admin.initializeApp();
 const db = admin.firestore();
 const BRIDGE_SECRET = defineSecret('BRIDGE_SECRET');
 const MAX_WORKSPACE_MEMBERS = 5;
+const MAX_BATCH_OPS = 450;
+
+function secretsEqual(provided: string, expected: string): boolean {
+  if (!provided || !expected) return false;
+  const bufA = Buffer.from(provided, 'utf8');
+  const bufB = Buffer.from(expected, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+async function commitInChunks(
+  ops: Array<(batch: FirebaseFirestore.WriteBatch) => void>
+): Promise<void> {
+  for (let i = 0; i < ops.length; i += MAX_BATCH_OPS) {
+    const batch = db.batch();
+    for (const op of ops.slice(i, i + MAX_BATCH_OPS)) {
+      op(batch);
+    }
+    await batch.commit();
+  }
+}
 
 /**
  * 1. Join Workspace via Invite Code (Callable Function, supports up to 5 members)
  * Atomically validates the invite code, checks member cap (<= 5), appends the
- * authenticated user's UID to household.memberUids, and updates users/{uid}.householdId.
+ * authenticated user's UID to household.memberUids, syncs /invites/{code},
+ * and updates users/{uid}.householdId inside a Firestore transaction.
  */
 export const joinWorkspaceByCode = onCall(async (request) => {
   if (!request.auth) {
@@ -28,52 +51,88 @@ export const joinWorkspaceByCode = onCall(async (request) => {
     throw new HttpsError('invalid-argument', 'Please provide an invite code.');
   }
 
-  const hhSnap = await db
-    .collection('households')
-    .where('inviteCode', '==', code)
-    .limit(1)
-    .get();
+  let targetHouseholdId: string | null = null;
+  const inviteSnap = await db.collection('invites').doc(code).get();
+  if (inviteSnap.exists) {
+    targetHouseholdId = inviteSnap.data()?.householdId || null;
+  }
 
-  if (hhSnap.empty) {
+  if (!targetHouseholdId) {
+    const hhQuery = await db
+      .collection('households')
+      .where('inviteCode', '==', code)
+      .limit(1)
+      .get();
+    if (!hhQuery.empty) {
+      targetHouseholdId = hhQuery.docs[0].id;
+    }
+  }
+
+  if (!targetHouseholdId) {
     throw new HttpsError('not-found', `No workspace found with invite code "${code}".`);
   }
 
-  const hhDoc = hhSnap.docs[0];
-  const hhData = hhDoc.data();
-  const memberUids: string[] = hhData.memberUids || [];
+  const hhRef = db.collection('households').doc(targetHouseholdId);
+  const inviteRef = db.collection('invites').doc(code);
+  const userRef = db.collection('users').doc(uid);
 
-  if (!memberUids.includes(uid)) {
-    if (memberUids.length >= MAX_WORKSPACE_MEMBERS) {
-      throw new HttpsError(
-        'resource-exhausted',
-        `This workspace already has the maximum of ${MAX_WORKSPACE_MEMBERS} members.`
-      );
+  const result = await db.runTransaction(async (tx) => {
+    const hhSnap = await tx.get(hhRef);
+    if (!hhSnap.exists) {
+      throw new HttpsError('not-found', `No workspace found with invite code "${code}".`);
     }
 
-    await hhDoc.ref.update({
-      memberUids: admin.firestore.FieldValue.arrayUnion(uid),
-      ...(email ? { memberEmails: admin.firestore.FieldValue.arrayUnion(email) } : {}),
-    });
-  }
+    const hhData = hhSnap.data() || {};
+    const memberUids: string[] = Array.isArray(hhData.memberUids) ? hhData.memberUids : [];
+    const workspaceName: string = hhData.name || 'Shared Workspace';
 
-  await db.collection('users').doc(uid).set(
-    {
-      householdId: hhDoc.id,
-    },
-    { merge: true }
-  );
+    if (!memberUids.includes(uid)) {
+      if (memberUids.length >= MAX_WORKSPACE_MEMBERS) {
+        throw new HttpsError(
+          'resource-exhausted',
+          `This workspace already has the maximum of ${MAX_WORKSPACE_MEMBERS} members.`
+        );
+      }
 
-  return {
-    ok: true,
-    householdId: hhDoc.id,
-    workspaceName: hhData.name || 'Shared Workspace',
-  };
+      tx.update(hhRef, {
+        memberUids: admin.firestore.FieldValue.arrayUnion(uid),
+        ...(email ? { memberEmails: admin.firestore.FieldValue.arrayUnion(email) } : {}),
+      });
+    }
+
+    tx.set(
+      inviteRef,
+      {
+        code,
+        householdId: hhRef.id,
+        name: workspaceName,
+      },
+      { merge: true }
+    );
+
+    tx.set(
+      userRef,
+      {
+        householdId: hhRef.id,
+      },
+      { merge: true }
+    );
+
+    return {
+      ok: true,
+      householdId: hhRef.id,
+      workspaceName,
+    };
+  });
+
+  return result;
 });
 
 /**
  * 2. Scheduled Reminder Dispatcher (runs every 5 minutes)
  * Checks tasks with pending reminders whose UTC ISO triggerAt <= now and pushes FCM
- * notifications to all registered devices (Android, Windows, Web) of targetUid.
+ * notifications to all registered devices (Android, Windows, Web) of targetUid,
+ * pruning stale or unregistered FCM tokens automatically.
  */
 export const dispatchScheduledReminders = onSchedule('every 5 minutes', async () => {
   const nowMs = Date.now();
@@ -81,63 +140,93 @@ export const dispatchScheduledReminders = onSchedule('every 5 minutes', async ()
   const tasksSnap = await db.collection('tasks').where('status', '==', 'todo').get();
 
   for (const docSnap of tasksSnap.docs) {
-    const task = docSnap.data();
-    const reminders: Array<{
-      id: string;
-      triggerAt: string;
-      targetUid: string;
-      sent: boolean;
-      note?: string;
-    }> = task.reminders || [];
+    try {
+      const task = docSnap.data();
+      const reminders: Array<{
+        id: string;
+        triggerAt: string;
+        targetUid: string;
+        sent: boolean;
+        note?: string;
+      }> = Array.isArray(task.reminders) ? task.reminders : [];
 
-    let changed = false;
-    const updatedReminders = [];
+      let changed = false;
+      const updatedReminders = [];
 
-    for (const rem of reminders) {
-      const triggerMs = rem.triggerAt ? Date.parse(rem.triggerAt) : NaN;
-      if (!rem.sent && !Number.isNaN(triggerMs) && triggerMs <= nowMs) {
-        const userSnap = await db.collection('users').doc(rem.targetUid).get();
-        const tokens: string[] = userSnap.data()?.fcmTokens || [];
+      for (const rem of reminders) {
+        const triggerMs = rem.triggerAt ? Date.parse(rem.triggerAt) : NaN;
+        if (!rem.sent && !Number.isNaN(triggerMs) && triggerMs <= nowMs) {
+          try {
+            const userRef = db.collection('users').doc(rem.targetUid);
+            const userSnap = await userRef.get();
+            const tokens: string[] = Array.isArray(userSnap.data()?.fcmTokens)
+              ? userSnap.data()!.fcmTokens
+              : [];
 
-        if (tokens.length > 0) {
-          await admin.messaging().sendEachForMulticast({
-            tokens,
-            notification: {
-              title: `Reminder: ${task.title}`,
-              body: rem.note || 'Scheduled task reminder from Bandwidth.',
-            },
-            data: {
-              taskId: docSnap.id,
-            },
-          });
+            if (tokens.length > 0) {
+              const batchResp = await admin.messaging().sendEachForMulticast({
+                tokens,
+                notification: {
+                  title: `Reminder: ${task.title}`,
+                  body: rem.note || 'Scheduled task reminder from Bandwidth.',
+                },
+                data: {
+                  taskId: docSnap.id,
+                },
+              });
+
+              const deadTokens: string[] = [];
+              batchResp.responses.forEach((resp, idx) => {
+                const errCode = resp.error?.code;
+                if (
+                  errCode === 'messaging/registration-token-not-registered' ||
+                  errCode === 'messaging/invalid-registration-token'
+                ) {
+                  deadTokens.push(tokens[idx]);
+                }
+              });
+
+              if (deadTokens.length > 0) {
+                await userRef.update({
+                  fcmTokens: admin.firestore.FieldValue.arrayRemove(...deadTokens),
+                });
+              }
+            }
+          } catch (sendErr) {
+            console.error(`Failed sending reminder ${rem.id} for task ${docSnap.id}:`, sendErr);
+          }
+
+          updatedReminders.push({ ...rem, sent: true });
+          changed = true;
+        } else {
+          updatedReminders.push(rem);
         }
-        updatedReminders.push({ ...rem, sent: true });
-        changed = true;
-      } else {
-        updatedReminders.push(rem);
       }
-    }
 
-    if (changed) {
-      await docSnap.ref.update({ reminders: updatedReminders, updatedAt: nowIso });
+      if (changed) {
+        await docSnap.ref.update({ reminders: updatedReminders, updatedAt: nowIso });
+      }
+    } catch (taskErr) {
+      console.error(`Failed processing reminders for task ${docSnap.id}:`, taskErr);
     }
   }
 });
 
 /**
- * 3. Workspace Bridge API (called securely by your personal Google Apps Script)
+ * 3. Workspace Bridge API (called server-to-server by Google Apps Script)
  * Supports:
  *  - action: "gmail_create_task" (from Gmail Add-on sidebar OR "To-Task" label poller)
  *  - action: "calendar_sync" (2-way sync between Firestore tasks & Google Calendar + external events)
  */
-export const bridgeApi = onRequest({ secrets: [BRIDGE_SECRET], cors: true }, async (req, res) => {
+export const bridgeApi = onRequest({ secrets: [BRIDGE_SECRET], cors: false }, async (req, res) => {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' });
     return;
   }
 
-  const providedSecret = req.headers['x-bridge-secret'] || req.body?.secret;
-  if (!providedSecret || providedSecret !== BRIDGE_SECRET.value()) {
+  const rawHeader = req.headers['x-bridge-secret'];
+  const providedSecret = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader || '';
+  if (!secretsEqual(providedSecret, BRIDGE_SECRET.value())) {
     res.status(401).json({ error: 'Unauthorized bridge request' });
     return;
   }
@@ -148,19 +237,32 @@ export const bridgeApi = onRequest({ secrets: [BRIDGE_SECRET], cors: true }, asy
     return;
   }
 
-  const userQuery = await db.collection('users').where('email', '==', userEmail).limit(1).get();
-  if (userQuery.empty) {
-    res.status(404).json({ error: `No Bandwidth user found for ${userEmail}` });
+  let authRecord: admin.auth.UserRecord;
+  try {
+    authRecord = await admin.auth().getUserByEmail(String(userEmail).trim());
+  } catch {
+    res.status(404).json({ error: `No authenticated Bandwidth user found for ${userEmail}` });
     return;
   }
 
-  const userDoc = userQuery.docs[0];
-  const user = userDoc.data();
+  const userDoc = await db.collection('users').doc(authRecord.uid).get();
+  if (!userDoc.exists) {
+    res.status(404).json({ error: `No Bandwidth profile found for ${userEmail}` });
+    return;
+  }
+
+  const user = userDoc.data() || {};
+  const uid = authRecord.uid;
   const householdId: string = user.householdId;
+  if (!householdId) {
+    res.status(400).json({ error: 'User profile has no active workspace' });
+    return;
+  }
   const nowIso = new Date().toISOString();
+  const safePayload = payload && typeof payload === 'object' ? payload : {};
 
   if (action === 'gmail_create_task') {
-    let listId = payload.listId;
+    let listId = safePayload.listId;
     if (!listId) {
       const listSnap = await db
         .collection('lists')
@@ -175,27 +277,28 @@ export const bridgeApi = onRequest({ secrets: [BRIDGE_SECRET], cors: true }, asy
       id: taskId,
       householdId,
       listId,
-      isPrivate: Boolean(payload.isPrivate),
-      ownerId: user.uid,
-      assigneeId: payload.assigneeUid || user.uid,
-      title: String(payload.title || 'Gmail Follow-up').trim(),
-      notes: String(payload.notes || ''),
-      tagIds: Array.isArray(payload.tagIds) ? payload.tagIds : [],
+      isPrivate: Boolean(safePayload.isPrivate),
+      ownerId: uid,
+      assigneeId: safePayload.assigneeUid || uid,
+      title: String(safePayload.title || 'Gmail Follow-up').trim(),
+      notes: String(safePayload.notes || ''),
+      tagIds: Array.isArray(safePayload.tagIds) ? safePayload.tagIds : [],
       subtasks: [],
+      attachments: [],
       status: 'todo',
-      scheduledDate: payload.scheduledDate || nowIso.slice(0, 10),
-      scheduledTime: payload.scheduledTime || null,
-      durationMinutes: payload.durationMinutes ? Number(payload.durationMinutes) : null,
-      complexity: payload.complexity || null,
+      scheduledDate: safePayload.scheduledDate || nowIso.slice(0, 10),
+      scheduledTime: safePayload.scheduledTime || null,
+      durationMinutes: safePayload.durationMinutes ? Number(safePayload.durationMinutes) : null,
+      complexity: safePayload.complexity || null,
       bandwidthOverridePct:
-        payload.bandwidthOverridePct !== undefined && payload.bandwidthOverridePct !== null
-          ? Number(payload.bandwidthOverridePct)
+        safePayload.bandwidthOverridePct !== undefined && safePayload.bandwidthOverridePct !== null
+          ? Number(safePayload.bandwidthOverridePct)
           : null,
       actualBandwidthPct: null,
       recurrence: null,
       reminders: [],
       googleCalendarEventId: null,
-      gmailSource: payload.gmailSource || null,
+      gmailSource: safePayload.gmailSource || null,
       completedAt: null,
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -207,7 +310,7 @@ export const bridgeApi = onRequest({ secrets: [BRIDGE_SECRET], cors: true }, asy
   }
 
   if (action === 'calendar_sync') {
-    const batch = db.batch();
+    const ops: Array<(batch: FirebaseFirestore.WriteBatch) => void> = [];
 
     const calendarTaskUpdates: Array<{
       taskId: string;
@@ -216,20 +319,29 @@ export const bridgeApi = onRequest({ secrets: [BRIDGE_SECRET], cors: true }, asy
       scheduledTime: string | null;
       durationMinutes: number;
       deleted?: boolean;
-    }> = payload?.taskUpdatesFromCalendar || [];
+    }> = Array.isArray(safePayload.taskUpdatesFromCalendar)
+      ? safePayload.taskUpdatesFromCalendar
+      : [];
 
     for (const upd of calendarTaskUpdates) {
-      const ref = db.collection('tasks').doc(upd.taskId);
+      if (!upd?.taskId) continue;
+      const ref = db.collection('tasks').doc(String(upd.taskId));
+      const existingSnap = await ref.get();
+      if (!existingSnap.exists || existingSnap.data()?.householdId !== householdId) {
+        continue;
+      }
       if (upd.deleted) {
-        batch.update(ref, { googleCalendarEventId: null, updatedAt: nowIso });
+        ops.push((batch) => batch.update(ref, { googleCalendarEventId: null, updatedAt: nowIso }));
       } else {
-        batch.update(ref, {
-          googleCalendarEventId: upd.googleCalendarEventId,
-          scheduledDate: upd.scheduledDate,
-          scheduledTime: upd.scheduledTime,
-          durationMinutes: upd.durationMinutes,
-          updatedAt: nowIso,
-        });
+        ops.push((batch) =>
+          batch.update(ref, {
+            googleCalendarEventId: upd.googleCalendarEventId,
+            scheduledDate: upd.scheduledDate,
+            scheduledTime: upd.scheduledTime,
+            durationMinutes: upd.durationMinutes,
+            updatedAt: nowIso,
+          })
+        );
       }
     }
 
@@ -241,37 +353,42 @@ export const bridgeApi = onRequest({ secrets: [BRIDGE_SECRET], cors: true }, asy
       durationMinutes: number;
       title: string;
       calendarName: string;
-    }> = payload?.externalEvents || [];
+    }> = Array.isArray(safePayload.externalEvents) ? safePayload.externalEvents : [];
 
     for (const ev of externalEvents) {
-      const docId = `${user.uid}_${ev.id.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+      if (!ev?.id) continue;
+      const docId = `${uid}_${String(ev.id).replace(/[^a-zA-Z0-9_-]/g, '')}`;
       const ref = db.collection('calendarEvents').doc(docId);
-      batch.set(
-        ref,
-        {
-          id: docId,
-          uid: user.uid,
-          householdId,
-          date: ev.date,
-          startTime: ev.startTime,
-          endTime: ev.endTime,
-          durationMinutes: ev.durationMinutes,
-          title: ev.title,
-          complexity: user.bandwidth?.defaultCalendarComplexity || 'medium',
-          excludeFromBandwidth: false,
-          calendarName: ev.calendarName || 'Google Calendar',
-          isAppManagedTask: false,
-        },
-        { merge: true }
+      ops.push((batch) =>
+        batch.set(
+          ref,
+          {
+            id: docId,
+            uid,
+            householdId,
+            date: ev.date,
+            startTime: ev.startTime,
+            endTime: ev.endTime,
+            durationMinutes: ev.durationMinutes,
+            title: ev.title,
+            complexity: user.bandwidth?.defaultCalendarComplexity || 'medium',
+            excludeFromBandwidth: false,
+            calendarName: ev.calendarName || 'Google Calendar',
+            isAppManagedTask: false,
+          },
+          { merge: true }
+        )
       );
     }
 
-    await batch.commit();
+    if (ops.length > 0) {
+      await commitInChunks(ops);
+    }
 
     const tasksSnap = await db
       .collection('tasks')
       .where('householdId', '==', householdId)
-      .where('assigneeId', '==', user.uid)
+      .where('assigneeId', '==', uid)
       .where('status', '==', 'todo')
       .get();
 

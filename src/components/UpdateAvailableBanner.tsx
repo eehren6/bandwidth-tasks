@@ -32,7 +32,7 @@ export const UpdateAvailableBanner: React.FC<UpdateAvailableBannerProps> = ({
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Download failed';
       onStatusToast(`${msg} — opening browser link instead`);
-      window.open(update.downloadUrl, '_blank');
+      openExternalUrl(update.downloadUrl);
     } finally {
       setDownloading(false);
     }

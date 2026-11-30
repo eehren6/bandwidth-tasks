@@ -20,7 +20,7 @@ import { CelebrationBanner } from './components/CelebrationBanner';
 import { UpdateAvailableBanner } from './components/UpdateAvailableBanner';
 import { fireGoalConfetti } from './lib/confetti';
 import { AvailableUpdate, checkForAndroidUpdate } from './lib/updater';
-import { formatFriendlyDate, getTodayString } from './lib/dateUtils';
+import { getTodayString } from './lib/dateUtils';
 import { computeDailyBandwidthSummary, getEffectiveTaskBandwidth } from './lib/bandwidth';
 import {
   consumeAndroidQuickAction,
@@ -63,7 +63,7 @@ const WorkspaceApp: React.FC = () => {
   const [searchOpen, setSearchOpen] = useState(false);
   const [celebration, setCelebration] = useState<{ title: string; subtitle: string } | null>(null);
   const [availableUpdate, setAvailableUpdate] = useState<AvailableUpdate | null>(null);
-  const [dismissedUpdateSha, setDismissedUpdateSha] = useState<string | null>(null);
+  const dismissedUpdateShaRef = useRef<string | null>(null);
   const prevTodayProgressRef = useRef<{
     initialized: boolean;
     uid: string;
@@ -123,11 +123,17 @@ const WorkspaceApp: React.FC = () => {
     consumeAndroidQuickAction().then((pending) => {
       if (pending) handleAction(pending);
     });
+    let cancelled = false;
     let cleanup: (() => void) | null = null;
     listenAndroidQuickActions(handleAction).then((unsub) => {
-      cleanup = unsub;
+      if (cancelled) {
+        unsub?.();
+      } else {
+        cleanup = unsub;
+      }
     });
     return () => {
+      cancelled = true;
       if (cleanup) cleanup();
     };
   }, []);
@@ -238,7 +244,7 @@ const WorkspaceApp: React.FC = () => {
     const runCheck = async () => {
       if (isNativeAndroid()) {
         const update = await checkForAndroidUpdate();
-        if (!cancelled && update && update.commitSha !== dismissedUpdateSha) {
+        if (!cancelled && update && update.commitSha !== dismissedUpdateShaRef.current) {
           setAvailableUpdate(update);
         }
       }
@@ -288,7 +294,7 @@ const WorkspaceApp: React.FC = () => {
       document.removeEventListener('visibilitychange', onVisibility);
       if (swCleanup) swCleanup();
     };
-  }, [dismissedUpdateSha]);
+  }, []);
 
   if (authLoading) {
     return (
@@ -334,7 +340,7 @@ const WorkspaceApp: React.FC = () => {
       ? visibleLists.find((l) => l.id === activeView.listId) || visibleLists[0]
       : null;
 
-  let pageTitle = `Today — ${formatFriendlyDate(getTodayString())}`;
+  let pageTitle = 'Bandwidth';
   if (activeView.type === 'today') {
     const todayNice = new Date().toLocaleDateString(undefined, {
       weekday: 'long',
@@ -419,7 +425,7 @@ const WorkspaceApp: React.FC = () => {
         <UpdateAvailableBanner
           update={availableUpdate}
           onDismiss={() => {
-            setDismissedUpdateSha(availableUpdate.commitSha || 'dismissed');
+            dismissedUpdateShaRef.current = availableUpdate.commitSha || 'dismissed';
             setAvailableUpdate(null);
           }}
           onStatusToast={(msg) => pushToast(msg)}

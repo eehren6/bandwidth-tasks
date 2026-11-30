@@ -8,6 +8,7 @@ import {
 } from '../lib/bandwidth';
 import { formatDateTimeShort, formatDuration, formatFriendlyDate, formatTime12h, getTodayString } from '../lib/dateUtils';
 import { formatRecurrenceSummary } from '../lib/recurrence';
+import { openExternalUrl } from '../lib/androidBridge';
 import { fireMiniConfetti } from '../lib/confetti';
 import { Icon } from './Icon';
 
@@ -215,7 +216,11 @@ export const TaskCard: React.FC<TaskCardProps> = ({
               target="_blank"
               rel="noreferrer"
               className="meta-badge gmail"
-              onClick={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                openExternalUrl(task.gmailSource!.permalink);
+              }}
               title={`Open Gmail thread: ${task.gmailSource.subject}`}
             >
               <Icon name="mail" size={12} />

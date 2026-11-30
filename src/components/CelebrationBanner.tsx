@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Icon } from './Icon';
 
 interface CelebrationBannerProps {
@@ -12,10 +12,13 @@ export const CelebrationBanner: React.FC<CelebrationBannerProps> = ({
   subtitle,
   onDismiss,
 }) => {
+  const onDismissRef = useRef(onDismiss);
+  onDismissRef.current = onDismiss;
+
   useEffect(() => {
-    const timer = window.setTimeout(onDismiss, 5800);
+    const timer = window.setTimeout(() => onDismissRef.current(), 5800);
     return () => window.clearTimeout(timer);
-  }, [onDismiss]);
+  }, []);
 
   return (
     <div

@@ -55,6 +55,8 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({ existingNote
 
   // Image Attachments
   const [attachments, setAttachments] = useState<NoteAttachment[]>(existingNote?.attachments ?? []);
+  const [pendingDeletions, setPendingDeletions] = useState<string[]>([]);
+  const [unsavedUploads, setUnsavedUploads] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
 
   // Custom Fields
@@ -83,6 +85,9 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({ existingNote
       const added: NoteAttachment[] = [];
       for (const file of imageFiles) {
         const uploaded = await uploadNoteImage(file, household.id, currentUser.uid);
+        if (uploaded.storagePath) {
+          setUnsavedUploads((prev) => [...prev, uploaded.storagePath!]);
+        }
         added.push({
           id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
           name: file.name || 'pasted-image.jpg',
@@ -165,13 +170,23 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({ existingNote
     } else {
       createNote(payload);
     }
+    pendingDeletions.forEach((p) => {
+      void deleteNoteImageFromStorage(p);
+    });
+    onClose();
+  };
+
+  const handleCancel = () => {
+    unsavedUploads.forEach((p) => {
+      void deleteNoteImageFromStorage(p);
+    });
     onClose();
   };
 
   const selectedFieldMeta = FIELD_TYPES.find((f) => f.type === fieldType) || FIELD_TYPES[0];
 
   return (
-    <div className="dialog-backdrop" onClick={onClose}>
+    <div className="dialog-backdrop" onClick={handleCancel}>
       <form className="dialog-surface" onClick={(e) => e.stopPropagation()} onSubmit={handleSave} onPaste={handlePaste}>
         <div className="dialog-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -186,7 +201,7 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({ existingNote
               {pinned ? 'Pinned' : 'Pin'}
             </button>
           </div>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
+          <button type="button" className="icon-btn" onClick={handleCancel} aria-label="Close">
             <Icon name="close" />
           </button>
         </div>
@@ -418,7 +433,9 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({ existingNote
                     <button
                       type="button"
                       onClick={() => {
-                        void deleteNoteImageFromStorage(att.storagePath);
+                        if (att.storagePath) {
+                          setPendingDeletions((prev) => [...prev, att.storagePath!]);
+                        }
                         setAttachments((prev) => prev.filter((a) => a.id !== att.id));
                       }}
                       style={{
@@ -560,7 +577,7 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({ existingNote
             )}
           </div>
           <div style={{ display: 'flex', gap: 8, marginLeft: 'auto', flexShrink: 0 }}>
-            <button type="button" className="btn btn-text btn-sm" onClick={onClose}>
+            <button type="button" className="btn btn-text btn-sm" onClick={handleCancel}>
               Cancel
             </button>
             <button type="submit" className="btn btn-filled btn-sm" style={{ whiteSpace: 'nowrap' }}>

@@ -224,6 +224,7 @@ export interface UserProfile {
   notificationsEnabled: boolean;
   calendarSyncEnabled: boolean;
   gmailSyncEnabled: boolean;
+  fcmTokens?: string[];
 }
 
 export const MAX_WORKSPACE_MEMBERS = 5;

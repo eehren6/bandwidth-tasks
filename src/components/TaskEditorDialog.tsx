@@ -14,6 +14,7 @@ import { calculateDefaultBandwidth, COMPLEXITY_META } from '../lib/bandwidth';
 import { getMetricTerminology } from '../config/terminology';
 import { formatRecurrenceSummary } from '../lib/recurrence';
 import { formatDateTimeShort, getTodayString } from '../lib/dateUtils';
+import { openExternalUrl } from '../lib/androidBridge';
 import { deleteNoteImageFromStorage, uploadNoteImage } from '../lib/storage';
 import { MemberPickerChips } from './MemberPickerChips';
 import { Icon } from './Icon';
@@ -69,6 +70,8 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
   const [title, setTitle] = useState(existingTask?.title ?? prefill?.title ?? '');
   const [notes, setNotes] = useState(existingTask?.notes ?? prefill?.notes ?? '');
   const [attachments, setAttachments] = useState<NoteAttachment[]>(existingTask?.attachments ?? []);
+  const [pendingDeletions, setPendingDeletions] = useState<string[]>([]);
+  const [unsavedUploads, setUnsavedUploads] = useState<string[]>([]);
   const [uploadingImage, setUploadingImage] = useState(false);
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
   const [listId, setListId] = useState(
@@ -178,6 +181,9 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
       const added: NoteAttachment[] = [];
       for (const file of imageFiles) {
         const uploaded = await uploadNoteImage(file, household.id, currentUser.uid);
+        if (uploaded.storagePath) {
+          setUnsavedUploads((prev) => [...prev, uploaded.storagePath!]);
+        }
         added.push({
           id: `tatt-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
           name: file.name || 'pasted-image.jpg',
@@ -274,15 +280,25 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
         });
       }
     }
+    pendingDeletions.forEach((p) => {
+      void deleteNoteImageFromStorage(p);
+    });
+    onClose();
+  };
+
+  const handleCancel = () => {
+    unsavedUploads.forEach((p) => {
+      void deleteNoteImageFromStorage(p);
+    });
     onClose();
   };
 
   return (
-    <div className="dialog-backdrop" onClick={onClose}>
+    <div className="dialog-backdrop" onClick={handleCancel}>
       <form className="dialog-surface" onClick={(e) => e.stopPropagation()} onSubmit={handleSave} onPaste={handlePaste}>
         <div className="dialog-header">
           <h2 style={{ fontSize: 18 }}>{existingTask ? 'Edit Task' : 'New Task'}</h2>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
+          <button type="button" className="icon-btn" onClick={handleCancel} aria-label="Close">
             <Icon name="close" />
           </button>
         </div>
@@ -360,7 +376,9 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        deleteNoteImageFromStorage(att.storagePath);
+                        if (att.storagePath) {
+                          setPendingDeletions((prev) => [...prev, att.storagePath!]);
+                        }
                         setAttachments((prev) => prev.filter((a) => a.id !== att.id));
                       }}
                       title="Remove image"
@@ -420,6 +438,10 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
                 href={existingTask.gmailSource.permalink}
                 target="_blank"
                 rel="noreferrer"
+                onClick={(e) => {
+                  e.preventDefault();
+                  openExternalUrl(existingTask.gmailSource!.permalink);
+                }}
                 className="btn btn-outlined btn-sm"
                 style={{ textDecoration: 'none' }}
               >
@@ -971,7 +993,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
             )}
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="btn btn-text" onClick={onClose}>
+            <button type="button" className="btn btn-text" onClick={handleCancel}>
               Cancel
             </button>
             <button type="submit" className="btn btn-filled">

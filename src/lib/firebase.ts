@@ -14,7 +14,6 @@ import {
   getFirestore,
 } from 'firebase/firestore';
 import { getStorage, FirebaseStorage } from 'firebase/storage';
-import { getFunctions, Functions } from 'firebase/functions';
 import { getMessaging, isSupported as isMessagingSupported, Messaging } from 'firebase/messaging';
 
 const firebaseConfig = {
@@ -34,7 +33,6 @@ let appInstance: FirebaseApp | null = null;
 let authInstance: Auth | null = null;
 let dbInstance: Firestore | null = null;
 let storageInstance: FirebaseStorage | null = null;
-let functionsInstance: Functions | null = null;
 let googleProviderInstance: GoogleAuthProvider | null = null;
 
 export function getFirebaseApp(): FirebaseApp | null {
@@ -89,15 +87,6 @@ export function getFirebaseStorage(): FirebaseStorage | null {
     storageInstance = getStorage(app);
   }
   return storageInstance;
-}
-
-export function getFirebaseFunctions(): Functions | null {
-  const app = getFirebaseApp();
-  if (!app) return null;
-  if (!functionsInstance) {
-    functionsInstance = getFunctions(app);
-  }
-  return functionsInstance;
 }
 
 export async function getFirebaseMessaging(): Promise<Messaging | null> {

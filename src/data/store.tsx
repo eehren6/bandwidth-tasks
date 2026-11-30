@@ -41,7 +41,13 @@ import {
 import { createSeedData, deriveInitials, HouseholdStateSnapshot } from './seedData';
 import { applyMaterialYouTheme, DEFAULT_THEME_SETTINGS } from '../lib/theme';
 import { DEFAULT_BANDWIDTH_SETTINGS } from '../lib/bandwidth';
-import { getNextOccurrenceDate } from '../lib/recurrence';
+import { normalizeNote, normalizeTask, normalizeUserProfile } from '../lib/normalize';
+import {
+  applyTaskUpdate,
+  buildAcceptedTaskPatch,
+  buildDeclinedTaskPatch,
+  completeOrReopenTask,
+} from '../lib/taskTransitions';
 import { getTodayString, getTomorrowString } from '../lib/dateUtils';
 import { TickTickImportPreview } from '../lib/ticktickImport';
 import {
@@ -264,13 +270,13 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, []);
 
   useEffect(() => {
-    if (isLiveFirebase || isFirebaseConfigured) return;
+    if (isLiveFirebase || needsLogin) return;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
     } catch {
       // ignore storage quota errors
     }
-  }, [snapshot, isLiveFirebase]);
+  }, [snapshot, isLiveFirebase, needsLogin]);
 
   // Listen to Firebase Auth state & handle redirect sign-in result when configured
   useEffect(() => {
@@ -416,7 +422,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
     const unsubMe = onSnapshot(doc(db, 'users', firebaseUser.uid), (meSnap) => {
       if (!meSnap.exists()) return;
-      const me = meSnap.data() as UserProfile;
+      const me = normalizeUserProfile(meSnap.data() as Partial<UserProfile>, firebaseUser.uid);
       const hhId = me.householdId;
 
       // Always keep currentUser's profile fresh without tearing down household listeners
@@ -456,7 +462,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         onSnapshot(query(collection(db, 'users'), where('householdId', '==', hhId)), (qs) => {
           const usersMap: Record<string, UserProfile> = {};
           qs.forEach((d) => {
-            usersMap[d.id] = d.data() as UserProfile;
+            usersMap[d.id] = normalizeUserProfile(d.data() as Partial<UserProfile>, d.id);
           });
           setSnapshot((prev) => ({ ...prev, users: usersMap }));
         })
@@ -517,7 +523,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           query(collection(db, 'tasks'), where('householdId', '==', hhId), where('isPrivate', '==', false)),
           (qs) => {
             sharedTasks.clear();
-            qs.docs.forEach((d) => sharedTasks.set(d.id, d.data() as Task));
+            qs.docs.forEach((d) => sharedTasks.set(d.id, normalizeTask(d.data() as Partial<Task>, d.id)));
             sharedReady = true;
             emitTasks();
           },
@@ -533,7 +539,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           query(collection(db, 'tasks'), where('ownerId', '==', firebaseUser.uid)),
           (qs) => {
             ownedTasks.clear();
-            qs.docs.forEach((d) => ownedTasks.set(d.id, d.data() as Task));
+            qs.docs.forEach((d) => ownedTasks.set(d.id, normalizeTask(d.data() as Partial<Task>, d.id)));
             ownedReady = true;
             emitTasks();
           },
@@ -549,7 +555,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           query(collection(db, 'tasks'), where('assigneeId', '==', firebaseUser.uid)),
           (qs) => {
             assignedTasks.clear();
-            qs.docs.forEach((d) => assignedTasks.set(d.id, d.data() as Task));
+            qs.docs.forEach((d) => assignedTasks.set(d.id, normalizeTask(d.data() as Partial<Task>, d.id)));
             assignedReady = true;
             emitTasks();
           },
@@ -573,7 +579,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           query(collection(db, 'notes'), where('householdId', '==', hhId), where('isPrivate', '==', false)),
           (qs) => {
             sharedNotes.clear();
-            qs.docs.forEach((d) => sharedNotes.set(d.id, d.data() as Note));
+            qs.docs.forEach((d) => sharedNotes.set(d.id, normalizeNote(d.data() as Partial<Note>, d.id)));
             emitNotes();
           }
         )
@@ -583,7 +589,7 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           query(collection(db, 'notes'), where('ownerId', '==', firebaseUser.uid)),
           (qs) => {
             ownedNotes.clear();
-            qs.docs.forEach((d) => ownedNotes.set(d.id, d.data() as Note));
+            qs.docs.forEach((d) => ownedNotes.set(d.id, normalizeNote(d.data() as Partial<Note>, d.id)));
             emitNotes();
           }
         )
@@ -1122,30 +1128,12 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const existing = snapshotRef.current.tasks.find((t) => t.id === taskId);
       if (!existing) return;
 
-      const nextAssignee = patch.assigneeId ?? existing.assigneeId;
-      const isDeclineAction = patch.assignmentStatus === 'declined';
-      const reassignedToOther =
-        !isDeclineAction &&
-        patch.assigneeId !== undefined &&
-        patch.assigneeId !== existing.assigneeId &&
-        patch.assigneeId !== currentUser.uid;
-
-      const assignmentPatch: Partial<Task> = reassignedToOther
-        ? {
-            isPrivate: false,
-            assignmentStatus: 'pending',
-            assignedByUid: currentUser.uid,
-            declinedByUid: null,
-            declineReason: null,
-          }
-        : patch.assignmentStatus === undefined &&
-          nextAssignee === currentUser.uid &&
-          patch.assigneeId === currentUser.uid &&
-          existing.assignmentStatus === 'declined'
-        ? { assignmentStatus: 'accepted', declineReason: null, declinedByUid: null }
-        : {};
-
-      const updated: Task = { ...existing, ...patch, ...assignmentPatch, updatedAt: now };
+      const { updated, reassignedToOther, nextAssignee } = applyTaskUpdate(
+        existing,
+        patch,
+        currentUser.uid,
+        now
+      );
 
       setSnapshot((prev) => ({
         ...prev,
@@ -1163,61 +1151,49 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const acceptAssignedTask = useCallback(
     (taskId: string, keepAssignerAsWatcher = false) => {
-      const target = snapshot.tasks.find((t) => t.id === taskId);
-      const senderUid = target?.assignedByUid || target?.ownerId;
-      const existingWatchers = target?.watcherUids || [];
-      const nextWatchers =
-        keepAssignerAsWatcher && senderUid && senderUid !== currentUser.uid
-          ? Array.from(new Set([...existingWatchers, senderUid]))
-          : existingWatchers;
+      const target = snapshotRef.current.tasks.find((t) => t.id === taskId);
+      if (!target) return;
+      const { patch, addedWatcherUid } = buildAcceptedTaskPatch(
+        target,
+        currentUser.uid,
+        keepAssignerAsWatcher
+      );
 
-      updateTask(taskId, {
-        assignmentStatus: 'accepted',
-        declineReason: null,
-        watcherUids: nextWatchers,
-      });
+      updateTask(taskId, patch);
 
-      if (keepAssignerAsWatcher && senderUid && senderUid !== currentUser.uid) {
-        const sender = snapshot.users[senderUid];
+      if (addedWatcherUid) {
+        const sender = snapshotRef.current.users[addedWatcherUid];
         pushToast(`Task accepted — ${sender?.displayName || 'assigner'} will be notified when done`);
       } else {
         pushToast('Task accepted and added to your schedule');
       }
     },
-    [snapshot.tasks, snapshot.users, currentUser.uid, updateTask, pushToast]
+    [currentUser.uid, updateTask, pushToast]
   );
 
   const declineAssignedTask = useCallback(
     (taskId: string, reason?: string) => {
-      const target = snapshot.tasks.find((t) => t.id === taskId);
+      const target = snapshotRef.current.tasks.find((t) => t.id === taskId);
       if (!target) return;
-      const returnToUid = target.assignedByUid || target.ownerId;
-      const sender = snapshot.users[returnToUid];
-      const prevAssigneeId = target.assigneeId;
-      const prevAssignedByUid = target.assignedByUid;
+      const { patch, undoPatch, returnToUid } = buildDeclinedTaskPatch(
+        target,
+        currentUser.uid,
+        currentUser.displayName,
+        reason
+      );
+      const sender = snapshotRef.current.users[returnToUid];
 
-      updateTask(taskId, {
-        assignmentStatus: 'declined',
-        assigneeId: returnToUid,
-        declinedByUid: currentUser.uid,
-        declineReason: reason?.trim() || `Declined by ${currentUser.displayName}`,
-      });
+      updateTask(taskId, patch);
 
       pushToast(
         `Declined "${target.title}" — returned to ${sender?.displayName || 'sender'}`,
         'Undo',
         () => {
-          updateTask(taskId, {
-            assignmentStatus: 'pending',
-            assigneeId: prevAssigneeId,
-            assignedByUid: prevAssignedByUid ?? returnToUid,
-            declinedByUid: null,
-            declineReason: null,
-          });
+          updateTask(taskId, undoPatch);
         }
       );
     },
-    [snapshot.tasks, snapshot.users, currentUser.uid, currentUser.displayName, updateTask, pushToast]
+    [currentUser.uid, currentUser.displayName, updateTask, pushToast]
   );
 
   const reclaimDeclinedTask = useCallback(
@@ -1292,66 +1268,47 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const toggleTaskComplete = useCallback(
     (taskId: string) => {
-      const target = snapshot.tasks.find((t) => t.id === taskId);
+      const target = snapshotRef.current.tasks.find((t) => t.id === taskId);
       if (!target) return;
       const nowIso = new Date().toISOString();
       const todayStr = getTodayString();
 
-      if (target.status === 'todo') {
-        const completedTask: Task = {
-          ...target,
-          status: 'done',
-          assignmentStatus: 'accepted',
-          completedAt: nowIso,
-          updatedAt: nowIso,
-        };
+      const { completedTask, nextRecurringTask, reopenPatch } = completeOrReopenTask(
+        target,
+        todayStr,
+        nowIso,
+        () => makeId('task')
+      );
 
-        let nextRecurringTask: Task | null = null;
-        if (target.recurrence) {
-          const nextDate = getNextOccurrenceDate(target.scheduledDate, todayStr, target.recurrence);
-          if (nextDate) {
-            nextRecurringTask = {
-              ...target,
-              id: makeId('task'),
-              status: 'todo',
-              assignmentStatus: 'accepted',
-              scheduledDate: nextDate,
-              subtasks: target.subtasks.map((st) => ({ ...st, done: false })),
-              actualBandwidthPct: null,
-              completedAt: null,
-              googleCalendarEventId: null,
-              createdAt: nowIso,
-              updatedAt: nowIso,
-            };
-          }
-        }
+      if (reopenPatch) {
+        updateTask(taskId, reopenPatch);
+        return;
+      }
+      if (!completedTask) return;
 
-        setSnapshot((prev) => ({
-          ...prev,
-          tasks: [
-            ...(nextRecurringTask ? [nextRecurringTask] : []),
-            ...prev.tasks.map((t) => (t.id === taskId ? completedTask : t)),
-          ],
-        }));
-        syncDoc('tasks', completedTask.id, completedTask);
-        if (nextRecurringTask) {
-          syncDoc('tasks', nextRecurringTask.id, nextRecurringTask);
-          pushToast(`Completed! Next occurrence scheduled for ${nextRecurringTask.scheduledDate}`);
-        } else {
-          pushToast(`Completed "${target.title}"`, 'Undo', () => {
-            updateTask(taskId, { status: 'todo', completedAt: null, actualBandwidthPct: null });
-          });
-        }
+      setSnapshot((prev) => ({
+        ...prev,
+        tasks: [
+          ...(nextRecurringTask ? [nextRecurringTask] : []),
+          ...prev.tasks.map((t) => (t.id === taskId ? completedTask : t)),
+        ],
+      }));
+      syncDoc('tasks', completedTask.id, completedTask);
+      if (nextRecurringTask) {
+        syncDoc('tasks', nextRecurringTask.id, nextRecurringTask);
+        pushToast(`Completed! Next occurrence scheduled for ${nextRecurringTask.scheduledDate}`);
       } else {
-        updateTask(taskId, {
-          status: 'todo',
-          completedAt: null,
-          clearedFromTodayAt: null,
-          actualBandwidthPct: null,
+        pushToast(`Completed "${target.title}"`, 'Undo', () => {
+          updateTask(taskId, {
+            status: 'todo',
+            completedAt: null,
+            clearedFromTodayAt: null,
+            actualBandwidthPct: null,
+          });
         });
       }
     },
-    [snapshot.tasks, syncDoc, pushToast, updateTask]
+    [syncDoc, pushToast, updateTask]
   );
 
   const pushTaskToTomorrow = useCallback(

@@ -87,10 +87,15 @@ export const SettingsView: React.FC = () => {
 
   useEffect(() => {
     if (!nativeAndroid) return;
+    let cancelled = false;
     getAndroidNativeSettings().then((s) => {
+      if (cancelled) return;
       setWidgetAlpha(s.widgetAlpha);
       setQuickAddNotif(s.quickAddNotificationEnabled);
     });
+    return () => {
+      cancelled = true;
+    };
   }, [nativeAndroid]);
 
   const handleWidgetAlphaChange = (val: number) => {
