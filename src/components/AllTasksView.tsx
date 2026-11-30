@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ComplexityLevel, Task } from '../types/models';
 import { useAppStore } from '../data/store';
-import { getEffectiveTaskBandwidth } from '../lib/bandwidth';
+import { getEffectiveTaskBandwidth, isActionableTask } from '../lib/bandwidth';
 import { getTodayString } from '../lib/dateUtils';
 import { PendingAssignmentsBanner } from './PendingAssignmentsBanner';
 import { QuickAddBar } from './QuickAddBar';
@@ -37,8 +37,8 @@ export const AllTasksView: React.FC<AllTasksViewProps> = ({ onEditTask, onOpenNe
 
     const filtered = visibleTasks.filter((t) => {
       if (t.status !== 'todo') return false;
-      // Incoming pending tasks are surfaced in PendingAssignmentsBanner above
-      if (t.assigneeId === currentUser.uid && t.assignmentStatus === 'pending') return false;
+      // Incoming pending & declined tasks are surfaced in PendingAssignmentsBanner above
+      if (t.assigneeId === currentUser.uid && !isActionableTask(t)) return false;
 
       if (filter === 'mine' && t.assigneeId !== currentUser.uid) return false;
       if (filter === 'assigned_by_me' && (t.ownerId !== currentUser.uid || t.assigneeId === currentUser.uid)) {
@@ -87,12 +87,13 @@ export const AllTasksView: React.FC<AllTasksViewProps> = ({ onEditTask, onOpenNe
   }, [visibleTasks, visibleLists, filter, sortBy, search, currentUser, today]);
 
   const myOpenCount = visibleTasks.filter(
-    (t) => t.status === 'todo' && t.assigneeId === currentUser.uid && t.assignmentStatus !== 'pending'
+    (t) => t.status === 'todo' && t.assigneeId === currentUser.uid && isActionableTask(t)
   ).length;
   const overdueCount = visibleTasks.filter(
     (t) =>
       t.status === 'todo' &&
       t.assigneeId === currentUser.uid &&
+      isActionableTask(t) &&
       t.scheduledDate !== null &&
       t.scheduledDate < today
   ).length;

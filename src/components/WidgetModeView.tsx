@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useAppStore } from '../data/store';
-import { computeDailyBandwidthSummary, getEffectiveTaskBandwidth } from '../lib/bandwidth';
+import { computeDailyBandwidthSummary, getEffectiveTaskBandwidth, isActionableTask } from '../lib/bandwidth';
 import { getMetricTerminology } from '../config/terminology';
 import { getTodayString } from '../lib/dateUtils';
 import { parseNaturalTaskInput } from '../lib/naturalLanguage';
@@ -72,7 +72,7 @@ export const WidgetModeView: React.FC = () => {
         .filter(
           (t) =>
             t.assigneeId === currentUser.uid &&
-            t.assignmentStatus !== 'pending' &&
+            isActionableTask(t) &&
             t.scheduledDate === today
         )
         .sort((a, b) => {

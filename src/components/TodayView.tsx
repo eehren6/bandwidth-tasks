@@ -5,6 +5,7 @@ import {
   COMPLEXITY_META,
   getCalendarEventBandwidth,
   getEffectiveTaskBandwidth,
+  isActionableTask,
 } from '../lib/bandwidth';
 import { formatTime12h, getTodayString } from '../lib/dateUtils';
 import { BandwidthHero } from './BandwidthHero';
@@ -55,7 +56,7 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
     .filter(
       (t) =>
         t.status === 'todo' &&
-        t.assignmentStatus !== 'pending' &&
+        isActionableTask(t) &&
         t.scheduledDate !== null &&
         t.scheduledDate < today &&
         filterByScope(t)
@@ -66,7 +67,7 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
     .filter(
       (t) =>
         t.status === 'todo' &&
-        t.assignmentStatus !== 'pending' &&
+        isActionableTask(t) &&
         t.scheduledDate === today &&
         filterByScope(t)
     )

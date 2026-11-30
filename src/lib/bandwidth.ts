@@ -90,6 +90,13 @@ export function calculateDefaultBandwidth(
 }
 
 /**
+ * Returns true when a task is active/actionable (excludes incoming pending or declined assignments).
+ */
+export function isActionableTask(task: Pick<Task, 'assignmentStatus'>): boolean {
+  return task.assignmentStatus !== 'pending' && task.assignmentStatus !== 'declined';
+}
+
+/**
  * Returns the effective planned Bandwidth % for a task (override takes precedence).
  */
 export function getEffectiveTaskBandwidth(

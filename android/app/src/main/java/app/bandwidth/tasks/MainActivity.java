@@ -3,12 +3,14 @@ package app.bandwidth.tasks;
 import android.content.Intent;
 import android.os.Bundle;
 
+import java.util.concurrent.atomic.AtomicReference;
+
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
 
     public static final String EXTRA_QUICK_ACTION = "quick_action";
-    private static String pendingQuickAction = null;
+    private static final AtomicReference<String> PENDING_QUICK_ACTION = new AtomicReference<>(null);
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -29,17 +31,13 @@ public class MainActivity extends BridgeActivity {
         String action = intent.getStringExtra(EXTRA_QUICK_ACTION);
         if (action != null && !action.isEmpty()) {
             intent.removeExtra(EXTRA_QUICK_ACTION);
-            if (notifyNow) {
-                BandwidthBridgePlugin.dispatchQuickAction(action);
-            } else {
-                pendingQuickAction = action;
+            if (!notifyNow || !BandwidthBridgePlugin.dispatchQuickAction(action)) {
+                PENDING_QUICK_ACTION.set(action);
             }
         }
     }
 
     public static String consumePendingQuickAction() {
-        String action = pendingQuickAction;
-        pendingQuickAction = null;
-        return action;
+        return PENDING_QUICK_ACTION.getAndSet(null);
     }
 }

@@ -50,7 +50,12 @@ export async function checkForAndroidUpdate(): Promise<AvailableUpdate | null> {
     const remoteSha = match?.[1]?.slice(0, 7) || '';
     const summary = match?.[2]?.trim() || 'New Android preview build available';
     const apkAsset = data.assets?.find((a) => a.name?.endsWith('.apk'));
-    const downloadUrl = apkAsset?.browser_download_url || FALLBACK_APK_URL;
+    const rawUrl = apkAsset?.browser_download_url || '';
+    const downloadUrl = rawUrl.startsWith(
+      'https://github.com/eehren6/bandwidth-tasks/releases/download/'
+    )
+      ? rawUrl
+      : FALLBACK_APK_URL;
     const changelogUrl = data.html_url || FALLBACK_CHANGELOG_URL;
     const updatedAt = apkAsset?.updated_at || data.published_at || '';
 

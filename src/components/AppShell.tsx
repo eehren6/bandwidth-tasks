@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ActiveNavView } from '../types/models';
 import { useAppStore } from '../data/store';
 import { getMetricTerminology } from '../config/terminology';
+import { isActionableTask } from '../lib/bandwidth';
 import { getTodayString } from '../lib/dateUtils';
 import { CreateListDialog } from './CreateListDialog';
 import { Icon } from './Icon';
@@ -50,14 +51,14 @@ export const AppShell: React.FC<AppShellProps> = ({
   const todayCount = visibleTasks.filter(
     (t) =>
       t.status === 'todo' &&
-      t.assignmentStatus !== 'pending' &&
+      isActionableTask(t) &&
       t.assigneeId === currentUser.uid &&
       t.scheduledDate !== null &&
       t.scheduledDate <= today
   ).length;
 
   const openCount = visibleTasks.filter(
-    (t) => t.status === 'todo' && t.assigneeId === currentUser.uid
+    (t) => t.status === 'todo' && isActionableTask(t) && t.assigneeId === currentUser.uid
   ).length;
 
   const toggleLightDark = () => {

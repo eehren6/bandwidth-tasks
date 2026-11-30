@@ -3,6 +3,7 @@ import { useAppStore } from '../data/store';
 import {
   computeDailyBandwidthSummary,
   getEffectiveTaskBandwidth,
+  isActionableTask,
 } from '../lib/bandwidth';
 import { getMetricTerminology } from '../config/terminology';
 import { getTodayString } from '../lib/dateUtils';
@@ -45,7 +46,8 @@ export const BandwidthHero: React.FC<BandwidthHeroProps> = ({ dateStr = getToday
       (t) =>
         t.assigneeId === currentUser.uid &&
         t.scheduledDate === dateStr &&
-        t.status === 'todo'
+        t.status === 'todo' &&
+        isActionableTask(t)
     )
     .sort(
       (a, b) =>

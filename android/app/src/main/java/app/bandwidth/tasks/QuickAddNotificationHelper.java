@@ -1,14 +1,17 @@
 package app.bandwidth.tasks;
 
+import android.Manifest;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.os.Build;
 
 import androidx.core.app.NotificationCompat;
+import androidx.core.content.ContextCompat;
 
 /**
  * Persistent ("hanging") Quick-Add Notification helper.
@@ -38,6 +41,11 @@ public class QuickAddNotificationHelper {
     }
 
     public static void show(Context context) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
         ensureChannel(context);
         SharedPreferences prefs = context.getSharedPreferences(
             BandwidthWidgetProvider.PREFS_NAME,

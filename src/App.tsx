@@ -52,6 +52,7 @@ const WorkspaceApp: React.FC = () => {
     dailyOverrides,
     currentUser,
     authLoading,
+    tasksHydrated,
     needsLogin,
     pushToast,
   } = useAppStore();
@@ -65,10 +66,11 @@ const WorkspaceApp: React.FC = () => {
   const [dismissedUpdateSha, setDismissedUpdateSha] = useState<string | null>(null);
   const prevTodayProgressRef = useRef<{
     initialized: boolean;
+    uid: string;
     usedPct: number;
     capacityPct: number;
     completedCount: number;
-  }>({ initialized: false, usedPct: 0, capacityPct: 100, completedCount: 0 });
+  }>({ initialized: false, uid: '', usedPct: 0, capacityPct: 100, completedCount: 0 });
 
   // Global Ctrl+K / Cmd+K shortcut for instant search
   useEffect(() => {
@@ -175,7 +177,10 @@ const WorkspaceApp: React.FC = () => {
 
   // Celebrate when completed Bandwidth crosses >= 90% of today's daily capacity
   useEffect(() => {
-    if (authLoading || needsLogin) return;
+    if (authLoading || needsLogin || !tasksHydrated) {
+      prevTodayProgressRef.current.initialized = false;
+      return;
+    }
     const today = getTodayString();
     const myOverride = dailyOverrides.find((o) => o.uid === currentUser.uid && o.date === today);
     const summary = computeDailyBandwidthSummary({
@@ -188,9 +193,10 @@ const WorkspaceApp: React.FC = () => {
     });
 
     const prev = prevTodayProgressRef.current;
-    if (!prev.initialized) {
+    if (!prev.initialized || prev.uid !== currentUser.uid) {
       prevTodayProgressRef.current = {
         initialized: true,
+        uid: currentUser.uid,
         usedPct: summary.usedPct,
         capacityPct: summary.capacityPct,
         completedCount: summary.completedCount,
@@ -219,11 +225,12 @@ const WorkspaceApp: React.FC = () => {
 
     prevTodayProgressRef.current = {
       initialized: true,
+      uid: currentUser.uid,
       usedPct: summary.usedPct,
       capacityPct: summary.capacityPct,
       completedCount: summary.completedCount,
     };
-  }, [visibleTasks, calendarEvents, dailyOverrides, currentUser, authLoading, needsLogin]);
+  }, [visibleTasks, calendarEvents, dailyOverrides, currentUser, authLoading, tasksHydrated, needsLogin]);
 
   // Listen for newer Android APK releases (on startup + foreground) and Web PWA updates
   useEffect(() => {

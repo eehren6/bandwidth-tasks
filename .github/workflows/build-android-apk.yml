@@ -48,15 +48,15 @@ jobs:
           ANDROID_GOOGLE_SERVICES_JSON_B64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_B64 }}
           ANDROID_DEBUG_KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
         run: |
-          if [ -n "$ANDROID_GOOGLE_SERVICES_JSON_B64" ]; then
-            echo "$ANDROID_GOOGLE_SERVICES_JSON_B64" | base64 --decode > android/app/google-services.json
+          if [ -z "$ANDROID_GOOGLE_SERVICES_JSON_B64" ] || [ -z "$ANDROID_DEBUG_KEYSTORE_B64" ]; then
+            echo "Error: Required Android Firebase/signing secrets are missing." >&2
+            exit 1
           fi
-          if [ -n "$ANDROID_DEBUG_KEYSTORE_B64" ]; then
-            echo "$ANDROID_DEBUG_KEYSTORE_B64" | base64 --decode > android/app/debug.p12
-            ALIAS=$(keytool -list -keystore android/app/debug.p12 -storetype PKCS12 -storepass android | awk -F',' '/PrivateKeyEntry/ {print $1; exit}')
-            if [ -n "$ALIAS" ] && [ "$ALIAS" != "androiddebugkey" ]; then
-              keytool -changealias -keystore android/app/debug.p12 -storetype PKCS12 -storepass android -alias "$ALIAS" -destalias androiddebugkey
-            fi
+          echo "$ANDROID_GOOGLE_SERVICES_JSON_B64" | base64 --decode > android/app/google-services.json
+          echo "$ANDROID_DEBUG_KEYSTORE_B64" | base64 --decode > android/app/debug.p12
+          ALIAS=$(keytool -list -keystore android/app/debug.p12 -storetype PKCS12 -storepass android | awk -F',' '/PrivateKeyEntry/ {print $1; exit}')
+          if [ -n "$ALIAS" ] && [ "$ALIAS" != "androiddebugkey" ]; then
+            keytool -changealias -keystore android/app/debug.p12 -storetype PKCS12 -storepass android -alias "$ALIAS" -destalias androiddebugkey
           fi
 
       - name: Build Debug APK
