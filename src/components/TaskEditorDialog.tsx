@@ -68,6 +68,8 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
   } = useAppStore();
 
   const metric = getMetricTerminology(currentUser.bandwidth.metricName);
+  const isCoarsePointer =
+    typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)').matches);
 
   const [title, setTitle] = useState(existingTask?.title ?? prefill?.title ?? '');
   const [notes, setNotes] = useState(existingTask?.notes ?? prefill?.notes ?? '');
@@ -322,7 +324,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
               placeholder="What needs to get done?"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              autoFocus
+              autoFocus={!isCoarsePointer}
               required
             />
           </div>

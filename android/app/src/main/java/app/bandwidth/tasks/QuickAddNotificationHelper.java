@@ -20,23 +20,26 @@ import androidx.core.content.ContextCompat;
  */
 public class QuickAddNotificationHelper {
 
-    public static final String CHANNEL_ID = "bandwidth_quick_add_channel";
+    public static final String LEGACY_CHANNEL_ID = "bandwidth_quick_add_channel";
+    public static final String CHANNEL_ID = "bandwidth_quick_add_channel_v2";
     public static final int NOTIFICATION_ID = 4201;
     public static final String KEY_ENABLED = "quick_add_notif_enabled";
 
     public static void ensureChannel(Context context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationManager mgr = context.getSystemService(NotificationManager.class);
+            if (mgr == null) return;
+            mgr.deleteNotificationChannel(LEGACY_CHANNEL_ID);
             NotificationChannel channel = new NotificationChannel(
                 CHANNEL_ID,
                 "Quick Add Bar",
-                NotificationManager.IMPORTANCE_LOW
+                NotificationManager.IMPORTANCE_HIGH
             );
-            channel.setDescription("Persistent notification for 1-tap task and note capture");
+            channel.setDescription("Pinned notification for 1-tap task and note capture");
+            channel.setSound(null, null);
+            channel.enableVibration(false);
             channel.setShowBadge(false);
-            NotificationManager mgr = context.getSystemService(NotificationManager.class);
-            if (mgr != null) {
-                mgr.createNotificationChannel(channel);
-            }
+            mgr.createNotificationChannel(channel);
         }
     }
 
@@ -91,7 +94,10 @@ public class QuickAddNotificationHelper {
             .setOngoing(true)
             .setAutoCancel(false)
             .setSilent(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setSortKey("0000")
             .setContentIntent(openPending)
             .addAction(0, "+ Task", addTaskPending)
             .addAction(0, "+ Note", addNotePending);

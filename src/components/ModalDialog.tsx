@@ -53,11 +53,17 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
 
     const surface = surfaceRef.current;
     if (surface && !surface.contains(document.activeElement)) {
-      const firstFocusable = surface.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
-      if (firstFocusable) {
-        firstFocusable.focus();
-      } else {
+      const isCoarsePointer =
+        typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+      if (isCoarsePointer) {
         surface.focus();
+      } else {
+        const firstFocusable = surface.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+        if (firstFocusable) {
+          firstFocusable.focus();
+        } else {
+          surface.focus();
+        }
       }
     }
 

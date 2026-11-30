@@ -221,7 +221,9 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({ existingNote
               placeholder="Note title…"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              autoFocus
+              autoFocus={
+                typeof window === 'undefined' || !window.matchMedia?.('(pointer: coarse)').matches
+              }
             />
           </div>
 

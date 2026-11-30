@@ -44,6 +44,7 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
 
   // 'mine' | 'all' | specific opted-in member UID
   const [scopeFilter, setScopeFilter] = useState<string>('mine');
+  const [completedExpanded, setCompletedExpanded] = useState<boolean>(false);
   const today = getTodayString();
 
   useEffect(() => {
@@ -277,7 +278,7 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
         )}
       </section>
 
-      {/* Completed Today */}
+      {/* Completed Today (collapsed by default) */}
       {currentUser.dashboard.showCompletedToday && todayDoneTasks.length > 0 && (
         <section>
           <div className="section-header" style={{ flexWrap: 'wrap', gap: 8 }}>
@@ -285,10 +286,16 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
               <Icon name="check_circle" size={19} style={{ color: 'var(--md-success)' }} />
               Completed Today ({todayDoneTasks.length})
             </h3>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-              <span style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
-                Tap any green % pill to log actual effort
-              </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-tonal btn-sm"
+                onClick={() => setCompletedExpanded((v) => !v)}
+                aria-expanded={completedExpanded}
+              >
+                <Icon name={completedExpanded ? 'expand_less' : 'expand_more'} size={16} />
+                {completedExpanded ? 'Hide' : 'Show'}
+              </button>
               <button
                 type="button"
                 className="btn btn-outlined btn-sm"
@@ -300,11 +307,13 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
               </button>
             </div>
           </div>
-          <div className="task-list-stack">
-            {todayDoneTasks.map((task) => (
-              <TaskCard key={task.id} task={task} onEdit={onEditTask} />
-            ))}
-          </div>
+          {completedExpanded && (
+            <div className="task-list-stack">
+              {todayDoneTasks.map((task) => (
+                <TaskCard key={task.id} task={task} onEdit={onEditTask} />
+              ))}
+            </div>
+          )}
         </section>
       )}
     </div>

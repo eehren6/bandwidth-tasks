@@ -330,6 +330,18 @@ export const AppShell: React.FC<AppShellProps> = ({
 
             <button
               type="button"
+              className={`btn btn-sm ${activeView.type === 'history' ? 'btn-filled' : 'btn-tonal'}`}
+              onClick={() => onSelectView({ type: 'history' })}
+              aria-label="History and Bandwidth Analytics"
+              title="Bandwidth History & Analytics"
+              style={{ fontWeight: 700, padding: '6px 11px', gap: 5 }}
+            >
+              <Icon name="bar_chart" size={18} filled />
+              <span>History</span>
+            </button>
+
+            <button
+              type="button"
               className="icon-btn"
               onClick={() => onSelectView({ type: 'settings' })}
               aria-label="Settings and customization"
