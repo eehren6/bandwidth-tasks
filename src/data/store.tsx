@@ -1083,16 +1083,18 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           }
         }
 
-        // Replace current user's Google Calendar external events in state + Firestore
-        const existingMine = snapshotRef.current.calendarEvents.filter(
-          (ev) => ev.uid === currentUser.uid && !ev.isAppManagedTask
+        // Replace current user's Google Calendar external events within the synced window (preserving older 90D history)
+        const inSyncWindow = (ev: CalendarEventItem) =>
+          ev.date >= result.syncStartDate && ev.date <= result.syncEndDate;
+        const existingMineInWindow = snapshotRef.current.calendarEvents.filter(
+          (ev) => ev.uid === currentUser.uid && !ev.isAppManagedTask && inSyncWindow(ev)
         );
         const nextIds = new Set(result.externalEvents.map((ev) => ev.id));
-        const removed = existingMine.filter((ev) => !nextIds.has(ev.id));
+        const removed = existingMineInWindow.filter((ev) => !nextIds.has(ev.id));
 
         setSnapshot((prev) => {
-          const others = prev.calendarEvents.filter(
-            (ev) => ev.uid !== currentUser.uid || Boolean(ev.isAppManagedTask)
+          const preserved = prev.calendarEvents.filter(
+            (ev) => ev.uid !== currentUser.uid || Boolean(ev.isAppManagedTask) || !inSyncWindow(ev)
           );
           const nextTasks =
             result.taskPatches.length === 0
@@ -1103,7 +1105,7 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                 });
           return {
             ...prev,
-            calendarEvents: [...others, ...result.externalEvents],
+            calendarEvents: [...preserved, ...result.externalEvents],
             tasks: nextTasks,
           };
         });

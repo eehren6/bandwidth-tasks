@@ -298,6 +298,8 @@ export interface CalendarSyncResult {
   taskPatches: Array<{ taskId: string; patch: Partial<Task> }>;
   pushedCount: number;
   pulledCount: number;
+  syncStartDate: string;
+  syncEndDate: string;
 }
 
 export async function runTwoWayGoogleCalendarSync(params: {
@@ -317,9 +319,11 @@ export async function runTwoWayGoogleCalendarSync(params: {
     existingCalendarEvents,
   } = params;
 
-  const startWindow = new Date();
-  startWindow.setHours(0, 0, 0, 0);
-  const endWindow = new Date(startWindow.getTime() + 14 * 24 * 60 * 60 * 1000);
+  const todayMidnight = new Date();
+  todayMidnight.setHours(0, 0, 0, 0);
+  const startWindow = new Date(todayMidnight.getTime() - 30 * 24 * 60 * 60 * 1000);
+  const endWindow = new Date(todayMidnight.getTime() + 14 * 24 * 60 * 60 * 1000);
+  const todayDateStr = toLocalDateStr(todayMidnight);
   const startDateStr = toLocalDateStr(startWindow);
   const endDateStr = toLocalDateStr(endWindow);
 
@@ -328,7 +332,7 @@ export async function runTwoWayGoogleCalendarSync(params: {
     timeMax: endWindow.toISOString(),
     singleEvents: 'true',
     orderBy: 'startTime',
-    maxResults: '150',
+    maxResults: '250',
   });
 
   const listResp = await calendarFetch<{ items?: GoogleCalendarApiEvent[] }>(
@@ -364,7 +368,7 @@ export async function runTwoWayGoogleCalendarSync(params: {
       t.status === 'todo' &&
       isActionableTask(t) &&
       t.scheduledDate !== null &&
-      t.scheduledDate >= startDateStr &&
+      t.scheduledDate >= todayDateStr &&
       t.scheduledDate <= endDateStr
   );
 
@@ -418,5 +422,7 @@ export async function runTwoWayGoogleCalendarSync(params: {
     taskPatches,
     pushedCount,
     pulledCount,
+    syncStartDate: startDateStr,
+    syncEndDate: endDateStr,
   };
 }

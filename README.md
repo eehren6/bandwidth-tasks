@@ -21,16 +21,16 @@ A cross-platform **Android, Windows, and Web** task & notes app built with **Rea
 
 ### Smart Capture, Views & Notes
 - **Natural-Language Quick Add**: Type dates (`tomorrow`, `fri`, `in 3 days`, `dec 5`), times (`2:30pm`), durations (`30m`, `1.5h`), difficulty (`low`, `med`, `high`, `draining`), explicit `%` (`35%`), `@person`, and `#tag` — each detected token appears as a chip with 1-tap `×` undo.
-- **All Core Views**: **Today**, **7-Day Forecast**, **All Open Tasks** (with search, sort, and filters), **Notes**, **Custom Lists**, **Tags**, **7-Day History**, global **`Ctrl+K` Search**, and an **in-app Help & User Guide**.
+- **All Core Views**: **Today**, **7-Day Forecast**, **All Open Tasks** (with search, sort, and filters), **Notes**, **Custom Lists**, **Tags**, **7D / 30D / 90D Bandwidth Analytics & History** (stacked Tasks + Calendar trend chart, KPI cards, and List/Complexity breakdowns), global **`Ctrl+K` Search**, and an **in-app Help & User Guide**.
 - **Rich Notes**: Checklists, image attachments with lightbox preview, custom fields (masked phone numbers with tap-to-call, masked secrets/codes, URLs, emails, Maps addresses), color tints, and **Convert to Task**.
 - **Tasks, Subtasks & Recurrence**: Custom lists (icons, colors, sort, grouping), inline subtasks with progress bars, reminders, and both **Fixed Calendar** (custom intervals + specific weekdays) and **After Completion** recurrence modes.
 - **TickTick CSV Import**: Import tasks, notes, lists, tags, subtasks, checklists, and recurrence directly from a TickTick backup CSV in Settings.
 
 ### Cross-Platform Apps & Widgets
-- **Native Android App (`android/`)**: Capacitor Android app with a resizable **Bandwidth Today** home-screen widget (with live **25%–100% background opacity** slider in Settings) and an optional **persistent Quick-Add notification bar** (`+ Task` / `+ Note`). Automated debug APK builds run on GitHub Actions.
+- **Native Android App (`android/`)**: Capacitor Android app with edge-to-edge system bar insets, native **Android Share-to-Task** (`Share → Bandwidth` for links, text, and images/screenshots), a resizable **Bandwidth Today** home-screen widget (with live **25%–100% background opacity** slider in Settings), and an optional **persistent Quick-Add notification bar** (`+ Task` / `+ Note`). Automated debug APK builds run on GitHub Actions.
 - **Windows Floating Desktop Widget (`desktop/`)**: Frameless transparent Electron widget (`?widget=1`) with opacity slider, always-on-top pin, System Tray menu, and global `Ctrl+Shift+Space` shortcut.
 - **Material You Theme Studio**: Official `@material/material-color-utilities` HCT dynamic color palettes (8 presets + custom seed hex), Light/Dark/System modes, and Comfortable/Compact density.
-- **Google Calendar & Gmail Bridge**: Optional Firebase Cloud Functions (`functions/`) and Google Apps Script bridge (`integrations/apps-script/`) for 2-way Google Calendar sync, Gmail Add-on sidebar, and `To-Task` label auto-import.
+- **Google Calendar 2-Way Sync & Gmail Bridge**: Built-in **1-tap Google Calendar OAuth 2-way sync** (Spark-plan friendly, Web & Android) plus optional Firebase Cloud Functions (`functions/`) and Google Apps Script bridge (`integrations/apps-script/`) for 24/7 background Calendar sync and Gmail `To-Task` label auto-import.
 
 ---
 

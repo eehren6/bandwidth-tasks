@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin, PluginListenerHandle } from '@capacitor/core';
+import { NoteAttachment } from '../types/models';
 
 export interface WidgetTaskItem {
   title: string;
@@ -21,6 +22,12 @@ export interface NativeAndroidSettings {
   quickAddNotificationEnabled: boolean;
 }
 
+export interface AndroidSharePayload {
+  title: string;
+  text: string;
+  images: string[];
+}
+
 interface BandwidthBridgePlugin {
   syncWidgetData(payload: SyncWidgetPayload): Promise<{ ok: boolean }>;
   setQuickAddNotification(options: { enabled: boolean }): Promise<{ enabled: boolean }>;
@@ -31,9 +38,19 @@ interface BandwidthBridgePlugin {
   openExternalUrl(options: { url: string }): Promise<{ ok: boolean }>;
   getNativeSettings(): Promise<NativeAndroidSettings>;
   consumeQuickAction(): Promise<{ action: string | null }>;
+  consumeSharePayload(): Promise<{
+    hasShare: boolean;
+    title?: string;
+    text?: string;
+    images?: string[];
+  }>;
   addListener(
     eventName: 'quickAction',
     listenerFunc: (data: { action: string }) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'shareReceived',
+    listenerFunc: (data: { title?: string; text?: string; images?: string[] }) => void
   ): Promise<PluginListenerHandle>;
 }
 
@@ -122,4 +139,117 @@ export async function listenAndroidQuickActions(
   } catch {
     return null;
   }
+}
+
+export async function consumeAndroidSharePayload(): Promise<AndroidSharePayload | null> {
+  if (!isNativeAndroid()) return null;
+  try {
+    const res = await BandwidthBridge.consumeSharePayload();
+    if (!res?.hasShare) return null;
+    return {
+      title: res.title || '',
+      text: res.text || '',
+      images: Array.isArray(res.images) ? res.images.filter((s) => typeof s === 'string' && s.length > 0) : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function listenAndroidSharePayloads(
+  handler: (payload: AndroidSharePayload) => void
+): Promise<(() => void) | null> {
+  if (!isNativeAndroid()) return null;
+  try {
+    const handle = await BandwidthBridge.addListener('shareReceived', (data) => {
+      const title = data?.title || '';
+      const text = data?.text || '';
+      const images = Array.isArray(data?.images)
+        ? data.images.filter((s) => typeof s === 'string' && s.length > 0)
+        : [];
+      if (title || text || images.length > 0) {
+        handler({ title, text, images });
+      }
+    });
+    return () => {
+      handle.remove();
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Pure helper converting incoming Android ACTION_SEND or Web Share Target fields
+ * into a clean TaskEditorDialog prefill (title, notes, and image attachments).
+ */
+export function parseSharedContentToPrefill(input: {
+  title?: string;
+  text?: string;
+  url?: string;
+  images?: string[];
+  nowIso?: string;
+}): {
+  title: string;
+  notes: string;
+  attachments: NoteAttachment[];
+} {
+  const rawTitle = (input.title || '').trim();
+  const rawText = (input.text || '').trim();
+  const rawUrl = (input.url || '').trim();
+  const imageDataUrls = Array.isArray(input.images) ? input.images : [];
+  const addedAt = input.nowIso || new Date().toISOString();
+
+  const attachments: NoteAttachment[] = imageDataUrls.map((dataUrl, idx) => ({
+    id: `att-share-${Date.now().toString(36)}-${idx}`,
+    name: `Shared image ${idx + 1}.jpg`,
+    mimeType: 'image/jpeg',
+    dataUrl,
+    addedAt,
+  }));
+
+  let derivedTitle = rawTitle;
+  let derivedNotes = [rawText, rawUrl].filter(Boolean).join('\n');
+
+  if (!derivedTitle && rawText) {
+    const lines = rawText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const firstLine = lines[0] || '';
+    if (/^https?:\/\//i.test(firstLine) && lines.length === 1) {
+      try {
+        const parsed = new URL(firstLine);
+        const host = parsed.hostname.replace(/^www\./i, '');
+        derivedTitle = `Check ${host}`;
+      } catch {
+        derivedTitle = firstLine.slice(0, 90);
+      }
+      derivedNotes = firstLine;
+    } else {
+      derivedTitle = firstLine.slice(0, 90);
+      derivedNotes = lines.length > 1 ? rawText : firstLine.length > 90 ? rawText : '';
+      if (rawUrl) {
+        derivedNotes = [derivedNotes, rawUrl].filter(Boolean).join('\n');
+      }
+    }
+  } else if (!derivedTitle && rawUrl) {
+    try {
+      const parsed = new URL(rawUrl);
+      derivedTitle = `Check ${parsed.hostname.replace(/^www\./i, '')}`;
+    } catch {
+      derivedTitle = rawUrl.slice(0, 90);
+    }
+    derivedNotes = rawUrl;
+  }
+
+  if (!derivedTitle && attachments.length > 0) {
+    derivedTitle = attachments.length === 1 ? 'Shared screenshot / image' : `Shared ${attachments.length} images`;
+  }
+
+  return {
+    title: derivedTitle,
+    notes: derivedNotes,
+    attachments,
+  };
 }

@@ -80,6 +80,15 @@ public class BandwidthBridgePlugin extends Plugin {
         return false;
     }
 
+    public static boolean dispatchSharePayload(JSObject payload) {
+        BandwidthBridgePlugin instance = activeInstanceRef.get();
+        if (instance != null && payload != null) {
+            instance.notifyListeners("shareReceived", payload, true);
+            return true;
+        }
+        return false;
+    }
+
     private static boolean isAllowedReleaseUrl(URL url) {
         if (url == null || !"https".equalsIgnoreCase(url.getProtocol())) {
             return false;
@@ -124,10 +133,9 @@ public class BandwidthBridgePlugin extends Plugin {
             editor.putInt(BandwidthWidgetProvider.KEY_ALPHA_PERCENT, alpha);
         }
         if (call.hasOption("darkMode")) {
-            editor.putBoolean(
-                BandwidthWidgetProvider.KEY_DARK_MODE,
-                call.getBoolean("darkMode", true)
-            );
+            boolean isDark = Boolean.TRUE.equals(call.getBoolean("darkMode", true));
+            editor.putBoolean(BandwidthWidgetProvider.KEY_DARK_MODE, isDark);
+            MainActivity.applySystemBarAppearance(getActivity(), isDark);
         }
         if (call.hasOption("tasks")) {
             JSArray tasks = call.getArray("tasks");
@@ -419,6 +427,19 @@ public class BandwidthBridgePlugin extends Plugin {
         String action = MainActivity.consumePendingQuickAction();
         JSObject res = new JSObject();
         res.put("action", action);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void consumeSharePayload(PluginCall call) {
+        JSObject pending = MainActivity.consumePendingSharePayload();
+        JSObject res = new JSObject();
+        res.put("hasShare", pending != null);
+        if (pending != null) {
+            res.put("title", pending.getString("title", ""));
+            res.put("text", pending.getString("text", ""));
+            res.put("images", pending.optJSONArray("images"));
+        }
         call.resolve(res);
     }
 }

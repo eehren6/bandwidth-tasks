@@ -26,7 +26,7 @@ export const CelebrationBanner: React.FC<CelebrationBannerProps> = ({
       aria-live="polite"
       style={{
         position: 'fixed',
-        top: 'calc(env(safe-area-inset-top, 24px) + 64px)',
+        top: 'calc(env(safe-area-inset-top, 0px) + 64px)',
         left: '50%',
         transform: 'translateX(-50%)',
         zIndex: 130,

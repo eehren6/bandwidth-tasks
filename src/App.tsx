@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
-import { ActiveNavView, ComplexityLevel, Note, Task } from './types/models';
+import { ActiveNavView, ComplexityLevel, Note, NoteAttachment, Task } from './types/models';
 import { AppStoreProvider, useAppStore } from './data/store';
 import { AppShell } from './components/AppShell';
 import { TodayView } from './components/TodayView';
@@ -11,9 +11,13 @@ import { AvailableUpdate, checkForAndroidUpdate } from './lib/updater';
 import { getTodayString } from './lib/dateUtils';
 import { computeDailyBandwidthSummary, getEffectiveTaskBandwidth } from './lib/bandwidth';
 import {
+  AndroidSharePayload,
   consumeAndroidQuickAction,
+  consumeAndroidSharePayload,
   isNativeAndroid,
   listenAndroidQuickActions,
+  listenAndroidSharePayloads,
+  parseSharedContentToPrefill,
   syncAndroidWidget,
 } from './lib/androidBridge';
 
@@ -56,10 +60,12 @@ const GlobalSearchModal = lazy(() =>
 
 interface EditorState {
   open: boolean;
+  sessionKey?: number;
   existingTask?: Task | null;
   prefill?: {
     title?: string;
     notes?: string;
+    attachments?: NoteAttachment[];
     durationMinutes?: number | null;
     complexity?: ComplexityLevel | null;
     assigneeId?: string;
@@ -116,50 +122,88 @@ const WorkspaceApp: React.FC = () => {
     const sharedText = params.get('text') || '';
     const sharedUrl = params.get('url') || '';
     if (sharedTitle || sharedText || sharedUrl) {
-      const combinedNotes = [sharedText, sharedUrl].filter(Boolean).join('\n');
-      setEditor({
+      const parsed = parseSharedContentToPrefill({
+        title: sharedTitle,
+        text: sharedText,
+        url: sharedUrl,
+      });
+      setEditor((prev) => ({
         open: true,
+        sessionKey: (prev.sessionKey || 0) + 1,
         existingTask: null,
         prefill: {
-          title: sharedTitle || sharedText.slice(0, 80) || sharedUrl,
-          notes: combinedNotes,
+          title: parsed.title,
+          notes: parsed.notes,
           scheduledDate: getTodayString(),
         },
-      });
+      }));
       window.history.replaceState({}, '', '/');
     }
   }, []);
 
-  // Native Android Widget + Hanging Quick-Add Notification integration
+  // Native Android Widget + Hanging Quick-Add Notification + Android Share Sheet integration
   useEffect(() => {
     if (!isNativeAndroid()) return;
     const handleAction = (action: string) => {
       if (action === 'new_task') {
-        setEditor({
+        setEditor((prev) => ({
           open: true,
+          sessionKey: (prev.sessionKey || 0) + 1,
           existingTask: null,
           prefill: { scheduledDate: getTodayString() },
-        });
+        }));
       } else if (action === 'new_note') {
         setActiveView({ type: 'notes' });
         setQuickCreateNoteOpen(true);
       }
     };
+    const handleShare = (payload: AndroidSharePayload) => {
+      const parsed = parseSharedContentToPrefill({
+        title: payload.title,
+        text: payload.text,
+        images: payload.images,
+      });
+      setEditor((prev) => ({
+        open: true,
+        sessionKey: (prev.sessionKey || 0) + 1,
+        existingTask: null,
+        prefill: {
+          title: parsed.title,
+          notes: parsed.notes,
+          attachments: parsed.attachments,
+          scheduledDate: getTodayString(),
+        },
+      }));
+    };
+
     consumeAndroidQuickAction().then((pending) => {
       if (pending) handleAction(pending);
     });
+    consumeAndroidSharePayload().then((pendingShare) => {
+      if (pendingShare) handleShare(pendingShare);
+    });
+
     let cancelled = false;
-    let cleanup: (() => void) | null = null;
+    let cleanupQuick: (() => void) | null = null;
+    let cleanupShare: (() => void) | null = null;
     listenAndroidQuickActions(handleAction).then((unsub) => {
       if (cancelled) {
         unsub?.();
       } else {
-        cleanup = unsub;
+        cleanupQuick = unsub;
+      }
+    });
+    listenAndroidSharePayloads(handleShare).then((unsub) => {
+      if (cancelled) {
+        unsub?.();
+      } else {
+        cleanupShare = unsub;
       }
     });
     return () => {
       cancelled = true;
-      if (cleanup) cleanup();
+      if (cleanupQuick) cleanupQuick();
+      if (cleanupShare) cleanupShare();
     };
   }, []);
 
@@ -357,11 +401,20 @@ const WorkspaceApp: React.FC = () => {
   }
 
   const openNewTask = (prefill?: EditorState['prefill']) => {
-    setEditor({ open: true, existingTask: null, prefill });
+    setEditor((prev) => ({
+      open: true,
+      sessionKey: (prev.sessionKey || 0) + 1,
+      existingTask: null,
+      prefill,
+    }));
   };
 
   const openEditTask = (task: Task) => {
-    setEditor({ open: true, existingTask: task });
+    setEditor((prev) => ({
+      open: true,
+      sessionKey: (prev.sessionKey || 0) + 1,
+      existingTask: task,
+    }));
   };
 
   const activeList =
@@ -451,9 +504,10 @@ const WorkspaceApp: React.FC = () => {
       <Suspense fallback={null}>
         {editor.open && (
           <TaskEditorDialog
+            key={editor.sessionKey || 0}
             existingTask={editor.existingTask}
             prefill={editor.prefill}
-            onClose={() => setEditor({ open: false })}
+            onClose={() => setEditor((prev) => ({ ...prev, open: false }))}
           />
         )}
 

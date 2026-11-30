@@ -25,6 +25,7 @@ interface TaskEditorDialogProps {
   prefill?: {
     title?: string;
     notes?: string;
+    attachments?: NoteAttachment[];
     durationMinutes?: number | null;
     complexity?: ComplexityLevel | null;
     assigneeId?: string;
@@ -70,7 +71,9 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
 
   const [title, setTitle] = useState(existingTask?.title ?? prefill?.title ?? '');
   const [notes, setNotes] = useState(existingTask?.notes ?? prefill?.notes ?? '');
-  const [attachments, setAttachments] = useState<NoteAttachment[]>(existingTask?.attachments ?? []);
+  const [attachments, setAttachments] = useState<NoteAttachment[]>(
+    existingTask?.attachments ?? prefill?.attachments ?? []
+  );
   const [pendingDeletions, setPendingDeletions] = useState<string[]>([]);
   const [unsavedUploads, setUnsavedUploads] = useState<string[]>([]);
   const [uploadingImage, setUploadingImage] = useState(false);
