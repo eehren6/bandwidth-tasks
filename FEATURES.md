@@ -33,7 +33,8 @@ A detailed look at everything included in **Bandwidth** across Android, Web/PWA,
   - **All Open Tasks**: Full task list with search, sorting, and filtering.
   - **Custom Lists & Tags**: Organize with custom icons, colors, sort orders, and grouping.
   - **Global Search (`Ctrl+K`)** and an **in-app Help & User Guide**.
-- **Subtasks, Reminders & Recurrence**: Add inline subtasks with progress bars, set reminders, and schedule repeating tasks using either **Fixed Calendar** (custom intervals and specific weekdays) or **After Completion** recurrence.
+- **Priorities, Overdue Handling & Undo**: Set task priorities, reschedule overdue tasks quickly, and use floating Undo toasts on actions like completing, declining, or deleting.
+- **Subtasks, Reminders & Recurrence**: Add inline subtasks with progress bars, attach images directly to tasks, set reminders with browser/push notifications, and schedule repeating tasks using either **Fixed Calendar** (custom intervals and specific weekdays) or **After Completion** recurrence.
 - **TickTick CSV Import**: Import existing tasks, notes, lists, tags, subtasks, checklists, and recurrence directly from a TickTick backup CSV in Settings.
 
 ## 5. Rich Notes
@@ -41,7 +42,8 @@ A detailed look at everything included in **Bandwidth** across Android, Web/PWA,
 - **Structured Custom Fields**: Store tap-to-call phone numbers, masked secrets/codes, URLs, email addresses, and Google Maps links.
 - **Visual Organization & Conversion**: Apply color tints to notes and convert any note directly into an actionable task in one tap.
 
-## 6. Cross-Platform Apps, Widgets & Theming
+## 6. Cross-Platform Apps, Sync & Widgets
+- **Real-Time Multi-Device Sync & Offline Preview**: Live Firebase sync keeps tasks, notes, and lists up to date across Android, Web/PWA, and Windows — plus a local Preview Mode so anyone can try the app without signing in.
 - **Native Android App (`android/`)**:
   - Edge-to-edge layout with proper system-bar and keyboard handling.
   - **Share-to-Task**: Share links, text, or images from any Android app directly into a new Bandwidth task.
@@ -49,4 +51,4 @@ A detailed look at everything included in **Bandwidth** across Android, Web/PWA,
   - **Quick-Add Notification Bar**: Optional high-priority pinned notification with `+ Task` and `+ Note` shortcuts.
   - **1-Tap In-App Updates**: Automatically detects new releases and installs updates directly from Settings.
 - **Windows Floating Desktop Widget (`desktop/`)**: Frameless, transparent Electron widget with adjustable opacity, always-on-top pin, System Tray menu, and global `Ctrl+Shift+Space` shortcut.
-- **Material You Theme Studio**: Dynamic Material 3 HCT color palettes (8 presets plus custom hex seed), Light/Dark/System appearance modes, and Comfortable/Compact density options.
+- **Themes & Display**: 8 color presets plus custom hex colors, Light/Dark/System appearance modes, and Comfortable/Compact density options.
