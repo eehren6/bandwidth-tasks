@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ComplexityLevel,
   NoteAttachment,
+  RecurrenceEditScope,
   RecurrenceMode,
   RecurrenceRule,
   RecurrenceUnit,
@@ -19,6 +20,7 @@ import { deleteNoteImageFromStorage, uploadNoteImage } from '../lib/storage';
 import { MemberPickerChips } from './MemberPickerChips';
 import { Icon } from './Icon';
 import { ImageLightbox, ModalDialog } from './ModalDialog';
+import { RecurringScopeDialog } from './RecurringScopeDialog';
 
 interface TaskEditorDialogProps {
   existingTask?: Task | null;
@@ -68,8 +70,17 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
   } = useAppStore();
 
   const metric = getMetricTerminology(currentUser.bandwidth.metricName);
-  const isCoarsePointer =
-    typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
+  const shouldAutoFocusTitle =
+    !existingTask && Boolean(currentUser.dashboard.autoOpenKeyboardOnNewTask);
+
+  useEffect(() => {
+    if (!shouldAutoFocusTitle) return;
+    const timer = window.setTimeout(() => {
+      titleInputRef.current?.focus();
+    }, 30);
+    return () => window.clearTimeout(timer);
+  }, [shouldAutoFocusTitle]);
 
   const [title, setTitle] = useState(existingTask?.title ?? prefill?.title ?? '');
   const [notes, setNotes] = useState(existingTask?.notes ?? prefill?.notes ?? '');
@@ -128,6 +139,16 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
   );
   const [remTargetUid, setRemTargetUid] = useState<string>(assigneeIds[0] || currentUser.uid);
   const [remNote, setRemNote] = useState<string>('');
+  const [scopePromptMode, setScopePromptMode] = useState<'edit' | 'delete' | null>(null);
+  const [pendingEditData, setPendingEditData] = useState<{
+    basePayload: Partial<Task> & { title: string };
+    effectiveAssignees: string[];
+    sharedMeta: string[] | undefined;
+  } | null>(null);
+
+  const isExistingRepeatingTask = Boolean(
+    existingTask && (existingTask.recurrence || existingTask.recurrenceSeriesId)
+  );
 
   const autoPct = calculateDefaultBandwidth(durationMinutes, complexity, currentUser.bandwidth);
   const effectivePct = bandwidthOverride ?? autoPct;
@@ -235,6 +256,43 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
     setTagPopupOpen(false);
   };
 
+  const commitSave = (
+    payload: {
+      basePayload: Partial<Task> & { title: string };
+      effectiveAssignees: string[];
+      sharedMeta: string[] | undefined;
+    },
+    scope?: RecurrenceEditScope
+  ) => {
+    const { basePayload, effectiveAssignees, sharedMeta } = payload;
+
+    if (existingTask) {
+      updateTask(existingTask.id, basePayload, scope);
+      for (const extraUid of effectiveAssignees.slice(1)) {
+        if (extraUid !== existingTask.assigneeId) {
+          createTask({
+            ...basePayload,
+            isPrivate: false,
+            assigneeId: extraUid,
+            sharedAssigneeIds: sharedMeta,
+          });
+        }
+      }
+    } else {
+      for (const targetUid of effectiveAssignees) {
+        createTask({
+          ...basePayload,
+          assigneeId: targetUid,
+          sharedAssigneeIds: sharedMeta,
+        });
+      }
+    }
+    pendingDeletions.forEach((p) => {
+      void deleteNoteImageFromStorage(p);
+    });
+    onClose();
+  };
+
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
@@ -265,31 +323,47 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
       reminders,
     };
 
-    if (existingTask) {
-      updateTask(existingTask.id, basePayload);
-      for (const extraUid of effectiveAssignees.slice(1)) {
-        if (extraUid !== existingTask.assigneeId) {
-          createTask({
-            ...basePayload,
-            isPrivate: false,
-            assigneeId: extraUid,
-            sharedAssigneeIds: sharedMeta,
-          });
-        }
-      }
-    } else {
-      for (const targetUid of effectiveAssignees) {
-        createTask({
-          ...basePayload,
-          assigneeId: targetUid,
-          sharedAssigneeIds: sharedMeta,
-        });
-      }
+    const payload = { basePayload, effectiveAssignees, sharedMeta };
+    if (isExistingRepeatingTask) {
+      setPendingEditData(payload);
+      setScopePromptMode('edit');
+      return;
     }
-    pendingDeletions.forEach((p) => {
+
+    commitSave(payload);
+  };
+
+  const handleDeleteClick = () => {
+    if (!existingTask) return;
+    if (isExistingRepeatingTask) {
+      setScopePromptMode('delete');
+      return;
+    }
+    unsavedUploads.forEach((p) => {
       void deleteNoteImageFromStorage(p);
     });
+    deleteTask(existingTask.id);
     onClose();
+  };
+
+  const handleScopeSelect = (scope: RecurrenceEditScope) => {
+    const mode = scopePromptMode;
+    setScopePromptMode(null);
+
+    if (mode === 'delete' && existingTask) {
+      unsavedUploads.forEach((p) => {
+        void deleteNoteImageFromStorage(p);
+      });
+      deleteTask(existingTask.id, scope);
+      onClose();
+      return;
+    }
+
+    if (mode === 'edit' && pendingEditData) {
+      const payload = pendingEditData;
+      setPendingEditData(null);
+      commitSave(payload, scope);
+    }
   };
 
   const handleCancel = () => {
@@ -319,12 +393,13 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
           <div className="field-group">
             <label className="field-label">Task Title</label>
             <input
+              ref={titleInputRef}
               type="text"
               className="m3-input"
               placeholder="What needs to get done?"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              autoFocus={!isCoarsePointer}
+              autoFocus={shouldAutoFocusTitle}
               required
             />
           </div>
@@ -986,10 +1061,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
               <button
                 type="button"
                 className="btn btn-danger-text"
-                onClick={() => {
-                  deleteTask(existingTask.id);
-                  onClose();
-                }}
+                onClick={handleDeleteClick}
               >
                 <Icon name="delete" size={18} />
                 Delete
@@ -1005,6 +1077,17 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
             </button>
           </div>
         </div>
+      {scopePromptMode && existingTask && (
+        <RecurringScopeDialog
+          mode={scopePromptMode}
+          taskTitle={existingTask.title}
+          onSelect={handleScopeSelect}
+          onCancel={() => {
+            setScopePromptMode(null);
+            setPendingEditData(null);
+          }}
+        />
+      )}
     </ModalDialog>
   );
 };

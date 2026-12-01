@@ -7,5 +7,7 @@ tsconfig.tsbuildinfo
 functions/lib/
 functions/node_modules/
 .firebase/
+.secrets/
+*service-account*.json
 *.log
 .DS_Store

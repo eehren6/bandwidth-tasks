@@ -8,6 +8,8 @@ import {
   isActionableTask,
 } from '../lib/bandwidth';
 import { formatTime12h, getTodayString } from '../lib/dateUtils';
+import { openExternalUrl } from '../lib/androidBridge';
+import { getCalendarEventOpenUrl } from '../lib/googleCalendar';
 import { BandwidthHero } from './BandwidthHero';
 import { PendingAssignmentsBanner } from './PendingAssignmentsBanner';
 import { QuickAddBar } from './QuickAddBar';
@@ -175,10 +177,48 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
                     flexWrap: 'wrap',
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                    <Icon name="event" size={18} style={{ color: 'var(--md-tertiary)' }} />
-                    <div>
-                      <div style={{ fontWeight: 600, fontSize: 13.5 }}>{ev.title}</div>
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => void openExternalUrl(getCalendarEventOpenUrl(ev))}
+                    onKeyDown={(e) => {
+                      if (e.target !== e.currentTarget) return;
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        void openExternalUrl(getCalendarEventOpenUrl(ev));
+                      }
+                    }}
+                    title={`Open "${ev.title}" in ${ev.calendarName || 'Calendar'}`}
+                    aria-label={`Open "${ev.title}" in ${ev.calendarName || 'Calendar'}`}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 10,
+                      minWidth: 0,
+                      flex: '1 1 180px',
+                      cursor: 'pointer',
+                      borderRadius: 8,
+                    }}
+                  >
+                    <Icon name="event" size={18} style={{ color: 'var(--md-tertiary)', flexShrink: 0 }} />
+                    <div style={{ minWidth: 0 }}>
+                      <div
+                        style={{
+                          fontWeight: 600,
+                          fontSize: 13.5,
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 5,
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <span style={{ overflowWrap: 'anywhere' }}>{ev.title}</span>
+                        <Icon
+                          name="open_in_new"
+                          size={13}
+                          style={{ color: 'var(--md-on-surface-variant)', flexShrink: 0 }}
+                        />
+                      </div>
                       <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
                         {formatTime12h(ev.startTime)} – {formatTime12h(ev.endTime)} ({ev.durationMinutes}m)
                       </div>

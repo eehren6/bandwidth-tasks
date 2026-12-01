@@ -484,9 +484,14 @@ export const SettingsView: React.FC = () => {
             ['showOverdueTray', 'Show Overdue Reschedule Tray', 'Surface unfinished past tasks with 1-tap Move to Today'],
             ['showQuickAdd', 'Show Quick-Add Composer', 'Fast inline task entry bar at the top of Today'],
             ['showCompletedToday', 'Show Completed Today Section', 'Keep finished tasks visible so you can adjust actual effort'],
+            [
+              'autoOpenKeyboardOnNewTask',
+              'Auto-open Keyboard on New Task',
+              'Automatically focus the title field and bring up the keyboard when creating a new task',
+            ],
           ] as const
         ).map(([key, title, desc]) => {
-          const isOn = currentUser.dashboard[key];
+          const isOn = Boolean(currentUser.dashboard[key]);
           return (
             <div
               key={key}

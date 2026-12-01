@@ -36,6 +36,7 @@ export function normalizeTask(raw: Partial<Task> & { id?: string }, fallbackId =
     actualBandwidthPct:
       typeof raw.actualBandwidthPct === 'number' ? raw.actualBandwidthPct : null,
     recurrence: raw.recurrence ?? null,
+    recurrenceSeriesId: raw.recurrenceSeriesId ?? null,
     reminders: Array.isArray(raw.reminders) ? raw.reminders : [],
     googleCalendarEventId: raw.googleCalendarEventId ?? null,
     gmailSource: raw.gmailSource ?? null,
@@ -89,6 +90,7 @@ export function normalizeUserProfile(
       showOverdueTray: true,
       showCompletedToday: true,
       showQuickAdd: true,
+      autoOpenKeyboardOnNewTask: false,
       ...(raw.dashboard || {}),
     },
     bandwidth: {

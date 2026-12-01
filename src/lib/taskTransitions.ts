@@ -1,4 +1,4 @@
-import { Task } from '../types/models';
+import { RecurrenceEditScope, Task } from '../types/models';
 import { getNextOccurrenceDate } from './recurrence';
 
 /**
@@ -120,8 +120,11 @@ export function completeOrReopenTask(
     };
   }
 
+  const seriesId = target.recurrenceSeriesId || (target.recurrence ? target.id : null);
+
   const completedTask: Task = {
     ...target,
+    ...(seriesId ? { recurrenceSeriesId: seriesId } : {}),
     status: 'done',
     assignmentStatus: 'accepted',
     completedAt: nowIso,
@@ -135,6 +138,7 @@ export function completeOrReopenTask(
       nextRecurringTask = {
         ...target,
         id: makeNextId(),
+        recurrenceSeriesId: seriesId,
         status: 'todo',
         assignmentStatus: 'accepted',
         scheduledDate: nextDate,
@@ -150,4 +154,261 @@ export function completeOrReopenTask(
   }
 
   return { completedTask, nextRecurringTask };
+}
+
+/**
+ * Determines whether two task instances belong to the same repeating task series.
+ * Matches on `recurrenceSeriesId` when present, with a conservative fallback for
+ * legacy repeating tasks created before `recurrenceSeriesId` existed.
+ */
+export function isSameRecurrenceSeries(a: Task, b: Task): boolean {
+  if (a.id === b.id) return true;
+  if (a.recurrenceSeriesId && b.recurrenceSeriesId) {
+    return a.recurrenceSeriesId === b.recurrenceSeriesId;
+  }
+  if (a.recurrenceSeriesId || b.recurrenceSeriesId) {
+    return false;
+  }
+  return Boolean(
+    a.recurrence &&
+      b.recurrence &&
+      a.householdId === b.householdId &&
+      a.ownerId === b.ownerId &&
+      a.assigneeId === b.assigneeId &&
+      a.listId === b.listId &&
+      a.title === b.title
+  );
+}
+
+function isFollowingOccurrence(candidate: Task, target: Task): boolean {
+  if (candidate.id === target.id) return false;
+  if (target.scheduledDate && candidate.scheduledDate) {
+    if (candidate.scheduledDate > target.scheduledDate) return true;
+    if (candidate.scheduledDate === target.scheduledDate) {
+      return candidate.status === 'todo' && candidate.createdAt >= target.createdAt;
+    }
+    return false;
+  }
+  return candidate.status === 'todo' && candidate.createdAt >= target.createdAt;
+}
+
+function buildSpawnedNextOccurrence(
+  source: Task,
+  todayStr: string,
+  nowIso: string,
+  currentUserUid: string,
+  makeNextId: () => string,
+  seriesId: string
+): Task | null {
+  if (!source.recurrence) return null;
+  const anchorDate = source.scheduledDate || todayStr;
+  const nextDate = getNextOccurrenceDate(source.scheduledDate, anchorDate, source.recurrence);
+  if (!nextDate) return null;
+
+  return {
+    ...source,
+    id: makeNextId(),
+    ownerId: currentUserUid,
+    recurrenceSeriesId: seriesId,
+    status: 'todo',
+    assignmentStatus:
+      source.assigneeId === currentUserUid ? 'accepted' : source.assignmentStatus ?? 'accepted',
+    scheduledDate: nextDate,
+    subtasks: source.subtasks.map((st) => ({ ...st, done: false })),
+    actualBandwidthPct: null,
+    completedAt: null,
+    clearedFromTodayAt: null,
+    googleCalendarEventId: null,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+function buildSeriesTemplatePatch(
+  patch: Partial<Task>,
+  peer: Task,
+  nextSeriesId: string | null
+): Partial<Task> {
+  const {
+    id: _id,
+    scheduledDate: _scheduledDate,
+    status: _status,
+    completedAt: _completedAt,
+    clearedFromTodayAt: _clearedFromTodayAt,
+    actualBandwidthPct: _actualBandwidthPct,
+    googleCalendarEventId: _googleCalendarEventId,
+    createdAt: _createdAt,
+    updatedAt: _updatedAt,
+    subtasks,
+    ...sharedFields
+  } = patch;
+
+  return {
+    ...sharedFields,
+    ...(peer.status === 'todo' && subtasks !== undefined ? { subtasks } : {}),
+    recurrenceSeriesId: nextSeriesId,
+  };
+}
+
+export function applyRecurringTaskUpdate(
+  allTasks: Task[],
+  targetId: string,
+  patch: Partial<Task>,
+  scope: RecurrenceEditScope,
+  currentUserUid: string,
+  todayStr: string,
+  nowIso: string,
+  makeNextId: () => string,
+  makeSeriesId: () => string
+): {
+  updatedTasks: Task[];
+  createdTasks: Task[];
+  reassignedToOther: boolean;
+  nextAssignee: string;
+  targetTitle: string;
+} {
+  const target = allTasks.find((t) => t.id === targetId);
+  if (!target) {
+    return {
+      updatedTasks: [],
+      createdTasks: [],
+      reassignedToOther: false,
+      nextAssignee: '',
+      targetTitle: '',
+    };
+  }
+
+  const seriesId = target.recurrenceSeriesId || makeSeriesId();
+  const seriesPeers = allTasks.filter((t) => t.id !== target.id && isSameRecurrenceSeries(t, target));
+  const followingPeers = seriesPeers.filter((t) => isFollowingOccurrence(t, target));
+  const earlierPeers = seriesPeers.filter((t) => !isFollowingOccurrence(t, target));
+  const hasFutureOpenPeer = followingPeers.some((t) => t.status === 'todo');
+
+  if (scope === 'this') {
+    const targetRes = applyTaskUpdate(
+      target,
+      { ...patch, recurrence: null, recurrenceSeriesId: null },
+      currentUserUid,
+      nowIso
+    );
+    const createdTasks: Task[] = [];
+    if (target.status === 'todo' && target.recurrence && !hasFutureOpenPeer) {
+      const nextOccurrence = buildSpawnedNextOccurrence(
+        target,
+        todayStr,
+        nowIso,
+        currentUserUid,
+        makeNextId,
+        seriesId
+      );
+      if (nextOccurrence) createdTasks.push(nextOccurrence);
+    }
+    return {
+      updatedTasks: [targetRes.updated],
+      createdTasks,
+      reassignedToOther: targetRes.reassignedToOther,
+      nextAssignee: targetRes.nextAssignee,
+      targetTitle: targetRes.updated.title,
+    };
+  }
+
+  const clearingRecurrence = patch.recurrence === null;
+  const nextSeriesId = clearingRecurrence
+    ? null
+    : scope === 'following' && earlierPeers.length > 0
+    ? makeSeriesId()
+    : seriesId;
+
+  const targetRes = applyTaskUpdate(
+    target,
+    { ...patch, recurrenceSeriesId: nextSeriesId },
+    currentUserUid,
+    nowIso
+  );
+
+  const peersToUpdate = scope === 'following' ? followingPeers : seriesPeers;
+  const updatedPeers = peersToUpdate.map(
+    (peer) =>
+      applyTaskUpdate(
+        peer,
+        buildSeriesTemplatePatch(patch, peer, nextSeriesId),
+        currentUserUid,
+        nowIso
+      ).updated
+  );
+
+  return {
+    updatedTasks: [targetRes.updated, ...updatedPeers],
+    createdTasks: [],
+    reassignedToOther: targetRes.reassignedToOther,
+    nextAssignee: targetRes.nextAssignee,
+    targetTitle: targetRes.updated.title,
+  };
+}
+
+export function applyRecurringTaskDelete(
+  allTasks: Task[],
+  targetId: string,
+  scope: RecurrenceEditScope,
+  currentUserUid: string,
+  todayStr: string,
+  nowIso: string,
+  makeNextId: () => string,
+  makeSeriesId: () => string
+): {
+  deletedTasks: Task[];
+  updatedTasks: Task[];
+  createdTasks: Task[];
+} {
+  const target = allTasks.find((t) => t.id === targetId);
+  if (!target) {
+    return { deletedTasks: [], updatedTasks: [], createdTasks: [] };
+  }
+
+  const seriesId = target.recurrenceSeriesId || makeSeriesId();
+  const seriesPeers = allTasks.filter((t) => t.id !== target.id && isSameRecurrenceSeries(t, target));
+  const followingPeers = seriesPeers.filter((t) => isFollowingOccurrence(t, target));
+  const earlierPeers = seriesPeers.filter((t) => !isFollowingOccurrence(t, target));
+  const hasFutureOpenPeer = followingPeers.some((t) => t.status === 'todo');
+
+  if (scope === 'this') {
+    const createdTasks: Task[] = [];
+    if (target.status === 'todo' && target.recurrence && !hasFutureOpenPeer) {
+      const nextOccurrence = buildSpawnedNextOccurrence(
+        target,
+        todayStr,
+        nowIso,
+        currentUserUid,
+        makeNextId,
+        seriesId
+      );
+      if (nextOccurrence) createdTasks.push(nextOccurrence);
+    }
+    return {
+      deletedTasks: [target],
+      updatedTasks: [],
+      createdTasks,
+    };
+  }
+
+  if (scope === 'following') {
+    const updatedTasks = earlierPeers
+      .filter((p) => p.status === 'todo' && p.recurrence)
+      .map((p) => ({
+        ...p,
+        recurrence: null,
+        updatedAt: nowIso,
+      }));
+    return {
+      deletedTasks: [target, ...followingPeers],
+      updatedTasks,
+      createdTasks: [],
+    };
+  }
+
+  return {
+    deletedTasks: [target, ...seriesPeers],
+    updatedTasks: [],
+    createdTasks: [],
+  };
 }

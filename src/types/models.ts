@@ -2,6 +2,7 @@ export type ComplexityLevel = 'low' | 'medium' | 'high' | 'draining';
 
 export type RecurrenceMode = 'fixed' | 'after_completion';
 export type RecurrenceUnit = 'days' | 'weeks' | 'months' | 'years';
+export type RecurrenceEditScope = 'this' | 'following' | 'all';
 
 export interface RecurrenceRule {
   mode: RecurrenceMode;
@@ -71,6 +72,8 @@ export interface Task {
   /** Optional adjusted percentage logged after completion */
   actualBandwidthPct: number | null;
   recurrence: RecurrenceRule | null;
+  /** Shared identifier linking occurrences of the same repeating task series */
+  recurrenceSeriesId?: string | null;
   reminders: TaskReminder[];
   googleCalendarEventId: string | null;
   gmailSource: GmailSource | null;
@@ -172,6 +175,10 @@ export interface CalendarEventItem {
   excludeFromBandwidth: boolean;
   calendarName: string;
   isAppManagedTask?: boolean;
+  /** Original Google Calendar event ID (for deep-linking / updates) */
+  googleEventId?: string | null;
+  /** Direct Google Calendar event URL returned by Calendar API v3 (`htmlLink`) */
+  htmlLink?: string | null;
 }
 
 export interface DailyCapacityOverride {
@@ -195,6 +202,8 @@ export interface DashboardSettings {
   showOverdueTray: boolean;
   showCompletedToday: boolean;
   showQuickAdd: boolean;
+  /** Automatically focus the title field / open the keyboard when creating a new task */
+  autoOpenKeyboardOnNewTask?: boolean;
 }
 
 export interface BandwidthSettings {

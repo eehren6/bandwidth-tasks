@@ -9,6 +9,7 @@ import {
 import { formatDateTimeShort, formatDuration, formatFriendlyDate, formatTime12h, getTodayString } from '../lib/dateUtils';
 import { formatRecurrenceSummary } from '../lib/recurrence';
 import { openExternalUrl } from '../lib/androidBridge';
+import { getCalendarDayUrl } from '../lib/googleCalendar';
 import { fireMiniConfetti } from '../lib/confetti';
 import { Icon } from './Icon';
 import { ImageLightbox } from './ModalDialog';
@@ -210,10 +211,21 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           )}
 
           {task.googleCalendarEventId && (
-            <span className="meta-badge" title="Synced 2-way with Google Calendar">
+            <button
+              type="button"
+              className="meta-badge"
+              style={{ border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}
+              onClick={(e) => {
+                e.stopPropagation();
+                void openExternalUrl(getCalendarDayUrl(task.scheduledDate));
+              }}
+              title="Open synced event in Google Calendar"
+              aria-label={`Open "${task.title}" in Google Calendar`}
+            >
               <Icon name="event_available" size={12} />
               Synced
-            </span>
+              <Icon name="open_in_new" size={11} />
+            </button>
           )}
 
           {task.reminders.length > 0 && (

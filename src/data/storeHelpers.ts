@@ -96,6 +96,7 @@ export function createDefaultUserProfile(params: {
       showOverdueTray: true,
       showCompletedToday: true,
       showQuickAdd: true,
+      autoOpenKeyboardOnNewTask: false,
     },
     bandwidth: { ...DEFAULT_BANDWIDTH_SETTINGS },
     notificationsEnabled: false,

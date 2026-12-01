@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   buildGoogleEventBodyFromTask,
   extractTaskPatchFromGoogleEvent,
+  getCalendarDayUrl,
+  getCalendarEventOpenUrl,
   mapGoogleEventsToCalendarItems,
 } from './googleCalendar';
 import { CalendarEventItem, Task } from '../types/models';
@@ -128,5 +130,33 @@ describe('googleCalendar helpers', () => {
       { id: 'gcal-1', status: 'cancelled' }
     );
     expect(patch).toEqual({ googleCalendarEventId: null });
+  });
+
+  it('captures htmlLink during sync and resolves exact or day-view calendar URLs', () => {
+    const mapped = mapGoogleEventsToCalendarItems({
+      events: [
+        {
+          id: 'evt-link',
+          summary: 'Doctor Visit',
+          htmlLink: 'https://www.google.com/calendar/event?eid=abc123',
+          start: { dateTime: '2026-12-05T11:00:00' },
+          end: { dateTime: '2026-12-05T11:45:00' },
+        },
+      ],
+      uid: 'u1',
+      householdId: 'hh-1',
+      defaultComplexity: 'medium',
+      existingEvents: [],
+    });
+
+    expect(mapped[0].googleEventId).toBe('evt-link');
+    expect(mapped[0].htmlLink).toBe('https://www.google.com/calendar/event?eid=abc123');
+    expect(getCalendarEventOpenUrl(mapped[0])).toBe(
+      'https://www.google.com/calendar/event?eid=abc123'
+    );
+    expect(getCalendarEventOpenUrl({ date: '2026-12-05', htmlLink: null })).toBe(
+      'https://calendar.google.com/calendar/r/day/2026/12/5'
+    );
+    expect(getCalendarDayUrl(null)).toBe('https://calendar.google.com/calendar/r');
   });
 });

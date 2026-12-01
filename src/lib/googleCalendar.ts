@@ -24,6 +24,7 @@ export interface GoogleCalendarApiEvent {
   status?: string;
   summary?: string;
   description?: string;
+  htmlLink?: string;
   start?: {
     dateTime?: string;
     date?: string;
@@ -140,6 +141,34 @@ export function sanitizeCalendarDocId(uid: string, eventId: string): string {
   return `${uid}_${eventId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
 }
 
+/**
+ * Builds a Google Calendar day-view URL for a YYYY-MM-DD local date string.
+ * Opens Google Calendar in browser on Web/Desktop and triggers the native
+ * Google Calendar app via Android App Links when launched with ACTION_VIEW.
+ */
+export function getCalendarDayUrl(dateStr?: string | null): string {
+  if (dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    const [y, m, d] = dateStr.split('-').map(Number);
+    return `https://calendar.google.com/calendar/r/day/${y}/${m}/${d}`;
+  }
+  return 'https://calendar.google.com/calendar/r';
+}
+
+/**
+ * Resolves the best URL to open a synced CalendarEventItem in the user's
+ * associated calendar app: prefers the exact `htmlLink` from Google Calendar
+ * API v3 and falls back to the day view for that event's date.
+ */
+export function getCalendarEventOpenUrl(
+  event: Pick<CalendarEventItem, 'htmlLink' | 'date'>
+): string {
+  const link = event.htmlLink?.trim();
+  if (link && /^https?:\/\//i.test(link)) {
+    return link;
+  }
+  return getCalendarDayUrl(event.date);
+}
+
 export function mapGoogleEventsToCalendarItems(params: {
   events: GoogleCalendarApiEvent[];
   uid: string;
@@ -177,6 +206,8 @@ export function mapGoogleEventsToCalendarItems(params: {
       excludeFromBandwidth: existing?.excludeFromBandwidth ?? false,
       calendarName: 'Google Calendar',
       isAppManagedTask: false,
+      googleEventId: ev.id,
+      htmlLink: ev.htmlLink ?? existing?.htmlLink ?? null,
     });
   }
   return items;

@@ -18,6 +18,7 @@ import {
   Household,
   MAX_WORKSPACE_MEMBERS,
   Note,
+  RecurrenceEditScope,
   Tag,
   Task,
   TaskList,
@@ -27,6 +28,8 @@ import {
 import { createSeedData, deriveInitials, HouseholdStateSnapshot } from './seedData';
 import { applyMaterialYouTheme } from '../lib/theme';
 import {
+  applyRecurringTaskDelete,
+  applyRecurringTaskUpdate,
   applyTaskUpdate,
   buildAcceptedTaskPatch,
   buildDeclinedTaskPatch,
@@ -99,8 +102,8 @@ export interface AppStoreContextValue {
 
   // Task CRUD & assignment actions
   createTask: (input: Partial<Task> & { title: string }) => Task;
-  updateTask: (taskId: string, patch: Partial<Task>) => void;
-  deleteTask: (taskId: string) => void;
+  updateTask: (taskId: string, patch: Partial<Task>, scope?: RecurrenceEditScope) => void;
+  deleteTask: (taskId: string, scope?: RecurrenceEditScope) => void;
   toggleTaskComplete: (taskId: string) => void;
   clearCompletedToday: (taskIds: string[]) => void;
   pushTaskToTomorrow: (taskId: string) => void;
@@ -563,6 +566,9 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         bandwidthOverridePct: input.bandwidthOverridePct ?? null,
         actualBandwidthPct: null,
         recurrence: input.recurrence ?? null,
+        recurrenceSeriesId: input.recurrence
+          ? input.recurrenceSeriesId || makeId('series')
+          : input.recurrenceSeriesId ?? null,
         reminders: input.reminders || [],
         googleCalendarEventId: null,
         gmailSource: input.gmailSource ?? null,
@@ -585,14 +591,58 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   );
 
   const updateTask = useCallback(
-    (taskId: string, patch: Partial<Task>) => {
+    (taskId: string, patch: Partial<Task>, scope?: RecurrenceEditScope) => {
       const now = new Date().toISOString();
-      const existing = snapshotRef.current.tasks.find((t) => t.id === taskId);
+      const allTasks = snapshotRef.current.tasks;
+      const existing = allTasks.find((t) => t.id === taskId);
       if (!existing) return;
+
+      if (scope) {
+        const { updatedTasks, createdTasks, reassignedToOther, nextAssignee, targetTitle } =
+          applyRecurringTaskUpdate(
+            allTasks,
+            taskId,
+            patch,
+            scope,
+            currentUser.uid,
+            getTodayString(),
+            now,
+            () => makeId('task'),
+            () => makeId('series')
+          );
+
+        const updatedById = new Map(updatedTasks.map((t) => [t.id, t]));
+        setSnapshot((prev) => ({
+          ...prev,
+          tasks: [...createdTasks, ...prev.tasks.map((t) => updatedById.get(t.id) ?? t)],
+        }));
+
+        updatedTasks.forEach((t) => syncDoc('tasks', t.id, t));
+        createdTasks.forEach((t) => syncDoc('tasks', t.id, t));
+
+        if (reassignedToOther) {
+          const target = snapshotRef.current.users[nextAssignee];
+          pushToast(`Assigned "${targetTitle}" to ${target?.displayName || 'member'}`);
+        } else if (scope === 'this' && createdTasks.length > 0 && createdTasks[0].scheduledDate) {
+          pushToast(
+            `Updated this occurrence — next repeat scheduled for ${createdTasks[0].scheduledDate}`
+          );
+        } else if (scope === 'all' && updatedTasks.length > 1) {
+          pushToast(`Updated all ${updatedTasks.length} instances of "${targetTitle}"`);
+        } else if (scope === 'following' && updatedTasks.length > 1) {
+          pushToast(`Updated this and ${updatedTasks.length - 1} following occurrences`);
+        }
+        return;
+      }
+
+      const effectivePatch: Partial<Task> =
+        !existing.recurrence && patch.recurrence && !existing.recurrenceSeriesId && !patch.recurrenceSeriesId
+          ? { ...patch, recurrenceSeriesId: makeId('series') }
+          : patch;
 
       const { updated, reassignedToOther, nextAssignee } = applyTaskUpdate(
         existing,
-        patch,
+        effectivePatch,
         currentUser.uid,
         now
       );
@@ -714,18 +764,82 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   );
 
   const deleteTask = useCallback(
-    (taskId: string) => {
-      const existing = snapshotRef.current.tasks.find((t) => t.id === taskId);
+    (taskId: string, scope?: RecurrenceEditScope) => {
+      const allTasks = snapshotRef.current.tasks;
+      const existing = allTasks.find((t) => t.id === taskId);
+      if (!existing) return;
+
+      if (scope) {
+        const now = new Date().toISOString();
+        const { deletedTasks, updatedTasks, createdTasks } = applyRecurringTaskDelete(
+          allTasks,
+          taskId,
+          scope,
+          currentUser.uid,
+          getTodayString(),
+          now,
+          () => makeId('task'),
+          () => makeId('series')
+        );
+
+        const deletedIds = new Set(deletedTasks.map((t) => t.id));
+        const updatedById = new Map(updatedTasks.map((t) => [t.id, t]));
+        const previousById = new Map(
+          updatedTasks
+            .map((u) => allTasks.find((orig) => orig.id === u.id))
+            .filter((t): t is Task => Boolean(t))
+            .map((t) => [t.id, t])
+        );
+        const createdIds = new Set(createdTasks.map((t) => t.id));
+
+        setSnapshot((prev) => ({
+          ...prev,
+          tasks: [
+            ...createdTasks,
+            ...prev.tasks
+              .filter((t) => !deletedIds.has(t.id))
+              .map((t) => updatedById.get(t.id) ?? t),
+          ],
+        }));
+
+        deletedTasks.forEach((t) => removeDoc('tasks', t.id));
+        updatedTasks.forEach((t) => syncDoc('tasks', t.id, t));
+        createdTasks.forEach((t) => syncDoc('tasks', t.id, t));
+
+        const toastMessage =
+          scope === 'this' && createdTasks.length > 0 && createdTasks[0].scheduledDate
+            ? `Skipped "${existing.title}" — next repeat on ${createdTasks[0].scheduledDate}`
+            : scope === 'all' && deletedTasks.length > 1
+            ? `Deleted all ${deletedTasks.length} instances of "${existing.title}"`
+            : scope === 'following'
+            ? `Deleted "${existing.title}" and all following occurrences`
+            : `Deleted "${existing.title}"`;
+
+        pushToast(toastMessage, 'Undo', () => {
+          setSnapshot((prev) => ({
+            ...prev,
+            tasks: [
+              ...deletedTasks,
+              ...prev.tasks
+                .filter((t) => !createdIds.has(t.id))
+                .map((t) => previousById.get(t.id) ?? t),
+            ],
+          }));
+          createdTasks.forEach((t) => removeDoc('tasks', t.id));
+          deletedTasks.forEach((t) => syncDoc('tasks', t.id, t));
+          previousById.forEach((t) => syncDoc('tasks', t.id, t));
+        });
+        return;
+      }
+
       setSnapshot((prev) => ({ ...prev, tasks: prev.tasks.filter((t) => t.id !== taskId) }));
       removeDoc('tasks', taskId);
-      if (existing) {
-        pushToast(`Deleted "${existing.title}"`, 'Undo', () => {
-          setSnapshot((prev) => ({ ...prev, tasks: [existing, ...prev.tasks] }));
-          syncDoc('tasks', existing.id, existing);
-        });
-      }
+      pushToast(`Deleted "${existing.title}"`, 'Undo', () => {
+        setSnapshot((prev) => ({ ...prev, tasks: [existing, ...prev.tasks] }));
+        syncDoc('tasks', existing.id, existing);
+      });
     },
-    [removeDoc, pushToast, syncDoc]
+    [currentUser.uid, removeDoc, pushToast, syncDoc]
   );
 
   const toggleTaskComplete = useCallback(

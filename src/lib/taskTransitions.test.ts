@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { Task } from '../types/models';
 import {
+  applyRecurringTaskDelete,
+  applyRecurringTaskUpdate,
   applyTaskUpdate,
   buildAcceptedTaskPatch,
   buildDeclinedTaskPatch,
   completeOrReopenTask,
+  isSameRecurrenceSeries,
 } from './taskTransitions';
 
 function makeSampleTask(overrides: Partial<Task> = {}): Task {
@@ -141,5 +144,278 @@ describe('taskTransitions', () => {
       clearedFromTodayAt: null,
       actualBandwidthPct: null,
     });
+  });
+
+  it('links completed and spawned recurring occurrences with a shared recurrenceSeriesId', () => {
+    const legacyRecurring = makeSampleTask({
+      id: 'task-legacy',
+      assigneeId: 'user-eli',
+      assignmentStatus: 'accepted',
+      recurrence: { mode: 'fixed', interval: 1, unit: 'days' },
+      recurrenceSeriesId: null,
+    });
+    const res = completeOrReopenTask(
+      legacyRecurring,
+      '2026-11-30',
+      '2026-11-30T14:00:00.000Z',
+      () => 'task-next'
+    );
+    expect(res.completedTask?.recurrenceSeriesId).toBe('task-legacy');
+    expect(res.nextRecurringTask?.recurrenceSeriesId).toBe('task-legacy');
+  });
+
+  it('edits only this recurring occurrence and spawns next repeat from original template', () => {
+    const dailyRule = { mode: 'fixed' as const, interval: 1, unit: 'days' as const };
+    const pastDone = makeSampleTask({
+      id: 't-past',
+      ownerId: 'user-eli',
+      assigneeId: 'user-michal',
+      assignmentStatus: 'accepted',
+      title: 'Take vitamins',
+      status: 'done',
+      scheduledDate: '2026-11-29',
+      completedAt: '2026-11-29T09:00:00.000Z',
+      actualBandwidthPct: 5,
+      recurrence: dailyRule,
+      recurrenceSeriesId: 'series-1',
+    });
+    const current = makeSampleTask({
+      id: 't-today',
+      ownerId: 'user-eli',
+      assigneeId: 'user-michal',
+      assignmentStatus: 'accepted',
+      title: 'Take vitamins',
+      status: 'todo',
+      scheduledDate: '2026-11-30',
+      recurrence: dailyRule,
+      recurrenceSeriesId: 'series-1',
+    });
+
+    const res = applyRecurringTaskUpdate(
+      [pastDone, current],
+      't-today',
+      { title: 'Take vitamins + B12', scheduledTime: '16:00', recurrence: dailyRule },
+      'this',
+      'user-michal',
+      '2026-11-30',
+      '2026-11-30T10:00:00.000Z',
+      () => 't-tomorrow',
+      () => 'series-new'
+    );
+
+    expect(res.updatedTasks).toHaveLength(1);
+    expect(res.updatedTasks[0].title).toBe('Take vitamins + B12');
+    expect(res.updatedTasks[0].recurrence).toBeNull();
+    expect(res.updatedTasks[0].recurrenceSeriesId).toBeNull();
+
+    expect(res.createdTasks).toHaveLength(1);
+    expect(res.createdTasks[0].id).toBe('t-tomorrow');
+    expect(res.createdTasks[0].ownerId).toBe('user-michal');
+    expect(res.createdTasks[0].title).toBe('Take vitamins');
+    expect(res.createdTasks[0].scheduledDate).toBe('2026-12-01');
+    expect(res.createdTasks[0].recurrence).toEqual(dailyRule);
+    expect(res.createdTasks[0].recurrenceSeriesId).toBe('series-1');
+  });
+
+  it('edits this and all following occurrences without modifying past completed history', () => {
+    const dailyRule = { mode: 'fixed' as const, interval: 1, unit: 'days' as const };
+    const weeklyRule = { mode: 'fixed' as const, interval: 1, unit: 'weeks' as const };
+    const pastDone = makeSampleTask({
+      id: 't-past',
+      title: 'Take vitamins',
+      status: 'done',
+      scheduledDate: '2026-11-29',
+      completedAt: '2026-11-29T09:00:00.000Z',
+      recurrence: dailyRule,
+      recurrenceSeriesId: 'series-1',
+    });
+    const current = makeSampleTask({
+      id: 't-today',
+      title: 'Take vitamins',
+      status: 'todo',
+      scheduledDate: '2026-11-30',
+      recurrence: dailyRule,
+      recurrenceSeriesId: 'series-1',
+    });
+    const future = makeSampleTask({
+      id: 't-future',
+      title: 'Take vitamins',
+      status: 'todo',
+      scheduledDate: '2026-12-01',
+      recurrence: dailyRule,
+      recurrenceSeriesId: 'series-1',
+    });
+
+    const res = applyRecurringTaskUpdate(
+      [pastDone, current, future],
+      't-today',
+      { title: 'Take multivitamin', scheduledDate: '2026-11-30', recurrence: weeklyRule },
+      'following',
+      'user-eli',
+      '2026-11-30',
+      '2026-11-30T10:00:00.000Z',
+      () => 'unused',
+      () => 'series-split'
+    );
+
+    expect(res.createdTasks).toHaveLength(0);
+    expect(res.updatedTasks.map((t) => t.id)).toEqual(['t-today', 't-future']);
+    expect(res.updatedTasks[0].recurrenceSeriesId).toBe('series-split');
+    expect(res.updatedTasks[1].title).toBe('Take multivitamin');
+    expect(res.updatedTasks[1].scheduledDate).toBe('2026-12-01');
+    expect(res.updatedTasks[1].recurrence).toEqual(weeklyRule);
+    expect(res.updatedTasks[1].recurrenceSeriesId).toBe('series-split');
+  });
+
+  it('edits all instances while preserving each peer date, status, and actual bandwidth', () => {
+    const dailyRule = { mode: 'fixed' as const, interval: 1, unit: 'days' as const };
+    const pastDone = makeSampleTask({
+      id: 't-past',
+      title: 'Take vitamins',
+      status: 'done',
+      scheduledDate: '2026-11-29',
+      completedAt: '2026-11-29T09:00:00.000Z',
+      actualBandwidthPct: 8,
+      subtasks: [{ id: 'st-old', title: 'Old step', done: true }],
+      recurrence: dailyRule,
+      recurrenceSeriesId: 'series-1',
+    });
+    const current = makeSampleTask({
+      id: 't-today',
+      title: 'Take vitamins',
+      status: 'todo',
+      scheduledDate: '2026-11-30',
+      recurrence: dailyRule,
+      recurrenceSeriesId: 'series-1',
+    });
+
+    const res = applyRecurringTaskUpdate(
+      [pastDone, current],
+      't-today',
+      {
+        title: 'Take daily vitamins',
+        scheduledDate: '2026-12-02',
+        subtasks: [{ id: 'st-new', title: 'New step', done: false }],
+        recurrence: dailyRule,
+      },
+      'all',
+      'user-eli',
+      '2026-11-30',
+      '2026-11-30T10:00:00.000Z',
+      () => 'unused',
+      () => 'series-1'
+    );
+
+    expect(res.updatedTasks).toHaveLength(2);
+    const updatedPast = res.updatedTasks.find((t) => t.id === 't-past')!;
+    expect(updatedPast.title).toBe('Take daily vitamins');
+    expect(updatedPast.scheduledDate).toBe('2026-11-29');
+    expect(updatedPast.status).toBe('done');
+    expect(updatedPast.actualBandwidthPct).toBe(8);
+    expect(updatedPast.subtasks).toEqual([{ id: 'st-old', title: 'Old step', done: true }]);
+  });
+
+  it('deletes this occurrence only and spawns next repeat unless a future open peer exists', () => {
+    const dailyRule = { mode: 'fixed' as const, interval: 1, unit: 'days' as const };
+    const current = makeSampleTask({
+      id: 't-today',
+      title: 'Water plants',
+      status: 'todo',
+      scheduledDate: '2026-11-30',
+      recurrence: dailyRule,
+      recurrenceSeriesId: 'series-2',
+    });
+
+    const resSpawn = applyRecurringTaskDelete(
+      [current],
+      't-today',
+      'this',
+      'user-eli',
+      '2026-11-30',
+      '2026-11-30T10:00:00.000Z',
+      () => 't-next',
+      () => 'series-2'
+    );
+    expect(resSpawn.deletedTasks.map((t) => t.id)).toEqual(['t-today']);
+    expect(resSpawn.createdTasks).toHaveLength(1);
+    expect(resSpawn.createdTasks[0].id).toBe('t-next');
+    expect(resSpawn.createdTasks[0].scheduledDate).toBe('2026-12-01');
+
+    const futureOpen = makeSampleTask({
+      id: 't-future',
+      title: 'Water plants',
+      status: 'todo',
+      scheduledDate: '2026-12-01',
+      recurrence: dailyRule,
+      recurrenceSeriesId: 'series-2',
+    });
+    const resNoDup = applyRecurringTaskDelete(
+      [current, futureOpen],
+      't-today',
+      'this',
+      'user-eli',
+      '2026-11-30',
+      '2026-11-30T10:00:00.000Z',
+      () => 't-dup',
+      () => 'series-2'
+    );
+    expect(resNoDup.deletedTasks.map((t) => t.id)).toEqual(['t-today']);
+    expect(resNoDup.createdTasks).toHaveLength(0);
+  });
+
+  it('deletes following or all instances cleanly and matches legacy series without seriesId', () => {
+    const dailyRule = { mode: 'fixed' as const, interval: 1, unit: 'days' as const };
+    const pastDone = makeSampleTask({
+      id: 't-1',
+      title: 'Stretch',
+      status: 'done',
+      scheduledDate: '2026-11-29',
+      recurrence: dailyRule,
+      recurrenceSeriesId: null,
+    });
+    const current = makeSampleTask({
+      id: 't-2',
+      title: 'Stretch',
+      status: 'todo',
+      scheduledDate: '2026-11-30',
+      recurrence: dailyRule,
+      recurrenceSeriesId: null,
+    });
+    const future = makeSampleTask({
+      id: 't-3',
+      title: 'Stretch',
+      status: 'todo',
+      scheduledDate: '2026-12-01',
+      recurrence: dailyRule,
+      recurrenceSeriesId: null,
+    });
+
+    expect(isSameRecurrenceSeries(pastDone, current)).toBe(true);
+
+    const followingRes = applyRecurringTaskDelete(
+      [pastDone, current, future],
+      't-2',
+      'following',
+      'user-eli',
+      '2026-11-30',
+      '2026-11-30T10:00:00.000Z',
+      () => 'unused',
+      () => 'series-x'
+    );
+    expect(followingRes.deletedTasks.map((t) => t.id)).toEqual(['t-2', 't-3']);
+    expect(followingRes.createdTasks).toHaveLength(0);
+
+    const allRes = applyRecurringTaskDelete(
+      [pastDone, current, future],
+      't-2',
+      'all',
+      'user-eli',
+      '2026-11-30',
+      '2026-11-30T10:00:00.000Z',
+      () => 'unused',
+      () => 'series-x'
+    );
+    expect(allRes.deletedTasks.map((t) => t.id)).toEqual(['t-2', 't-1', 't-3']);
+    expect(allRes.createdTasks).toHaveLength(0);
   });
 });
