@@ -509,17 +509,31 @@ export async function startServerGoogleCalendarOAuth(timezone?: string): Promise
 }
 
 export async function syncServerGoogleCalendar(
-  timezone?: string
+  opts?:
+    | string
+    | {
+        timezone?: string;
+        selectedCalendarIds?: string[];
+        taskCalendarId?: string;
+      }
 ): Promise<ServerCalendarSyncResponse> {
   const functions = getFirebaseFunctions();
   if (!functions) {
     throw new Error('Firebase Functions is not configured');
   }
-  const fn = httpsCallable<{ timezone?: string }, ServerCalendarSyncResponse>(
-    functions,
-    'syncGoogleCalendar'
-  );
-  const res = await fn({ timezone: timezone || getBrowserTimeZone() });
+  const payload =
+    typeof opts === 'string'
+      ? { timezone: opts || getBrowserTimeZone() }
+      : {
+          timezone: opts?.timezone || getBrowserTimeZone(),
+          ...(opts?.selectedCalendarIds ? { selectedCalendarIds: opts.selectedCalendarIds } : {}),
+          ...(opts?.taskCalendarId ? { taskCalendarId: opts.taskCalendarId } : {}),
+        };
+  const fn = httpsCallable<
+    { timezone?: string; selectedCalendarIds?: string[]; taskCalendarId?: string },
+    ServerCalendarSyncResponse
+  >(functions, 'syncGoogleCalendar');
+  const res = await fn(payload);
   return res.data;
 }
 

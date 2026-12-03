@@ -1423,10 +1423,22 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       }));
       syncDoc('users', currentUser.uid, updatedProfile);
       if (isLiveFirebase && existingProfile.calendarBackendConnected) {
-        await syncGoogleCalendarNow(false);
+        setCalendarSyncing(true);
+        try {
+          const res = await syncServerGoogleCalendar({
+            timezone: getBrowserTimeZone(),
+            selectedCalendarIds: nextIds,
+          });
+          setLastCalendarSyncAt(res.lastSyncedAt || new Date().toISOString());
+          pushToast(`Saved calendars — synced ${res.externalCount} events`);
+        } catch (err) {
+          pushToast(err instanceof Error ? err.message : 'Failed to sync selected calendars');
+        } finally {
+          setCalendarSyncing(false);
+        }
       }
     },
-    [currentUser, isLiveFirebase, syncDoc, syncGoogleCalendarNow]
+    [currentUser, isLiveFirebase, syncDoc, pushToast]
   );
 
   const updateTaskCalendarId = useCallback(
@@ -1443,10 +1455,22 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       }));
       syncDoc('users', currentUser.uid, updatedProfile);
       if (isLiveFirebase && existingProfile.calendarBackendConnected) {
-        await syncGoogleCalendarNow(true);
+        setCalendarSyncing(true);
+        try {
+          const res = await syncServerGoogleCalendar({
+            timezone: getBrowserTimeZone(),
+            taskCalendarId: nextCalId,
+          });
+          setLastCalendarSyncAt(res.lastSyncedAt || new Date().toISOString());
+          pushToast(`Saved task calendar — synced ${res.pushedCount} tasks`);
+        } catch (err) {
+          pushToast(err instanceof Error ? err.message : 'Failed to update task calendar');
+        } finally {
+          setCalendarSyncing(false);
+        }
       }
     },
-    [currentUser, isLiveFirebase, syncDoc, syncGoogleCalendarNow]
+    [currentUser, isLiveFirebase, syncDoc, pushToast]
   );
 
   const startupCalendarSyncAttemptedUidRef = useRef<string | null>(null);

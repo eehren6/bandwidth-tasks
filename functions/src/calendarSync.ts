@@ -479,7 +479,11 @@ export async function syncUserGoogleCalendar(
   uid: string,
   clientId: string,
   clientSecret: string,
-  overrideTimezone?: string
+  overrideTimezone?: string,
+  overrides?: {
+    selectedCalendarIds?: string[];
+    taskCalendarId?: string;
+  }
 ): Promise<{
   externalCount: number;
   pushedCount: number;
@@ -505,9 +509,11 @@ export async function syncUserGoogleCalendar(
 
   const availableCalendars = await fetchUserCalendarList(accessToken);
   const rawSelected: string[] =
-    Array.isArray(user.selectedCalendarIds) && user.selectedCalendarIds.length > 0
-      ? user.selectedCalendarIds
-      : ['primary'];
+    Array.isArray(overrides?.selectedCalendarIds) && overrides!.selectedCalendarIds!.length > 0
+      ? overrides!.selectedCalendarIds!
+      : Array.isArray(user.selectedCalendarIds) && user.selectedCalendarIds.length > 0
+        ? user.selectedCalendarIds
+        : ['primary'];
   // Ensure every selected calendar still exists in availableCalendars (or is 'primary')
   const availableMap = new Map(availableCalendars.map((c) => [c.id, c]));
   const selectedIds = Array.from(
@@ -516,7 +522,7 @@ export async function syncUserGoogleCalendar(
   if (selectedIds.length === 0) {
     selectedIds.push('primary');
   }
-  const rawTaskCalId = getUserTaskCalendarId(user);
+  const rawTaskCalId = overrides?.taskCalendarId?.trim() || getUserTaskCalendarId(user);
   const taskCalendarId =
     rawTaskCalId === 'primary' || availableMap.has(rawTaskCalId) ? rawTaskCalId : 'primary';
 
@@ -1010,8 +1016,16 @@ export const syncGoogleCalendar = onCall(
     }
 
     const tz = typeof request.data?.timezone === 'string' ? request.data.timezone.trim() : undefined;
+    const selectedCalendarIds = Array.isArray(request.data?.selectedCalendarIds)
+      ? (request.data.selectedCalendarIds as unknown[]).map(String).filter(Boolean)
+      : undefined;
+    const taskCalendarId =
+      typeof request.data?.taskCalendarId === 'string' ? request.data.taskCalendarId.trim() : undefined;
     try {
-      const result = await syncUserGoogleCalendar(request.auth.uid, clientId, clientSecret, tz);
+      const result = await syncUserGoogleCalendar(request.auth.uid, clientId, clientSecret, tz, {
+        selectedCalendarIds,
+        taskCalendarId,
+      });
       return { ok: true, ...result };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Calendar sync failed';

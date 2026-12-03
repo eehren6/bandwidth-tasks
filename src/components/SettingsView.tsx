@@ -1164,13 +1164,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
               currentUser.availableCalendars.length > 0 ? (
                 <>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    <div>
-                      <div style={{ fontWeight: 600, fontSize: 13.5 }}>
-                        Calendars to Import into Bandwidth
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontWeight: 600, fontSize: 13.5 }}>
+                          Calendars to Import into Bandwidth
+                        </div>
+                        <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+                          Tap a calendar to toggle it (auto-saves &amp; syncs immediately). Imported events appear in{' '}
+                          <strong>Today → Google Calendar Events Today</strong>.
+                        </div>
                       </div>
-                      <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
-                        Pick which Google Calendars (e.g. Main, Shared Family) count toward your daily load.
-                      </div>
+                      {calendarSyncing && (
+                        <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--md-primary)' }}>
+                          Saving &amp; syncing…
+                        </span>
+                      )}
                     </div>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                       {currentUser.availableCalendars.map((cal) => {
@@ -1205,6 +1221,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
                               padding: '6px 10px',
                             }}
                           >
+                            {isSelected && <Icon name="check" size={14} />}
                             <span
                               style={{
                                 width: 10,
