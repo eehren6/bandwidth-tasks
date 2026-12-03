@@ -27,6 +27,13 @@ if (isNativeAndroid() && typeof navigator !== 'undefined' && 'serviceWorker' in 
     .catch(() => {
       // Ignore SW cleanup errors
     });
+} else if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  let refreshing = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (refreshing) return;
+    refreshing = true;
+    window.location.reload();
+  });
 }
 
 ReactDOM.createRoot(document.getElementById('root')!).render(

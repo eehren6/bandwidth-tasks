@@ -40,6 +40,7 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
     calendarEvents,
     calendarConnected,
     calendarSyncing,
+    connectGoogleCalendar,
     syncGoogleCalendarNow,
     moveTaskToDate,
     clearCompletedToday,
@@ -164,7 +165,13 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
                   type="button"
                   className="btn btn-outlined btn-sm"
                   disabled={calendarSyncing}
-                  onClick={() => void syncGoogleCalendarNow(true)}
+                  onClick={() =>
+                    void (
+                      currentUser.calendarBackendConnected
+                        ? syncGoogleCalendarNow(true)
+                        : connectGoogleCalendar()
+                    )
+                  }
                   title="Sync Google Calendar events and scheduled tasks"
                 >
                   <Icon name="sync" size={15} />

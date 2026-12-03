@@ -816,6 +816,7 @@ export const startGoogleCalendarOAuth = onCall(
 
 function renderOAuthResultHtml(title: string, message: string, success: boolean): string {
   const accent = success ? '#1a73e8' : '#b3261e';
+  const appUrl = `https://${process.env.GCLOUD_PROJECT || 'bandwidth-tasks-app'}.web.app/`;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -834,15 +835,17 @@ function renderOAuthResultHtml(title: string, message: string, success: boolean)
   <div class="card">
     <h1>${title}</h1>
     <p>${message}</p>
-    <button class="btn" onclick="window.close()">Close Window</button>
+    <a class="btn" href="${appUrl}" onclick="if (window.opener) { window.close(); return false; }">Return to Bandwidth</a>
   </div>
   <script>
     try {
       if (window.opener) {
         window.opener.postMessage({ type: 'BANDWIDTH_GCAL_OAUTH_DONE', success: ${success ? 'true' : 'false'} }, '*');
+        ${success ? 'setTimeout(function() { try { window.close(); } catch (e) {} }, 1200);' : ''}
+      } else if (${success ? 'true' : 'false'}) {
+        setTimeout(function() { window.location.replace(${JSON.stringify(appUrl)}); }, 1500);
       }
     } catch (e) {}
-    ${success ? 'setTimeout(function() { try { window.close(); } catch (e) {} }, 1200);' : ''}
   </script>
 </body>
 </html>`;
