@@ -74,12 +74,20 @@ export const MorningBriefingDialog: React.FC<MorningBriefingDialogProps> = ({
       <div className="dialog-body">
         {/* Yesterday's Performance */}
         <div className="m3-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              flexWrap: 'wrap',
+            }}
+          >
             <div style={{ fontWeight: 700, fontSize: 14, display: 'flex', alignItems: 'center', gap: 6 }}>
               <Icon name="insights" size={18} style={{ color: 'var(--md-success)' }} />
               Yesterday&apos;s Performance
             </div>
-            <span className="bw-pill" style={{ fontSize: 12 }}>
+            <span className="bw-pill" style={{ fontSize: 12, maxWidth: '100%' }}>
               {briefing.yesterday.completedPct}% / {briefing.yesterday.capacityPct}% {metric.singular}
             </span>
           </div>

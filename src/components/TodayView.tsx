@@ -125,11 +125,22 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
               Move all to Today
             </button>
           </div>
-          <div className="task-list-stack">
-            {overdueTasks.map((task) => (
-              <TaskCard key={task.id} task={task} onEdit={onEditTask} highlightOverdue />
-            ))}
-          </div>
+          {groupByList ? (
+            <CollapsibleListTaskGroups
+              viewKey="today_overdue"
+              tasks={overdueTasks}
+              lists={visibleLists}
+              onEditTask={onEditTask}
+              showDateBadge
+              todayStr={today}
+            />
+          ) : (
+            <div className="task-list-stack">
+              {overdueTasks.map((task) => (
+                <TaskCard key={task.id} task={task} onEdit={onEditTask} highlightOverdue />
+              ))}
+            </div>
+          )}
         </section>
       )}
 
@@ -275,6 +286,15 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
             Today&apos;s Tasks ({todayTodoTasks.length})
           </h3>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className={`chip ${groupByList ? 'selected' : ''}`}
+              onClick={() => updateDashboardSettings({ groupTasksByList: !groupByList })}
+              title="Toggle grouping tasks by List"
+            >
+              <Icon name="view_agenda" size={14} />
+              By List
+            </button>
             <select
               className="m3-select"
               aria-label="Sort Today's tasks"

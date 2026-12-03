@@ -111,6 +111,16 @@ export const AllTasksView: React.FC<AllTasksViewProps> = ({ onEditTask, onOpenNe
             />
           </div>
 
+          <button
+            type="button"
+            className={`chip ${groupByList ? 'selected' : ''}`}
+            onClick={() => updateDashboardSettings({ groupTasksByList: !groupByList })}
+            title="Toggle grouping tasks by List"
+          >
+            <Icon name="view_agenda" size={14} />
+            By List
+          </button>
+
           <select
             className="m3-select"
             aria-label="Sort open tasks"
