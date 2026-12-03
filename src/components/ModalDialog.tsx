@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from './Icon';
 
@@ -40,6 +40,52 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
   const surfaceRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+
+  // Keep modal positioned & sized inside the visible area above the mobile keyboard
+  const [vvBox, setVvBox] = useState<{
+    top: number;
+    height: number;
+    keyboardOpen: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.visualViewport) return;
+    const vv = window.visualViewport;
+
+    const scrollActiveFieldIntoView = () => {
+      const surface = surfaceRef.current;
+      const active = document.activeElement as HTMLElement | null;
+      if (!surface || !active || !surface.contains(active)) return;
+      const tag = active.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+        window.setTimeout(() => {
+          active.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        }, 60);
+      }
+    };
+
+    const syncViewport = () => {
+      const keyboardOpen = window.innerHeight - vv.height > 120;
+      setVvBox({
+        top: Math.max(0, Math.round(vv.offsetTop)),
+        height: Math.round(vv.height),
+        keyboardOpen,
+      });
+      if (keyboardOpen) {
+        scrollActiveFieldIntoView();
+      }
+    };
+
+    syncViewport();
+    vv.addEventListener('resize', syncViewport);
+    vv.addEventListener('scroll', syncViewport);
+    window.addEventListener('focusin', scrollActiveFieldIntoView);
+    return () => {
+      vv.removeEventListener('resize', syncViewport);
+      vv.removeEventListener('scroll', syncViewport);
+      window.removeEventListener('focusin', scrollActiveFieldIntoView);
+    };
+  }, []);
 
   useEffect(() => {
     const modalId = Symbol(ariaLabel);
@@ -122,6 +168,24 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
     };
   }, [ariaLabel]);
 
+  const computedSurfaceStyle: React.CSSProperties = {
+    ...(vvBox ? { maxHeight: '100%' } : {}),
+    ...surfaceStyle,
+  };
+
+  const computedBackdropStyle: React.CSSProperties = {
+    ...(vvBox
+      ? {
+          top: `${vvBox.top}px`,
+          height: `${vvBox.height}px`,
+          bottom: 'auto',
+          alignItems: vvBox.keyboardOpen ? 'flex-start' : 'center',
+          paddingTop: vvBox.keyboardOpen ? 'max(10px, env(safe-area-inset-top, 10px))' : undefined,
+        }
+      : {}),
+    ...backdropStyle,
+  };
+
   const content =
     as === 'form' ? (
       <form
@@ -133,7 +197,7 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
         aria-label={ariaLabel}
         tabIndex={-1}
         className={surfaceClassName}
-        style={surfaceStyle}
+        style={computedSurfaceStyle}
         onClick={(e) => e.stopPropagation()}
         onSubmit={onSubmit}
         onPaste={onPaste}
@@ -150,7 +214,7 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
         aria-label={ariaLabel}
         tabIndex={-1}
         className={surfaceClassName}
-        style={surfaceStyle}
+        style={computedSurfaceStyle}
         onClick={(e) => e.stopPropagation()}
         onPaste={onPaste}
       >
@@ -161,7 +225,7 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
   const backdrop = (
     <div
       className="dialog-backdrop"
-      style={backdropStyle}
+      style={computedBackdropStyle}
       onClick={(e) => {
         e.stopPropagation();
         onCloseRef.current();

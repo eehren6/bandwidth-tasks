@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
-import { ActiveNavView, ComplexityLevel, Note, NoteAttachment, Task } from './types/models';
+import { ActiveNavView, ComplexityLevel, Note, NoteAttachment, Task, TaskPriority } from './types/models';
 import { AppStoreProvider, useAppStore } from './data/store';
 import { AppShell } from './components/AppShell';
 import { TodayView } from './components/TodayView';
@@ -77,6 +77,7 @@ interface EditorState {
     attachments?: NoteAttachment[];
     durationMinutes?: number | null;
     complexity?: ComplexityLevel | null;
+    priority?: TaskPriority;
     assigneeId?: string;
     assigneeIds?: string[];
     listId?: string;

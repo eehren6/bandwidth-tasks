@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useAppStore } from '../data/store';
 import { calculateDefaultBandwidth, COMPLEXITY_META } from '../lib/bandwidth';
-import { ComplexityLevel } from '../types/models';
+import { PRIORITY_META, PRIORITY_ORDER } from '../lib/taskSorting';
+import { ComplexityLevel, TaskPriority } from '../types/models';
 import { getTodayString } from '../lib/dateUtils';
 import { ParsedTokenKind, parseNaturalTaskInput } from '../lib/naturalLanguage';
 import { MemberPickerChips } from './MemberPickerChips';
@@ -14,6 +15,7 @@ interface QuickAddBarProps {
     title: string;
     durationMinutes: number | null;
     complexity: ComplexityLevel | null;
+    priority?: TaskPriority;
     assigneeId: string;
     assigneeIds?: string[];
     listId?: string;
@@ -34,6 +36,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
   const [expanded, setExpanded] = useState(false);
   const [manualDuration, setManualDuration] = useState<number | null>(null);
   const [manualComplexity, setManualComplexity] = useState<ComplexityLevel | null>(null);
+  const [manualPriority, setManualPriority] = useState<TaskPriority | null>(null);
   const [manualAssigneeIds, setManualAssigneeIds] = useState<string[] | null>(null);
   const [ignoredKinds, setIgnoredKinds] = useState<Set<ParsedTokenKind>>(new Set());
 
@@ -54,6 +57,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
 
   const effectiveDuration = manualDuration ?? parsed.durationMinutes;
   const effectiveComplexity = manualComplexity ?? parsed.complexity;
+  const effectivePriority: TaskPriority = manualPriority ?? parsed.priority ?? 'none';
   const effectiveAssignees =
     manualAssigneeIds && manualAssigneeIds.length > 0
       ? manualAssigneeIds
@@ -72,6 +76,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
     setRawText('');
     setManualDuration(null);
     setManualComplexity(null);
+    setManualPriority(null);
     setManualAssigneeIds(null);
     setIgnoredKinds(new Set());
     setExpanded(false);
@@ -86,7 +91,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
         title: parsed.cleanTitle || rawText.trim(),
         durationMinutes: effectiveDuration,
         complexity: effectiveComplexity,
-        priority: parsed.priority ?? 'none',
+        priority: effectivePriority,
         bandwidthOverridePct: parsed.bandwidthOverridePct,
         assigneeId: targetUid,
         sharedAssigneeIds: sharedMeta,
@@ -108,7 +113,13 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
           className="quick-add-input"
           placeholder="Add a task… (e.g. Clean kitchen tomorrow 2pm 1h high)"
           value={rawText}
-          onFocus={() => setExpanded(true)}
+          onFocus={(e) => {
+            setExpanded(true);
+            const el = e.currentTarget;
+            window.setTimeout(() => {
+              el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            }, 260);
+          }}
           onChange={(e) => {
             setRawText(e.target.value);
             if (!e.target.value.trim()) setIgnoredKinds(new Set());
@@ -237,6 +248,30 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
             </button>
           ))}
 
+          <span style={{ width: 1, height: 18, background: 'var(--md-outline-variant)', margin: '0 2px' }} />
+
+          <select
+            className="m3-select"
+            aria-label="Priority"
+            value={effectivePriority}
+            onChange={(e) => setManualPriority(e.target.value as TaskPriority)}
+            style={{
+              width: 'auto',
+              padding: '4px 8px',
+              fontSize: 12,
+              borderRadius: 9999,
+              ...(effectivePriority !== 'none'
+                ? { color: PRIORITY_META[effectivePriority].color, fontWeight: 700 }
+                : {}),
+            }}
+          >
+            {PRIORITY_ORDER.map((lvl) => (
+              <option key={lvl} value={lvl}>
+                Priority: {PRIORITY_META[lvl].label}
+              </option>
+            ))}
+          </select>
+
           {allMembers.length > 1 && (
             <>
               <span style={{ width: 1, height: 18, background: 'var(--md-outline-variant)', margin: '0 2px' }} />
@@ -259,6 +294,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
                 title: parsed.cleanTitle || rawText,
                 durationMinutes: effectiveDuration,
                 complexity: effectiveComplexity,
+                priority: effectivePriority,
                 assigneeId: effectiveAssignees[0],
                 assigneeIds: effectiveAssignees,
                 listId: defaultListId,

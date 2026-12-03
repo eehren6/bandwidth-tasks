@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ComplexityLevel, ListSortMode, Task } from '../types/models';
+import { ComplexityLevel, ListSortMode, Task, TaskPriority } from '../types/models';
 import { useAppStore } from '../data/store';
 import {
   COMPLEXITY_META,
@@ -23,6 +23,7 @@ interface TodayViewProps {
     title?: string;
     durationMinutes?: number | null;
     complexity?: ComplexityLevel | null;
+    priority?: TaskPriority;
     assigneeId?: string;
     listId?: string;
     scheduledDate?: string | null;

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ComplexityLevel, ListSortMode, Task } from '../types/models';
+import { ComplexityLevel, ListSortMode, Task, TaskPriority } from '../types/models';
 import { useAppStore } from '../data/store';
 import { isActionableTask } from '../lib/bandwidth';
 import { sortTasks, SORT_MODE_OPTIONS } from '../lib/taskSorting';
@@ -16,6 +16,7 @@ interface AllTasksViewProps {
     title?: string;
     durationMinutes?: number | null;
     complexity?: ComplexityLevel | null;
+    priority?: TaskPriority;
     assigneeId?: string;
     listId?: string;
     scheduledDate?: string | null;

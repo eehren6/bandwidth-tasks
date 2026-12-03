@@ -5,6 +5,7 @@ import {
   ListSortMode,
   Task,
   TaskList,
+  TaskPriority,
 } from '../types/models';
 import { useAppStore } from '../data/store';
 import { COMPLEXITY_META } from '../lib/bandwidth';
@@ -21,6 +22,7 @@ interface ListViewProps {
     title?: string;
     durationMinutes?: number | null;
     complexity?: ComplexityLevel | null;
+    priority?: TaskPriority;
     assigneeId?: string;
     listId?: string;
     scheduledDate?: string | null;

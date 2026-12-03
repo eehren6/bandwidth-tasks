@@ -32,6 +32,7 @@ interface TaskEditorDialogProps {
     attachments?: NoteAttachment[];
     durationMinutes?: number | null;
     complexity?: ComplexityLevel | null;
+    priority?: TaskPriority;
     assigneeId?: string;
     assigneeIds?: string[];
     listId?: string;
@@ -113,7 +114,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
     existingTask?.complexity ?? prefill?.complexity ?? null
   );
   const [priority, setPriority] = useState<TaskPriority>(
-    existingTask ? getTaskPriority(existingTask) : 'none'
+    existingTask ? getTaskPriority(existingTask) : prefill?.priority ?? 'none'
   );
   const [bandwidthOverride, setBandwidthOverride] = useState<number | null>(
     existingTask?.bandwidthOverridePct ?? null
@@ -595,41 +596,6 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
               </div>
             </div>
 
-            {/* Priority (4-level) */}
-            <div className="field-group">
-              <label className="field-label">Priority</label>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                {PRIORITY_ORDER.map((lvl) => {
-                  const meta = PRIORITY_META[lvl];
-                  const active = priority === lvl;
-                  return (
-                    <button
-                      key={lvl}
-                      type="button"
-                      className={`chip ${active ? 'selected' : ''}`}
-                      style={{
-                        justifyContent: 'center',
-                        padding: '7px 10px',
-                        flex: '1 1 auto',
-                        ...(active && lvl !== 'none'
-                          ? { background: meta.bg, color: meta.color, borderColor: meta.color }
-                          : {}),
-                      }}
-                      onClick={() => setPriority(lvl)}
-                    >
-                      <Icon
-                        name="flag"
-                        size={15}
-                        filled={lvl !== 'none'}
-                        style={lvl !== 'none' ? { color: meta.color } : undefined}
-                      />
-                      {meta.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
             {/* Complexity */}
             <div className="field-group">
               <label className="field-label">Complexity / Energy Load</label>
@@ -648,6 +614,28 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
                   </button>
                 ))}
               </div>
+            </div>
+
+            {/* Priority (4-level dropdown) */}
+            <div className="field-group">
+              <label className="field-label">Priority</label>
+              <select
+                className="m3-select"
+                aria-label="Priority"
+                value={priority}
+                onChange={(e) => setPriority(e.target.value as TaskPriority)}
+                style={
+                  priority !== 'none'
+                    ? { color: PRIORITY_META[priority].color, fontWeight: 600 }
+                    : undefined
+                }
+              >
+                {PRIORITY_ORDER.map((lvl) => (
+                  <option key={lvl} value={lvl}>
+                    {PRIORITY_META[lvl].label}
+                  </option>
+                ))}
+              </select>
             </div>
 
             {/* Manual Override Slider */}
