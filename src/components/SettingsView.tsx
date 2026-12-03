@@ -1,8 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ComplexityLevel, MAX_WORKSPACE_MEMBERS } from '../types/models';
+import {
+  ComplexityLevel,
+  ListSortMode,
+  MAX_WORKSPACE_MEMBERS,
+  MorningBriefingMode,
+} from '../types/models';
 import { useAppStore } from '../data/store';
 import { MATERIAL_YOU_PRESETS } from '../lib/theme';
 import { COMPLEXITY_META } from '../lib/bandwidth';
+import { SORT_MODE_OPTIONS } from '../lib/taskSorting';
+import { getLocalTimezone } from '../lib/morningBriefing';
 import { parseTickTickCsv } from '../lib/ticktickImport';
 import {
   downloadAndInstallAndroidUpdate,
@@ -21,7 +28,11 @@ import { Icon } from './Icon';
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const AVATAR_COLORS = ['#1a73e8', '#006a6a', '#6750a4', '#b3472a', '#1e6e3e', '#9c3b65', '#8d6000'];
 
-export const SettingsView: React.FC = () => {
+interface SettingsViewProps {
+  onPreviewMorningBriefing?: () => void;
+}
+
+export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBriefing }) => {
   const {
     mode,
     firebaseReady,
@@ -32,6 +43,7 @@ export const SettingsView: React.FC = () => {
     updateThemeSettings,
     updateDashboardSettings,
     updateBandwidthSettings,
+    updateMorningBriefingSettings,
     addDemoMember,
     removeDemoMember,
     importTickTickBackup,
@@ -489,6 +501,11 @@ export const SettingsView: React.FC = () => {
               'Auto-open Keyboard on New Task',
               'Automatically focus the title field and bring up the keyboard when creating a new task',
             ],
+            [
+              'groupTasksByList',
+              'Group Tasks by List (Collapsible)',
+              'Organize open tasks under collapsible List headers on Today and All Open Tasks',
+            ],
           ] as const
         ).map(([key, title, desc]) => {
           const isOn = Boolean(currentUser.dashboard[key]);
@@ -521,6 +538,140 @@ export const SettingsView: React.FC = () => {
             </div>
           );
         })}
+
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            paddingTop: 6,
+            flexWrap: 'wrap',
+          }}
+        >
+          <div>
+            <div style={{ fontWeight: 600, fontSize: 13.5 }}>Default Task Sort</div>
+            <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+              Default ordering for open tasks in Today and All Open Tasks
+            </div>
+          </div>
+          <select
+            className="m3-select"
+            aria-label="Default Task Sort"
+            value={currentUser.dashboard.defaultTaskSort ?? 'time_asc'}
+            onChange={(e) =>
+              updateDashboardSettings({ defaultTaskSort: e.target.value as ListSortMode })
+            }
+            style={{ width: 'auto', minWidth: 180, fontSize: 13 }}
+          >
+            {SORT_MODE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      </section>
+
+      {/* 4b. Daily Morning Briefing */}
+      <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Icon name="wb_sunny" size={22} style={{ color: 'var(--md-primary)' }} />
+            <div>
+              <h2 style={{ fontSize: 18 }}>Daily Morning Briefing</h2>
+              <div style={{ fontSize: 12.5, color: 'var(--md-on-surface-variant)' }}>
+                Once-a-day recap of yesterday&apos;s performance and your upcoming tasks
+              </div>
+            </div>
+          </div>
+          {onPreviewMorningBriefing && (
+            <button
+              type="button"
+              className="btn btn-tonal btn-sm"
+              onClick={onPreviewMorningBriefing}
+            >
+              <Icon name="preview" size={16} />
+              Preview Briefing
+            </button>
+          )}
+        </div>
+
+        <div className="field-group">
+          <label className="field-label">Delivery Mode</label>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+            {(
+              [
+                ['in_app_banner', 'In-App + Headline Banner', 'notifications_active'],
+                ['email', 'Email Digest', 'mail'],
+                ['both', 'In-App + Banner & Email', 'mark_email_unread'],
+                ['off', 'Disabled', 'notifications_off'],
+              ] as Array<[MorningBriefingMode, string, string]>
+            ).map(([modeVal, label, icon]) => {
+              const active = (currentUser.morningBriefing?.mode ?? 'in_app_banner') === modeVal;
+              return (
+                <button
+                  key={modeVal}
+                  type="button"
+                  className={`chip ${active ? 'selected' : ''}`}
+                  onClick={() =>
+                    updateMorningBriefingSettings({
+                      mode: modeVal,
+                      timezone: getLocalTimezone(),
+                    })
+                  }
+                >
+                  <Icon name={icon} size={15} />
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {(currentUser.morningBriefing?.mode ?? 'in_app_banner') !== 'off' && (
+          <div className="grid-2">
+            <div className="field-group">
+              <label className="field-label">Briefing Time (Local)</label>
+              <input
+                type="time"
+                className="m3-input"
+                value={currentUser.morningBriefing?.time || '09:00'}
+                onChange={(e) =>
+                  updateMorningBriefingSettings({
+                    time: e.target.value || '09:00',
+                    timezone: getLocalTimezone(),
+                  })
+                }
+              />
+              <div style={{ fontSize: 11.5, color: 'var(--md-on-surface-variant)' }}>
+                Timezone: {currentUser.morningBriefing?.timezone || getLocalTimezone()}
+              </div>
+            </div>
+
+            {((currentUser.morningBriefing?.mode ?? 'in_app_banner') === 'email' ||
+              (currentUser.morningBriefing?.mode ?? 'in_app_banner') === 'both') && (
+              <div className="field-group">
+                <label className="field-label">Email Recipient</label>
+                <input
+                  type="email"
+                  className="m3-input"
+                  placeholder={currentUser.email || 'you@example.com'}
+                  value={currentUser.morningBriefing?.emailTo ?? ''}
+                  onChange={(e) =>
+                    updateMorningBriefingSettings({
+                      emailTo: e.target.value.trim(),
+                      timezone: getLocalTimezone(),
+                    })
+                  }
+                />
+                <div style={{ fontSize: 11.5, color: 'var(--md-on-surface-variant)' }}>
+                  Leave blank to use {currentUser.email || 'your account email'}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
       {/* 5. Personal Bandwidth Engine Configuration */}
@@ -946,6 +1097,40 @@ export const SettingsView: React.FC = () => {
                 </button>
               )}
             </div>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              paddingTop: 8,
+              borderTop: '1px solid var(--md-outline-variant)',
+              opacity: mode === 'demo' || (!calendarConnected && !currentUser.calendarSyncEnabled) ? 0.6 : 1,
+            }}
+          >
+            <div>
+              <div style={{ fontWeight: 600, fontSize: 13.5 }}>Auto-sync on app start</div>
+              <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+                Automatically run Google Calendar sync when opening the app while your session is active
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-label="Auto-sync Google Calendar on app start"
+              aria-checked={Boolean(currentUser.calendarAutoSyncOnStart)}
+              disabled={mode === 'demo' || (!calendarConnected && !currentUser.calendarSyncEnabled)}
+              className={`m3-switch ${currentUser.calendarAutoSyncOnStart ? 'on' : ''}`}
+              onClick={() =>
+                updateCurrentUserProfile({
+                  calendarAutoSyncOnStart: !currentUser.calendarAutoSyncOnStart,
+                })
+              }
+            >
+              <span className="m3-switch-thumb" />
+            </button>
           </div>
 
           <p style={{ margin: 0, fontSize: 12, color: 'var(--md-on-surface-variant)' }}>

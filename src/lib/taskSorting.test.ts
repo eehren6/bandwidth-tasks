@@ -1,0 +1,78 @@
+import { describe, it, expect } from 'vitest';
+import { Task } from '../types/models';
+import { DEFAULT_BANDWIDTH_SETTINGS } from './bandwidth';
+import { getPriorityRank, sortTasks } from './taskSorting';
+
+function makeTask(overrides: Partial<Task>): Task {
+  return {
+    id: overrides.id || 't1',
+    householdId: 'hh-1',
+    listId: 'list-1',
+    isPrivate: false,
+    ownerId: 'u1',
+    assigneeId: 'u1',
+    title: overrides.title || 'Task',
+    notes: '',
+    tagIds: [],
+    subtasks: [],
+    status: 'todo',
+    scheduledDate: 'scheduledDate' in overrides ? overrides.scheduledDate ?? null : '2026-12-03',
+    scheduledTime: overrides.scheduledTime ?? null,
+    durationMinutes: overrides.durationMinutes ?? 30,
+    complexity: overrides.complexity ?? 'medium',
+    priority: overrides.priority ?? 'none',
+    bandwidthOverridePct: overrides.bandwidthOverridePct ?? null,
+    actualBandwidthPct: null,
+    recurrence: null,
+    reminders: [],
+    googleCalendarEventId: null,
+    gmailSource: null,
+    completedAt: null,
+    createdAt: overrides.createdAt || '2026-12-01T10:00:00.000Z',
+    updatedAt: overrides.updatedAt || '2026-12-01T10:00:00.000Z',
+  };
+}
+
+describe('taskSorting', () => {
+  it('ranks priorities from none (0) to high (3)', () => {
+    expect(getPriorityRank('none')).toBe(0);
+    expect(getPriorityRank('low')).toBe(1);
+    expect(getPriorityRank('medium')).toBe(2);
+    expect(getPriorityRank('high')).toBe(3);
+  });
+
+  it('sorts by priority_desc with date/time tie-breakers', () => {
+    const tasks = [
+      makeTask({ id: 'low', priority: 'low', scheduledTime: '08:00' }),
+      makeTask({ id: 'high-late', priority: 'high', scheduledTime: '15:00' }),
+      makeTask({ id: 'none', priority: 'none' }),
+      makeTask({ id: 'high-early', priority: 'high', scheduledTime: '09:00' }),
+      makeTask({ id: 'med', priority: 'medium' }),
+    ];
+
+    const sorted = sortTasks(tasks, 'priority_desc', DEFAULT_BANDWIDTH_SETTINGS);
+    expect(sorted.map((t) => t.id)).toEqual(['high-early', 'high-late', 'med', 'low', 'none']);
+  });
+
+  it('sorts by due_asc placing unscheduled tasks last', () => {
+    const tasks = [
+      makeTask({ id: 'unsched', scheduledDate: null }),
+      makeTask({ id: 'later', scheduledDate: '2026-12-05' }),
+      makeTask({ id: 'sooner', scheduledDate: '2026-12-03' }),
+    ];
+
+    const sorted = sortTasks(tasks, 'due_asc', DEFAULT_BANDWIDTH_SETTINGS);
+    expect(sorted.map((t) => t.id)).toEqual(['sooner', 'later', 'unsched']);
+  });
+
+  it('sorts by bandwidth_desc', () => {
+    const tasks = [
+      makeTask({ id: 'small', bandwidthOverridePct: 10 }),
+      makeTask({ id: 'big', bandwidthOverridePct: 40 }),
+      makeTask({ id: 'mid', bandwidthOverridePct: 20 }),
+    ];
+
+    const sorted = sortTasks(tasks, 'bandwidth_desc', DEFAULT_BANDWIDTH_SETTINGS);
+    expect(sorted.map((t) => t.id)).toEqual(['big', 'mid', 'small']);
+  });
+});

@@ -54,6 +54,15 @@
                 android:resource="@xml/bandwidth_widget_info" />
         </receiver>
 
+        <receiver
+            android:name=".MorningBriefingReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="app.bandwidth.tasks.ACTION_MORNING_BRIEFING" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -69,5 +78,6 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 </manifest>

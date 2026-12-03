@@ -8,10 +8,12 @@ import {
   RecurrenceUnit,
   Subtask,
   Task,
+  TaskPriority,
   TaskReminder,
 } from '../types/models';
 import { useAppStore } from '../data/store';
 import { calculateDefaultBandwidth, COMPLEXITY_META } from '../lib/bandwidth';
+import { getTaskPriority, PRIORITY_META, PRIORITY_ORDER } from '../lib/taskSorting';
 import { getMetricTerminology } from '../config/terminology';
 import { formatRecurrenceSummary } from '../lib/recurrence';
 import { formatDateTimeShort, getTodayString } from '../lib/dateUtils';
@@ -109,6 +111,9 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
   );
   const [complexity, setComplexity] = useState<ComplexityLevel | null>(
     existingTask?.complexity ?? prefill?.complexity ?? null
+  );
+  const [priority, setPriority] = useState<TaskPriority>(
+    existingTask ? getTaskPriority(existingTask) : 'none'
   );
   const [bandwidthOverride, setBandwidthOverride] = useState<number | null>(
     existingTask?.bandwidthOverridePct ?? null
@@ -316,6 +321,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
       scheduledTime: scheduledTime || null,
       durationMinutes,
       complexity,
+      priority,
       bandwidthOverridePct: bandwidthOverride,
       tagIds,
       subtasks,
@@ -586,6 +592,41 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
                   className="m3-input"
                   style={{ width: 112, padding: '5px 10px', fontSize: 12.5 }}
                 />
+              </div>
+            </div>
+
+            {/* Priority (4-level) */}
+            <div className="field-group">
+              <label className="field-label">Priority</label>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {PRIORITY_ORDER.map((lvl) => {
+                  const meta = PRIORITY_META[lvl];
+                  const active = priority === lvl;
+                  return (
+                    <button
+                      key={lvl}
+                      type="button"
+                      className={`chip ${active ? 'selected' : ''}`}
+                      style={{
+                        justifyContent: 'center',
+                        padding: '7px 10px',
+                        flex: '1 1 auto',
+                        ...(active && lvl !== 'none'
+                          ? { background: meta.bg, color: meta.color, borderColor: meta.color }
+                          : {}),
+                      }}
+                      onClick={() => setPriority(lvl)}
+                    >
+                      <Icon
+                        name="flag"
+                        size={15}
+                        filled={lvl !== 'none'}
+                        style={lvl !== 'none' ? { color: meta.color } : undefined}
+                      />
+                      {meta.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 

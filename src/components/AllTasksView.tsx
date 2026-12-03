@@ -1,8 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { ComplexityLevel, Task } from '../types/models';
+import { ComplexityLevel, ListSortMode, Task } from '../types/models';
 import { useAppStore } from '../data/store';
-import { getEffectiveTaskBandwidth, isActionableTask } from '../lib/bandwidth';
+import { isActionableTask } from '../lib/bandwidth';
+import { sortTasks, SORT_MODE_OPTIONS } from '../lib/taskSorting';
 import { getTodayString } from '../lib/dateUtils';
+import { CollapsibleListTaskGroups } from './CollapsibleListTaskGroups';
 import { PendingAssignmentsBanner } from './PendingAssignmentsBanner';
 import { QuickAddBar } from './QuickAddBar';
 import { TaskCard } from './TaskCard';
@@ -21,14 +23,14 @@ interface AllTasksViewProps {
 }
 
 type OpenFilter = 'mine' | 'all' | 'assigned_by_me' | 'overdue' | 'unscheduled';
-type SortKey = 'date_asc' | 'bandwidth_desc' | 'list' | 'created_desc';
 
 export const AllTasksView: React.FC<AllTasksViewProps> = ({ onEditTask, onOpenNewTask }) => {
-  const { currentUser, visibleTasks, visibleLists } = useAppStore();
+  const { currentUser, visibleTasks, visibleLists, updateDashboardSettings } = useAppStore();
   const [filter, setFilter] = useState<OpenFilter>('mine');
-  const [sortBy, setSortBy] = useState<SortKey>('date_asc');
   const [search, setSearch] = useState('');
 
+  const sortBy: ListSortMode = currentUser.dashboard.defaultTaskSort ?? 'due_asc';
+  const groupByList = Boolean(currentUser.dashboard.groupTasksByList);
   const today = getTodayString();
 
   const openTasks = useMemo(() => {
@@ -62,28 +64,7 @@ export const AllTasksView: React.FC<AllTasksViewProps> = ({ onEditTask, onOpenNe
       return true;
     });
 
-    return [...filtered].sort((a, b) => {
-      if (sortBy === 'bandwidth_desc') {
-        return (
-          getEffectiveTaskBandwidth(b, currentUser.bandwidth) -
-          getEffectiveTaskBandwidth(a, currentUser.bandwidth)
-        );
-      }
-      if (sortBy === 'list') {
-        const la = listNameMap.get(a.listId) || '';
-        const lb = listNameMap.get(b.listId) || '';
-        return la.localeCompare(lb) || a.title.localeCompare(b.title);
-      }
-      if (sortBy === 'created_desc') {
-        return b.createdAt.localeCompare(a.createdAt);
-      }
-      // date_asc (unscheduled last)
-      const da = a.scheduledDate || '9999-99-99';
-      const db = b.scheduledDate || '9999-99-99';
-      return `${da} ${a.scheduledTime || '99:99'}`.localeCompare(
-        `${db} ${b.scheduledTime || '99:99'}`
-      );
-    });
+    return sortTasks(filtered, sortBy, currentUser.bandwidth);
   }, [visibleTasks, visibleLists, filter, sortBy, search, currentUser, today]);
 
   const myOpenCount = visibleTasks.filter(
@@ -132,14 +113,18 @@ export const AllTasksView: React.FC<AllTasksViewProps> = ({ onEditTask, onOpenNe
 
           <select
             className="m3-select"
+            aria-label="Sort open tasks"
             value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as SortKey)}
+            onChange={(e) =>
+              updateDashboardSettings({ defaultTaskSort: e.target.value as ListSortMode })
+            }
             style={{ width: 'auto', padding: '7px 12px', fontSize: 12.5 }}
           >
-            <option value="date_asc">Sort: Due Date</option>
-            <option value="bandwidth_desc">Sort: Highest Bandwidth</option>
-            <option value="list">Sort: List</option>
-            <option value="created_desc">Sort: Newest</option>
+            {SORT_MODE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                Sort: {opt.label}
+              </option>
+            ))}
           </select>
         </div>
 
@@ -199,6 +184,15 @@ export const AllTasksView: React.FC<AllTasksViewProps> = ({ onEditTask, onOpenNe
               Try another filter chip or add a new task above.
             </div>
           </div>
+        ) : groupByList ? (
+          <CollapsibleListTaskGroups
+            viewKey="all_tasks"
+            tasks={openTasks}
+            lists={visibleLists}
+            onEditTask={onEditTask}
+            showDateBadge
+            todayStr={today}
+          />
         ) : (
           <div className="task-list-stack">
             {openTasks.map((task) => (

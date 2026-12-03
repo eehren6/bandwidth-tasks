@@ -6,6 +6,7 @@ import {
   getCompletedTaskBandwidth,
   getEffectiveTaskBandwidth,
 } from '../lib/bandwidth';
+import { getTaskPriority, PRIORITY_META } from '../lib/taskSorting';
 import { formatDateTimeShort, formatDuration, formatFriendlyDate, formatTime12h, getTodayString } from '../lib/dateUtils';
 import { formatRecurrenceSummary } from '../lib/recurrence';
 import { openExternalUrl } from '../lib/androidBridge';
@@ -54,6 +55,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
   const list = visibleLists.find((l) => l.id === task.listId);
   const assignee = allMembers.find((m) => m.uid === task.assigneeId);
   const taskTags = tags.filter((t) => task.tagIds.includes(t.id));
+  const taskPriority = getTaskPriority(task);
 
   const doneSubtasks = task.subtasks.filter((s) => s.done).length;
   const totalSubtasks = task.subtasks.length;
@@ -111,6 +113,20 @@ export const TaskCard: React.FC<TaskCardProps> = ({
       >
         <div className="task-title-row">
           <span className="task-title">{task.title}</span>
+          {taskPriority !== 'none' && (
+            <span
+              className="meta-badge"
+              style={{
+                background: PRIORITY_META[taskPriority].bg,
+                color: PRIORITY_META[taskPriority].color,
+                fontWeight: 700,
+              }}
+              title={`${PRIORITY_META[taskPriority].label} priority`}
+            >
+              <Icon name="flag" size={12} filled />
+              {PRIORITY_META[taskPriority].shortLabel}
+            </span>
+          )}
           {task.isPrivate && (
             <span className="meta-badge private" title="Private to your account">
               <Icon name="lock" size={12} />

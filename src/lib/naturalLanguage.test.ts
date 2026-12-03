@@ -91,4 +91,18 @@ describe('Natural Language Task Parser', () => {
     expect(result.scheduledDate).toBe('2026-11-29');
     expect(result.durationMinutes).toBe(30);
   });
+
+  it('parses priority tokens (p1/p2/p3, !high/!med/!low, !!!/!!)', () => {
+    const high = parseNaturalTaskInput('Pay taxes p1 tomorrow', { todayStr: '2026-11-28' });
+    expect(high.cleanTitle).toBe('Pay taxes');
+    expect(high.priority).toBe('high');
+
+    const med = parseNaturalTaskInput('Order filter !med 15m', { todayStr: '2026-11-28' });
+    expect(med.cleanTitle).toBe('Order filter');
+    expect(med.priority).toBe('medium');
+
+    const low = parseNaturalTaskInput('Sort photos !low', { todayStr: '2026-11-28' });
+    expect(low.cleanTitle).toBe('Sort photos');
+    expect(low.priority).toBe('low');
+  });
 });

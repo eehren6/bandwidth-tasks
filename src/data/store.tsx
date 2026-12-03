@@ -17,6 +17,7 @@ import {
   DashboardSettings,
   Household,
   MAX_WORKSPACE_MEMBERS,
+  MorningBriefingSettings,
   Note,
   RecurrenceEditScope,
   Tag,
@@ -151,6 +152,7 @@ export interface AppStoreContextValue {
   updateThemeSettings: (patch: Partial<ThemeSettings>) => void;
   updateDashboardSettings: (patch: Partial<DashboardSettings>) => void;
   updateBandwidthSettings: (patch: Partial<BandwidthSettings>) => void;
+  updateMorningBriefingSettings: (patch: Partial<MorningBriefingSettings>) => void;
   updateCurrentUserProfile: (patch: Partial<UserProfile>) => void;
   enableNotifications: () => Promise<boolean>;
 }
@@ -563,6 +565,7 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         scheduledTime: input.scheduledTime ?? null,
         durationMinutes: input.durationMinutes ?? null,
         complexity: input.complexity ?? null,
+        priority: input.priority ?? 'none',
         bandwidthOverridePct: input.bandwidthOverridePct ?? null,
         actualBandwidthPct: null,
         recurrence: input.recurrence ?? null,
@@ -1304,6 +1307,34 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     pushToast('Disconnected Google Calendar');
   }, [currentUser, syncDoc, pushToast]);
 
+  const startupCalendarSyncAttemptedUidRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!isLiveFirebase || !firebaseUser) {
+      startupCalendarSyncAttemptedUidRef.current = null;
+      return;
+    }
+    if (!tasksHydrated) return;
+    if (startupCalendarSyncAttemptedUidRef.current === currentUser.uid) return;
+    startupCalendarSyncAttemptedUidRef.current = currentUser.uid;
+
+    if (!currentUser.calendarSyncEnabled || !currentUser.calendarAutoSyncOnStart) return;
+
+    if (getStoredCalendarToken(currentUser.uid)) {
+      void syncGoogleCalendarNow(false);
+    } else {
+      pushToast('Google Calendar session expired — tap Sync to reconnect');
+    }
+  }, [
+    isLiveFirebase,
+    firebaseUser,
+    tasksHydrated,
+    currentUser.uid,
+    currentUser.calendarSyncEnabled,
+    currentUser.calendarAutoSyncOnStart,
+    syncGoogleCalendarNow,
+    pushToast,
+  ]);
+
   const toggleCalendarEventIncluded = useCallback(
     (eventId: string) => {
       const existing = snapshotRef.current.calendarEvents.find((ev) => ev.id === eventId);
@@ -1403,6 +1434,29 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     [currentUser.bandwidth, updateCurrentUserProfile]
   );
 
+  const updateMorningBriefingSettings = useCallback(
+    (patch: Partial<MorningBriefingSettings>) => {
+      const base: MorningBriefingSettings = currentUser.morningBriefing ?? {
+        mode: 'in_app_banner',
+        time: '09:00',
+      };
+      const timezone =
+        patch.timezone ||
+        base.timezone ||
+        (typeof Intl !== 'undefined'
+          ? Intl.DateTimeFormat().resolvedOptions().timeZone
+          : 'UTC');
+      updateCurrentUserProfile({
+        morningBriefing: {
+          ...base,
+          ...patch,
+          timezone,
+        },
+      });
+    },
+    [currentUser.morningBriefing, updateCurrentUserProfile]
+  );
+
   const enableNotifications = useCallback(async (): Promise<boolean> => {
     const token = await registerPushToken();
     const granted = typeof Notification !== 'undefined' && Notification.permission === 'granted';
@@ -1494,6 +1548,7 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       updateThemeSettings,
       updateDashboardSettings,
       updateBandwidthSettings,
+      updateMorningBriefingSettings,
       updateCurrentUserProfile,
       enableNotifications,
     }),
@@ -1560,6 +1615,7 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       updateThemeSettings,
       updateDashboardSettings,
       updateBandwidthSettings,
+      updateMorningBriefingSettings,
       updateCurrentUserProfile,
       enableNotifications,
     ]

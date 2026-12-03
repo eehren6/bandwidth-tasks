@@ -31,6 +31,10 @@ export function normalizeTask(raw: Partial<Task> & { id?: string }, fallbackId =
     scheduledTime: raw.scheduledTime ?? null,
     durationMinutes: typeof raw.durationMinutes === 'number' ? raw.durationMinutes : null,
     complexity: raw.complexity ?? null,
+    priority:
+      raw.priority === 'low' || raw.priority === 'medium' || raw.priority === 'high'
+        ? raw.priority
+        : 'none',
     bandwidthOverridePct:
       typeof raw.bandwidthOverridePct === 'number' ? raw.bandwidthOverridePct : null,
     actualBandwidthPct:
@@ -91,6 +95,8 @@ export function normalizeUserProfile(
       showCompletedToday: true,
       showQuickAdd: true,
       autoOpenKeyboardOnNewTask: false,
+      groupTasksByList: false,
+      defaultTaskSort: 'time_asc',
       ...(raw.dashboard || {}),
     },
     bandwidth: {
@@ -107,7 +113,17 @@ export function normalizeUserProfile(
           : DEFAULT_BANDWIDTH_SETTINGS.weekdayCapacity,
     },
     notificationsEnabled: Boolean(raw.notificationsEnabled),
+    morningBriefing: {
+      mode: raw.morningBriefing?.mode ?? 'in_app_banner',
+      time: raw.morningBriefing?.time || '09:00',
+      ...(raw.morningBriefing?.timezone ? { timezone: raw.morningBriefing.timezone } : {}),
+      ...(raw.morningBriefing?.emailTo ? { emailTo: raw.morningBriefing.emailTo } : {}),
+      ...(raw.morningBriefing?.lastSentDate !== undefined
+        ? { lastSentDate: raw.morningBriefing.lastSentDate }
+        : {}),
+    },
     calendarSyncEnabled: Boolean(raw.calendarSyncEnabled),
+    calendarAutoSyncOnStart: Boolean(raw.calendarAutoSyncOnStart),
     gmailSyncEnabled: Boolean(raw.gmailSyncEnabled),
     ...(Array.isArray(raw.fcmTokens) ? { fcmTokens: raw.fcmTokens } : {}),
   };

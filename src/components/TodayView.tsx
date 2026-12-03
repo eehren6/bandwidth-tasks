@@ -1,16 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { ComplexityLevel, Task } from '../types/models';
+import { ComplexityLevel, ListSortMode, Task } from '../types/models';
 import { useAppStore } from '../data/store';
 import {
   COMPLEXITY_META,
   getCalendarEventBandwidth,
-  getEffectiveTaskBandwidth,
   isActionableTask,
 } from '../lib/bandwidth';
+import { sortTasks, SORT_MODE_OPTIONS } from '../lib/taskSorting';
 import { formatTime12h, getTodayString } from '../lib/dateUtils';
 import { openExternalUrl } from '../lib/androidBridge';
 import { getCalendarEventOpenUrl } from '../lib/googleCalendar';
 import { BandwidthHero } from './BandwidthHero';
+import { CollapsibleListTaskGroups } from './CollapsibleListTaskGroups';
 import { PendingAssignmentsBanner } from './PendingAssignmentsBanner';
 import { QuickAddBar } from './QuickAddBar';
 import { TaskCard } from './TaskCard';
@@ -34,6 +35,7 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
     currentUser,
     visibleOtherMembers,
     visibleTasks,
+    visibleLists,
     calendarEvents,
     calendarConnected,
     calendarSyncing,
@@ -42,12 +44,15 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
     clearCompletedToday,
     toggleCalendarEventIncluded,
     updateCalendarEventComplexity,
+    updateDashboardSettings,
   } = useAppStore();
 
   // 'mine' | 'all' | specific opted-in member UID
   const [scopeFilter, setScopeFilter] = useState<string>('mine');
   const [completedExpanded, setCompletedExpanded] = useState<boolean>(false);
   const today = getTodayString();
+  const sortMode: ListSortMode = currentUser.dashboard.defaultTaskSort ?? 'time_asc';
+  const groupByList = Boolean(currentUser.dashboard.groupTasksByList);
 
   useEffect(() => {
     setScopeFilter('mine');
@@ -70,19 +75,17 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
     )
     .sort((a, b) => (a.scheduledDate || '').localeCompare(b.scheduledDate || ''));
 
-  const todayTodoTasks = visibleTasks
-    .filter(
+  const todayTodoTasks = sortTasks(
+    visibleTasks.filter(
       (t) =>
         t.status === 'todo' &&
         isActionableTask(t) &&
         t.scheduledDate === today &&
         filterByScope(t)
-    )
-    .sort(
-      (a, b) =>
-        getEffectiveTaskBandwidth(b, currentUser.bandwidth) -
-        getEffectiveTaskBandwidth(a, currentUser.bandwidth)
-    );
+    ),
+    sortMode,
+    currentUser.bandwidth
+  );
 
   const todayDoneTasks = visibleTasks.filter(
     (t) =>
@@ -266,39 +269,56 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
 
       {/* Main Today Task List */}
       <section>
-        <div className="section-header" style={{ flexWrap: 'wrap' }}>
+        <div className="section-header" style={{ flexWrap: 'wrap', gap: 8 }}>
           <h3 className="section-title">
             <Icon name="today" size={20} style={{ color: 'var(--md-primary)' }} />
             Today&apos;s Tasks ({todayTodoTasks.length})
           </h3>
-          {visibleOtherMembers.length > 0 && (
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className={`chip ${scopeFilter === 'mine' ? 'selected' : ''}`}
-                onClick={() => setScopeFilter('mine')}
-              >
-                My Tasks
-              </button>
-              <button
-                type="button"
-                className={`chip ${scopeFilter === 'all' ? 'selected' : ''}`}
-                onClick={() => setScopeFilter('all')}
-              >
-                All Shared
-              </button>
-              {visibleOtherMembers.map((member) => (
-                <button
-                  key={member.uid}
-                  type="button"
-                  className={`chip ${scopeFilter === member.uid ? 'selected' : ''}`}
-                  onClick={() => setScopeFilter(member.uid)}
-                >
-                  {member.displayName}
-                </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <select
+              className="m3-select"
+              aria-label="Sort Today's tasks"
+              value={sortMode}
+              onChange={(e) =>
+                updateDashboardSettings({ defaultTaskSort: e.target.value as ListSortMode })
+              }
+              style={{ width: 'auto', padding: '5px 10px', fontSize: 12 }}
+            >
+              {SORT_MODE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  Sort: {opt.label}
+                </option>
               ))}
-            </div>
-          )}
+            </select>
+            {visibleOtherMembers.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  className={`chip ${scopeFilter === 'mine' ? 'selected' : ''}`}
+                  onClick={() => setScopeFilter('mine')}
+                >
+                  My Tasks
+                </button>
+                <button
+                  type="button"
+                  className={`chip ${scopeFilter === 'all' ? 'selected' : ''}`}
+                  onClick={() => setScopeFilter('all')}
+                >
+                  All Shared
+                </button>
+                {visibleOtherMembers.map((member) => (
+                  <button
+                    key={member.uid}
+                    type="button"
+                    className={`chip ${scopeFilter === member.uid ? 'selected' : ''}`}
+                    onClick={() => setScopeFilter(member.uid)}
+                  >
+                    {member.displayName}
+                  </button>
+                ))}
+              </>
+            )}
+          </div>
         </div>
 
         {todayTodoTasks.length === 0 ? (
@@ -309,6 +329,13 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
               Add a task above or pull something forward from Upcoming if you have spare capacity.
             </div>
           </div>
+        ) : groupByList ? (
+          <CollapsibleListTaskGroups
+            viewKey="today"
+            tasks={todayTodoTasks}
+            lists={visibleLists}
+            onEditTask={onEditTask}
+          />
         ) : (
           <div className="task-list-stack">
             {todayTodoTasks.map((task) => (

@@ -1,4 +1,5 @@
 export type ComplexityLevel = 'low' | 'medium' | 'high' | 'draining';
+export type TaskPriority = 'none' | 'low' | 'medium' | 'high';
 
 export type RecurrenceMode = 'fixed' | 'after_completion';
 export type RecurrenceUnit = 'days' | 'weeks' | 'months' | 'years';
@@ -67,6 +68,8 @@ export interface Task {
   scheduledTime: string | null;
   durationMinutes: number | null;
   complexity: ComplexityLevel | null;
+  /** 4-level task priority (defaults to 'none') */
+  priority?: TaskPriority;
   /** Manual override percentage; when null, calculated from duration + complexity */
   bandwidthOverridePct: number | null;
   /** Optional adjusted percentage logged after completion */
@@ -84,7 +87,13 @@ export interface Task {
   updatedAt: string;
 }
 
-export type ListSortMode = 'bandwidth_desc' | 'time_asc' | 'created_desc' | 'title_asc';
+export type ListSortMode =
+  | 'priority_desc'
+  | 'bandwidth_desc'
+  | 'time_asc'
+  | 'due_asc'
+  | 'created_desc'
+  | 'title_asc';
 export type ListGroupMode = 'none' | 'assignee' | 'complexity' | 'tag';
 
 export interface TaskList {
@@ -204,6 +213,24 @@ export interface DashboardSettings {
   showQuickAdd: boolean;
   /** Automatically focus the title field / open the keyboard when creating a new task */
   autoOpenKeyboardOnNewTask?: boolean;
+  /** Group open tasks by List with collapsible sections in Today & All Tasks */
+  groupTasksByList?: boolean;
+  /** Default sort order for Today & All Tasks views */
+  defaultTaskSort?: ListSortMode;
+}
+
+export type MorningBriefingMode = 'in_app_banner' | 'email' | 'both' | 'off';
+
+export interface MorningBriefingSettings {
+  mode: MorningBriefingMode;
+  /** 24-hour HH:mm local time (default "09:00") */
+  time: string;
+  /** IANA timezone (e.g. "America/New_York") used by scheduled Cloud Function */
+  timezone?: string;
+  /** Optional override email address; defaults to user's Google account email */
+  emailTo?: string;
+  /** Last YYYY-MM-DD date a server briefing was dispatched (prevents duplicates) */
+  lastSentDate?: string | null;
 }
 
 export interface BandwidthSettings {
@@ -231,7 +258,9 @@ export interface UserProfile {
   dashboard: DashboardSettings;
   bandwidth: BandwidthSettings;
   notificationsEnabled: boolean;
+  morningBriefing?: MorningBriefingSettings;
   calendarSyncEnabled: boolean;
+  calendarAutoSyncOnStart?: boolean;
   gmailSyncEnabled: boolean;
   fcmTokens?: string[];
 }

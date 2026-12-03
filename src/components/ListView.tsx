@@ -7,7 +7,8 @@ import {
   TaskList,
 } from '../types/models';
 import { useAppStore } from '../data/store';
-import { COMPLEXITY_META, getEffectiveTaskBandwidth } from '../lib/bandwidth';
+import { COMPLEXITY_META } from '../lib/bandwidth';
+import { sortTasks as sortTaskItems, SORT_MODE_OPTIONS } from '../lib/taskSorting';
 import { LIST_COLORS, LIST_ICONS } from '../lib/listPalette';
 import { QuickAddBar } from './QuickAddBar';
 import { TaskCard } from './TaskCard';
@@ -47,31 +48,16 @@ export const ListView: React.FC<ListViewProps> = ({
     [visibleTasks, list.id]
   );
 
-  const sortTasks = (items: Task[]): Task[] => {
-    const copy = [...items];
-    switch (list.defaultSort) {
-      case 'bandwidth_desc':
-        return copy.sort(
-          (a, b) =>
-            getEffectiveTaskBandwidth(b, currentUser.bandwidth) -
-            getEffectiveTaskBandwidth(a, currentUser.bandwidth)
-        );
-      case 'time_asc':
-        return copy.sort((a, b) =>
-          `${a.scheduledDate || '9999'} ${a.scheduledTime || '99:99'}`.localeCompare(
-            `${b.scheduledDate || '9999'} ${b.scheduledTime || '99:99'}`
-          )
-        );
-      case 'title_asc':
-        return copy.sort((a, b) => a.title.localeCompare(b.title));
-      case 'created_desc':
-      default:
-        return copy.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    }
-  };
-
-  const activeTasks = sortTasks(listTasks.filter((t) => t.status === 'todo'));
-  const completedTasks = sortTasks(listTasks.filter((t) => t.status === 'done'));
+  const activeTasks = sortTaskItems(
+    listTasks.filter((t) => t.status === 'todo'),
+    list.defaultSort,
+    currentUser.bandwidth
+  );
+  const completedTasks = sortTaskItems(
+    listTasks.filter((t) => t.status === 'done'),
+    list.defaultSort,
+    currentUser.bandwidth
+  );
 
   const groupedActive = useMemo(() => {
     if (list.defaultGroup === 'none') {
@@ -166,10 +152,11 @@ export const ListView: React.FC<ListViewProps> = ({
               onChange={(e) => updateList(list.id, { defaultSort: e.target.value as ListSortMode })}
               title="Sort tasks in this list"
             >
-              <option value="bandwidth_desc">Sort: Highest Bandwidth</option>
-              <option value="time_asc">Sort: Schedule</option>
-              <option value="created_desc">Sort: Newest</option>
-              <option value="title_asc">Sort: A–Z</option>
+              {SORT_MODE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  Sort: {opt.label}
+                </option>
+              ))}
             </select>
 
             <select

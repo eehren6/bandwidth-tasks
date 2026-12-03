@@ -104,6 +104,11 @@ export const NotesView: React.FC = () => {
           {field.type === 'phone' && (
             <a
               href={toTelHref(field.value)}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                void openExternalUrl(toTelHref(field.value));
+              }}
               className="btn btn-tonal btn-sm"
               style={{ textDecoration: 'none', padding: '4px 10px', fontSize: 11.5 }}
               title={`Call ${field.label}`}
@@ -135,6 +140,11 @@ export const NotesView: React.FC = () => {
           {field.type === 'email' && (
             <a
               href={`mailto:${field.value}`}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                void openExternalUrl(`mailto:${field.value}`);
+              }}
               className="icon-btn"
               style={{ width: 28, height: 28, textDecoration: 'none' }}
               aria-label={`Send email to ${field.label}`}

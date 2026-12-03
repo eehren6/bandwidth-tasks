@@ -38,10 +38,20 @@ export interface GoogleCalendarApiEvent {
   };
 }
 
+function getTokenStorage(): Storage | null {
+  if (typeof localStorage !== 'undefined') return localStorage;
+  if (typeof sessionStorage !== 'undefined') return sessionStorage;
+  return null;
+}
+
 export function getStoredCalendarToken(uid: string): string | null {
-  if (!uid || typeof sessionStorage === 'undefined') return null;
+  if (!uid) return null;
+  const storage = getTokenStorage();
+  if (!storage) return null;
   try {
-    const raw = sessionStorage.getItem(TOKEN_STORAGE_KEY);
+    const raw =
+      storage.getItem(TOKEN_STORAGE_KEY) ??
+      (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(TOKEN_STORAGE_KEY) : null);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as StoredCalendarToken;
     if (
@@ -59,23 +69,29 @@ export function getStoredCalendarToken(uid: string): string | null {
 }
 
 export function saveStoredCalendarToken(uid: string, accessToken: string, expiresInSec = 3300): void {
-  if (!uid || !accessToken || typeof sessionStorage === 'undefined') return;
+  if (!uid || !accessToken) return;
+  const storage = getTokenStorage();
+  if (!storage) return;
   try {
     const payload: StoredCalendarToken = {
       uid,
       accessToken,
       expiresAt: Date.now() + expiresInSec * 1000,
     };
-    sessionStorage.setItem(TOKEN_STORAGE_KEY, JSON.stringify(payload));
+    storage.setItem(TOKEN_STORAGE_KEY, JSON.stringify(payload));
   } catch {
     // ignore storage errors
   }
 }
 
 export function clearStoredCalendarToken(): void {
-  if (typeof sessionStorage === 'undefined') return;
   try {
-    sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
   } catch {
     // ignore
   }

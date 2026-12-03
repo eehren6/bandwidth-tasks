@@ -8,6 +8,7 @@ import {
 } from '../types/models';
 import { useAppStore } from '../data/store';
 import { formatPhoneInput } from '../lib/phoneUtils';
+import { buildCustomField, finalizeNoteDraft } from '../lib/noteHelpers';
 import { deleteNoteImageFromStorage, uploadNoteImage } from '../lib/storage';
 import { MemberPickerChips } from './MemberPickerChips';
 import { Icon } from './Icon';
@@ -127,29 +128,37 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({ existingNote
   };
 
   const addCustomField = () => {
-    if (!fieldLabel.trim() || !fieldValue.trim()) return;
-    const formattedValue = fieldType === 'phone' ? formatPhoneInput(fieldValue) : fieldValue.trim();
-    setCustomFields((prev) => [
-      ...prev,
-      {
-        id: `cf-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-        label: fieldLabel.trim(),
-        type: fieldType,
-        value: formattedValue,
-        masked: fieldType === 'phone' || fieldType === 'secret' ? fieldMasked : false,
-      },
-    ]);
+    const built = buildCustomField({
+      type: fieldType,
+      label: fieldLabel,
+      value: fieldValue,
+      masked: fieldMasked,
+    });
+    if (!built) {
+      pushToast('Enter a value before adding a field');
+      return;
+    }
+    setCustomFields((prev) => [...prev, built]);
     setFieldLabel('');
     setFieldValue('');
   };
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    const { checklist: finalChecklist, customFields: finalCustomFields } = finalizeNoteDraft({
+      checklist,
+      pendingCheckItem: newCheckItem,
+      customFields,
+      pendingFieldType: fieldType,
+      pendingFieldLabel: fieldLabel,
+      pendingFieldValue: fieldValue,
+      pendingFieldMasked: fieldMasked,
+    });
     if (
       !title.trim() &&
       !content.trim() &&
-      checklist.length === 0 &&
-      customFields.length === 0 &&
+      finalChecklist.length === 0 &&
+      finalCustomFields.length === 0 &&
       attachments.length === 0
     ) {
       return;
@@ -162,9 +171,9 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({ existingNote
       isPrivate,
       assignedUserIds: isPrivate ? [currentUser.uid] : assignedUserIds,
       tagIds,
-      checklist,
+      checklist: finalChecklist,
       attachments,
-      customFields,
+      customFields: finalCustomFields,
     };
     if (existingNote) {
       updateNote(existingNote.id, payload);

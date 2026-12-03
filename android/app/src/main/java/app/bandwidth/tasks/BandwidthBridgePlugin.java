@@ -171,6 +171,18 @@ public class BandwidthBridgePlugin extends Plugin {
         call.resolve(res);
     }
 
+    @PluginMethod
+    public void syncMorningBriefing(PluginCall call) {
+        boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", false));
+        String time = call.getString("time", "09:00");
+        String title = call.getString("title", "Good morning!");
+        String body = call.getString("body", "Tap to view your daily briefing.");
+        MorningBriefingHelper.syncSchedule(getContext(), enabled, time, title, body);
+        JSObject res = new JSObject();
+        res.put("ok", true);
+        call.resolve(res);
+    }
+
     @PermissionCallback
     private void notificationsPermsCallback(PluginCall call) {
         if (getPermissionState("notifications") == PermissionState.GRANTED) {
@@ -393,11 +405,12 @@ public class BandwidthBridgePlugin extends Plugin {
         try {
             Uri parsed = Uri.parse(url);
             String scheme = parsed.getScheme() != null ? parsed.getScheme().toLowerCase(Locale.US) : "";
-            if (!"https".equals(scheme) && !"http".equals(scheme) && !"mailto".equals(scheme)) {
+            if (!"https".equals(scheme) && !"http".equals(scheme) && !"mailto".equals(scheme) && !"tel".equals(scheme)) {
                 call.reject("Unsupported URL scheme");
                 return;
             }
-            Intent intent = new Intent(Intent.ACTION_VIEW, parsed);
+            String action = "tel".equals(scheme) ? Intent.ACTION_DIAL : Intent.ACTION_VIEW;
+            Intent intent = new Intent(action, parsed);
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             getContext().startActivity(intent);
             JSObject res = new JSObject();

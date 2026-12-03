@@ -11,6 +11,11 @@ import { AvailableUpdate, checkForAndroidUpdate } from './lib/updater';
 import { getTodayString } from './lib/dateUtils';
 import { computeDailyBandwidthSummary, getEffectiveTaskBandwidth } from './lib/bandwidth';
 import {
+  buildMorningBriefing,
+  shouldShowMorningBriefingToday,
+} from './lib/morningBriefing';
+import { showLocalBrowserNotification } from './lib/notifications';
+import {
   AndroidSharePayload,
   consumeAndroidQuickAction,
   consumeAndroidSharePayload,
@@ -18,6 +23,7 @@ import {
   listenAndroidQuickActions,
   listenAndroidSharePayloads,
   parseSharedContentToPrefill,
+  syncAndroidMorningBriefing,
   syncAndroidWidget,
 } from './lib/androidBridge';
 
@@ -57,6 +63,9 @@ const NoteEditorDialog = lazy(() =>
 const GlobalSearchModal = lazy(() =>
   import('./components/GlobalSearchModal').then((m) => ({ default: m.GlobalSearchModal }))
 );
+const MorningBriefingDialog = lazy(() =>
+  import('./components/MorningBriefingDialog').then((m) => ({ default: m.MorningBriefingDialog }))
+);
 
 interface EditorState {
   open: boolean;
@@ -92,6 +101,7 @@ const WorkspaceApp: React.FC = () => {
   const [quickEditNote, setQuickEditNote] = useState<Note | null>(null);
   const [quickCreateNoteOpen, setQuickCreateNoteOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [morningBriefingOpen, setMorningBriefingOpen] = useState(false);
   const [celebration, setCelebration] = useState<{ title: string; subtitle: string } | null>(null);
   const [availableUpdate, setAvailableUpdate] = useState<AvailableUpdate | null>(null);
   const dismissedUpdateShaRef = useRef<string | null>(null);
@@ -155,6 +165,9 @@ const WorkspaceApp: React.FC = () => {
       } else if (action === 'new_note') {
         setActiveView({ type: 'notes' });
         setQuickCreateNoteOpen(true);
+      } else if (action === 'morning_briefing') {
+        setActiveView({ type: 'today' });
+        setMorningBriefingOpen(true);
       }
     };
     const handleShare = (payload: AndroidSharePayload) => {
@@ -248,7 +261,66 @@ const WorkspaceApp: React.FC = () => {
         completed: t.status === 'done',
       })),
     });
+
+    const mb = currentUser.morningBriefing;
+    const mbEnabled = (mb?.mode ?? 'in_app_banner') === 'in_app_banner' || mb?.mode === 'both';
+    const briefing = buildMorningBriefing({
+      uid: currentUser.uid,
+      todayStr: today,
+      tasks: visibleTasks,
+      calendarEvents,
+      overrides: dailyOverrides,
+      bandwidthSettings: currentUser.bandwidth,
+    });
+    void syncAndroidMorningBriefing({
+      enabled: mbEnabled,
+      time: mb?.time || '09:00',
+      title: briefing.headlineTitle,
+      body: briefing.headlineBody,
+    });
   }, [visibleTasks, calendarEvents, dailyOverrides, currentUser, authLoading, needsLogin]);
+
+  // Trigger in-app Morning Briefing once per day after configured local time
+  useEffect(() => {
+    if (authLoading || needsLogin || !tasksHydrated) return;
+    const seenKey = `bandwidth_briefing_seen_${currentUser.uid}`;
+    let lastSeen: string | null = null;
+    try {
+      lastSeen = localStorage.getItem(seenKey);
+    } catch {
+      lastSeen = null;
+    }
+    const now = new Date();
+    if (!shouldShowMorningBriefingToday(currentUser.morningBriefing, now, lastSeen)) return;
+
+    const today = getTodayString();
+    try {
+      localStorage.setItem(seenKey, today);
+    } catch {
+      // Ignore storage errors
+    }
+    setMorningBriefingOpen(true);
+
+    if (!isNativeAndroid()) {
+      const briefing = buildMorningBriefing({
+        uid: currentUser.uid,
+        todayStr: today,
+        tasks: visibleTasks,
+        calendarEvents,
+        overrides: dailyOverrides,
+        bandwidthSettings: currentUser.bandwidth,
+      });
+      showLocalBrowserNotification(briefing.headlineTitle, briefing.headlineBody);
+    }
+  }, [
+    authLoading,
+    needsLogin,
+    tasksHydrated,
+    currentUser,
+    visibleTasks,
+    calendarEvents,
+    dailyOverrides,
+  ]);
 
   // Celebrate when completed Bandwidth crosses >= 90% of today's daily capacity
   useEffect(() => {
@@ -496,7 +568,9 @@ const WorkspaceApp: React.FC = () => {
             {activeView.type === 'tags' && (
               <TagsView initialTagId={activeView.tagId} onEditTask={openEditTask} />
             )}
-            {activeView.type === 'settings' && <SettingsView />}
+            {activeView.type === 'settings' && (
+              <SettingsView onPreviewMorningBriefing={() => setMorningBriefingOpen(true)} />
+            )}
           </Suspense>
         )}
       </AppShell>
@@ -530,6 +604,12 @@ const WorkspaceApp: React.FC = () => {
               setQuickEditNote(note);
             }}
             onSelectView={(view) => setActiveView(view)}
+          />
+        )}
+        {morningBriefingOpen && (
+          <MorningBriefingDialog
+            onClose={() => setMorningBriefingOpen(false)}
+            onEditTask={(task) => openEditTask(task)}
           />
         )}
       </Suspense>

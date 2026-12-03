@@ -25,9 +25,10 @@ A cross-platform **Android, Web, and Windows** task & notes app built around dai
 - **7D / 30D / 90D Bandwidth History**: Quick access from the top bar to KPI cards, an interactive stacked Tasks + Calendar chart, and breakdowns by List and Complexity.
 
 ### 4. Quick Capture, Tasks & Rich Notes
-- **Natural-Language Quick Add**: Type dates, times, durations, complexity, explicit `%`, `@person`, and `#tag` inline as removable smart chips.
-- **Everyday Organization**: Today (with collapsed Completed section), 7-Day Forecast, All Open Tasks, Custom Lists, Tags, global `Ctrl+K` Search, priorities, overdue rescheduling, subtasks, reminders & push notifications, flexible recurrence, and **TickTick CSV import**.
-- **Rich Notes & Attachments**: Checklists, image attachments on both tasks and notes, structured custom fields (phone numbers, masked secrets, links, addresses), color tints, and **Convert to Task**.
+- **Natural-Language Quick Add**: Type dates, times, durations, complexity, priority (`p1`–`p3` / `!high`), explicit `%`, `@person`, and `#tag` inline as removable smart chips.
+- **Everyday Organization**: Today (with collapsed Completed section), 7-Day Forecast, All Open Tasks, optional collapsible **Group by List**, 4-level **Priority** flags & custom sorting, Custom Lists, Tags, global `Ctrl+K` Search, overdue rescheduling, subtasks, reminders, flexible recurrence (with series edit/delete scope), and **TickTick CSV import**.
+- **Daily Morning Briefing**: Configurable once-a-day recap of yesterday's performance and upcoming tasks (default 9:00 AM) delivered via in-app digest + headline banner, scheduled Android notification, and/or Blaze Cloud Function email.
+- **Rich Notes & Attachments**: Checklists, image attachments on both tasks and notes, structured custom fields (tap-to-call phone numbers, masked secrets, links, addresses), color tints, and **Convert to Task**.
 
 ### 5. Cross-Platform Apps & Widgets
 - **Real-Time Sync**: Changes stay synced live across Android, Web/PWA, and Windows.

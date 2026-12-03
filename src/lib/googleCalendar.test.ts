@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildGoogleEventBodyFromTask,
+  clearStoredCalendarToken,
   extractTaskPatchFromGoogleEvent,
   getCalendarDayUrl,
   getCalendarEventOpenUrl,
+  getStoredCalendarToken,
   mapGoogleEventsToCalendarItems,
+  saveStoredCalendarToken,
 } from './googleCalendar';
+import { normalizeUserProfile } from './normalize';
 import { CalendarEventItem, Task } from '../types/models';
 
 const baseTask: Task = {
@@ -158,5 +162,44 @@ describe('googleCalendar helpers', () => {
       'https://calendar.google.com/calendar/r/day/2026/12/5'
     );
     expect(getCalendarDayUrl(null)).toBe('https://calendar.google.com/calendar/r');
+  });
+
+  it('persists and clears calendar access tokens across sessions and normalizes calendarAutoSyncOnStart', () => {
+    const store = new Map<string, string>();
+    const fakeStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+    };
+    const prevLocal = (globalThis as { localStorage?: unknown }).localStorage;
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: fakeStorage,
+      configurable: true,
+      writable: true,
+    });
+    try {
+      clearStoredCalendarToken();
+      expect(getStoredCalendarToken('u1')).toBeNull();
+      saveStoredCalendarToken('u1', 'tok-123', 3600);
+      expect(getStoredCalendarToken('u1')).toBe('tok-123');
+      expect(getStoredCalendarToken('u2')).toBeNull();
+      clearStoredCalendarToken();
+      expect(getStoredCalendarToken('u1')).toBeNull();
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', {
+        value: prevLocal,
+        configurable: true,
+        writable: true,
+      });
+    }
+
+    const defaulted = normalizeUserProfile({ uid: 'u1' }, 'u1');
+    expect(defaulted.calendarAutoSyncOnStart).toBe(false);
+    const enabled = normalizeUserProfile({ uid: 'u1', calendarAutoSyncOnStart: true }, 'u1');
+    expect(enabled.calendarAutoSyncOnStart).toBe(true);
   });
 });

@@ -101,6 +101,7 @@ export function createDefaultUserProfile(params: {
     bandwidth: { ...DEFAULT_BANDWIDTH_SETTINGS },
     notificationsEnabled: false,
     calendarSyncEnabled: false,
+    calendarAutoSyncOnStart: false,
     gmailSyncEnabled: false,
   };
 }

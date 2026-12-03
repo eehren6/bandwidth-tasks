@@ -86,6 +86,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
         title: parsed.cleanTitle || rawText.trim(),
         durationMinutes: effectiveDuration,
         complexity: effectiveComplexity,
+        priority: parsed.priority ?? 'none',
         bandwidthOverridePct: parsed.bandwidthOverridePct,
         assigneeId: targetUid,
         sharedAssigneeIds: sharedMeta,
@@ -157,6 +158,8 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
                     ? 'hourglass_top'
                     : tok.kind === 'complexity'
                     ? 'bolt'
+                    : tok.kind === 'priority'
+                    ? 'flag'
                     : tok.kind === 'assignee'
                     ? 'person'
                     : tok.kind === 'tag'

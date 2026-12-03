@@ -1,5 +1,5 @@
 import { addDays, addWeeks } from 'date-fns';
-import { ComplexityLevel, Tag, UserProfile } from '../types/models';
+import { ComplexityLevel, Tag, TaskPriority, UserProfile } from '../types/models';
 import { getTodayString, parseLocalDate, toLocalDateString } from './dateUtils';
 
 export type ParsedTokenKind =
@@ -7,6 +7,7 @@ export type ParsedTokenKind =
   | 'time'
   | 'duration'
   | 'complexity'
+  | 'priority'
   | 'bandwidth'
   | 'assignee'
   | 'tag';
@@ -26,6 +27,7 @@ export interface NaturalTaskParseResult {
   scheduledTime: string | null;
   durationMinutes: number | null;
   complexity: ComplexityLevel | null;
+  priority: TaskPriority | null;
   bandwidthOverridePct: number | null;
   assigneeId: string | null;
   tagIds: string[];
@@ -122,6 +124,7 @@ export function parseNaturalTaskInput(
   let scheduledTime: string | null = null;
   let durationMinutes: number | null = null;
   let complexity: ComplexityLevel | null = null;
+  let priority: TaskPriority | null = null;
   let bandwidthOverridePct: number | null = null;
   let assigneeId: string | null = null;
   const tagIds: string[] = [];
@@ -338,6 +341,30 @@ export function parseNaturalTaskInput(
     }
   }
 
+  // 6b. Priority token (e.g. "p1", "p2", "p3", "!high", "!med", "!low", "!!!", "!!")
+  if (!ignored.has('priority')) {
+    const priRegex = /(?:^|\s)(p[1-3]|!(?:high|med|medium|low)|!!!|!!)(?=\s|$|[.,])/i;
+    const pm = priRegex.exec(input);
+    if (pm) {
+      const rawTok = pm[1].toLowerCase();
+      let parsedPri: TaskPriority | null = null;
+      if (rawTok === 'p1' || rawTok === '!high' || rawTok === '!!!') parsedPri = 'high';
+      else if (rawTok === 'p2' || rawTok === '!med' || rawTok === '!medium' || rawTok === '!!')
+        parsedPri = 'medium';
+      else if (rawTok === 'p3' || rawTok === '!low') parsedPri = 'low';
+
+      if (parsedPri) {
+        const start = pm.index + (pm[0].startsWith(' ') ? 1 : 0);
+        const end = pm.index + pm[0].length;
+        const label =
+          parsedPri === 'high' ? 'High Priority' : parsedPri === 'medium' ? 'Medium Priority' : 'Low Priority';
+        if (claim({ kind: 'priority', raw: pm[1], label, start, end, value: parsedPri })) {
+          priority = parsedPri;
+        }
+      }
+    }
+  }
+
   // 7. Complexity / Difficulty keyword (e.g. "low", "easy", "med", "high", "hard", "draining")
   if (!ignored.has('complexity')) {
     const compRegex = /(?:^|\s)(low|easy|med|medium|high|hard|draining|heavy)(?=\s|$|[.,!?])/gi;
@@ -370,6 +397,7 @@ export function parseNaturalTaskInput(
     scheduledTime,
     durationMinutes,
     complexity,
+    priority,
     bandwidthOverridePct,
     assigneeId,
     tagIds,

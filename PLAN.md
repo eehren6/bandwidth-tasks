@@ -4,7 +4,7 @@
 *(All planned features completed — add new ideas here!)*
 
 ## Bugs & Fixes
-- [ ] Verify latest Android APK (`9035394`) on physical device: keyboard no longer auto-opens with blank space, top header stays fixed while scrolling, Quick-Add notification stays at top of tray, Completed Today starts collapsed, and top-bar History button opens analytics cleanly.
+- [ ] Verify latest Android APK on physical device: keyboard no longer auto-opens with blank space, top header stays fixed while scrolling, Quick-Add notification stays at top of tray, Completed Today starts collapsed, top-bar History button opens analytics cleanly, Notes Call/Email links launch native dialer/mail, and Morning Briefing alarm fires cleanly.
 - [ ] (Optional, when ready for public Google Calendar sync) Submit Google OAuth verification in Google Cloud Console for `calendar.readonly` and `calendar.events` using `https://bandwidth-tasks-app.web.app/privacy.html` and a short demo video (Test Users already work without verification).
 
 ## Completed
@@ -21,6 +21,10 @@
 - [x] **Auto-open Keyboard Setting:** Added *Auto-open Keyboard on New Task* toggle under Settings → Dashboard & Layout (`DashboardSettings.autoOpenKeyboardOnNewTask`) wired into `TaskEditorDialog`.
 - [x] **Label Text-Flow Fixes:** Replaced inherited `overflow-wrap: anywhere` on mobile `.content-container`/`.m3-card` with `overflow-wrap: break-word` and tightened wrapping/truncation rules on `.btn`, `.chip`, `.meta-badge`, `.bw-pill`, `.field-label`, `.task-title`, `.section-header`, `.nav-item`, and `.mobile-nav-btn`.
 - [x] **Private Antigravity Task-List Reader Hook:** Added zero-dependency read-only CLI (`scripts/read-bandwidth-list.mjs`, `npm.cmd run read-list`) querying Firestore REST API v1 using a local gitignored Firebase service account key (`.secrets/firebase-service-account.json`).
+- [x] **Notes Special Items Fix:** Auto-committed pending custom fields (with default type labels like `Phone`, `Code`, `Website`) and pending checklist items on note save (`src/lib/noteHelpers.ts`), plus routed `tel:` (`ACTION_DIAL`) and `mailto:` links through `openExternalUrl()` on Android & Web.
+- [x] **4-Level Task Priority & Custom Sorting:** Added first-class `none | low | medium | high` priority on tasks with Quick-Add parsing (`p1`–`p3`, `!high`/`!med`/`!low`), flag badges, editor picker, shared `sortTasks()` utility, and persisted sort dropdowns across Today, All Open Tasks, and Lists.
+- [x] **Collapsible Group-by-List Views:** Added `CollapsibleListTaskGroups` with persisted collapse state and Settings toggle (`dashboard.groupTasksByList`) for Today and All Open Tasks.
+- [x] **Daily Morning Briefing & Notifications:** Added configurable Morning Briefing (`in_app_banner`, `email`, `both`, `off`; default `09:00` local time) with in-app briefing dialog + Settings Preview button, Android `AlarmManager` daily headline notification (`MorningBriefingHelper` / `MorningBriefingReceiver`), and Blaze scheduled Cloud Function (`dispatchMorningBriefings`).
 
 ## Notes / Parking Lot
 - **Dedicated Project Folder (`Bandwidth App`):** When moving the project into `Projects\Bandwidth App`, keep `AGENTS.md`, `CONTEXT.md`, `PLAN.md`, and `.env.local` in the `Bandwidth App` root (and note that the path contains a space when quoting in PowerShell).

@@ -31,6 +31,12 @@ export interface AndroidSharePayload {
 interface BandwidthBridgePlugin {
   syncWidgetData(payload: SyncWidgetPayload): Promise<{ ok: boolean }>;
   setQuickAddNotification(options: { enabled: boolean }): Promise<{ enabled: boolean }>;
+  syncMorningBriefing(options: {
+    enabled: boolean;
+    time: string;
+    title: string;
+    body: string;
+  }): Promise<{ ok: boolean }>;
   showNotification(options: { title: string; body: string }): Promise<{ ok: boolean }>;
   downloadAndInstallUpdate(options: {
     url: string;
@@ -75,6 +81,20 @@ export async function setAndroidQuickAddNotification(enabled: boolean): Promise<
   return Boolean(res.enabled);
 }
 
+export async function syncAndroidMorningBriefing(options: {
+  enabled: boolean;
+  time: string;
+  title: string;
+  body: string;
+}): Promise<void> {
+  if (!isNativeAndroid()) return;
+  try {
+    await BandwidthBridge.syncMorningBriefing(options);
+  } catch {
+    // Ignore if plugin unavailable
+  }
+}
+
 export async function showAndroidNotification(title: string, body: string): Promise<void> {
   if (!isNativeAndroid()) return;
   try {
@@ -100,6 +120,10 @@ export async function openExternalUrl(url: string): Promise<void> {
     } catch {
       // Fallback below
     }
+  }
+  if (/^(tel|mailto):/i.test(url)) {
+    window.location.href = url;
+    return;
   }
   window.open(url, '_blank', 'noopener,noreferrer');
 }
