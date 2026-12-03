@@ -617,3 +617,12 @@ export const dispatchMorningBriefings = onSchedule('every 15 minutes', async () 
     }
   }
 });
+
+export {
+  startGoogleCalendarOAuth,
+  googleCalendarOAuthCallback,
+  syncGoogleCalendar,
+  disconnectGoogleCalendarServer,
+  scheduledGoogleCalendarSync,
+  onTaskWrittenCalendarSync,
+} from './calendarSync';

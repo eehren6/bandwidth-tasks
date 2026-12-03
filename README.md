@@ -21,7 +21,7 @@ A cross-platform **Android, Web, and Windows** task & notes app built around dai
 - **Privacy & Updates**: Opt-in group visibility, private lists/tasks/notes, optional Watchers, and automatic notifications for accepts, declines, and completions.
 
 ### 3. Google Calendar Sync & History Analytics
-- **Google Calendar 2-Way Sync**: 1-tap sync on Web and Android brings calendar events into your daily Bandwidth and syncs scheduled tasks both ways (with an optional Gmail `To-Task` bridge).
+- **Google Calendar 2-Way Sync (Blaze Cloud Functions)**: Permanent offline OAuth with automatic 15-minute background sync, real-time task push (creates/updates/deletes events and marks completed tasks with `✓`), timestamp-based 2-way conflict resolution, optional auto-sync on app start, and a multi-calendar picker in Settings.
 - **7D / 30D / 90D Bandwidth History**: Quick access from the top bar to KPI cards, an interactive stacked Tasks + Calendar chart, and breakdowns by List and Complexity.
 
 ### 4. Quick Capture, Tasks & Rich Notes

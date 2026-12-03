@@ -43,6 +43,7 @@ export function normalizeTask(raw: Partial<Task> & { id?: string }, fallbackId =
     recurrenceSeriesId: raw.recurrenceSeriesId ?? null,
     reminders: Array.isArray(raw.reminders) ? raw.reminders : [],
     googleCalendarEventId: raw.googleCalendarEventId ?? null,
+    googleCalendarSyncedAt: raw.googleCalendarSyncedAt ?? null,
     gmailSource: raw.gmailSource ?? null,
     completedAt: raw.completedAt ?? null,
     clearedFromTodayAt: raw.clearedFromTodayAt ?? null,
@@ -124,6 +125,14 @@ export function normalizeUserProfile(
     },
     calendarSyncEnabled: Boolean(raw.calendarSyncEnabled),
     calendarAutoSyncOnStart: Boolean(raw.calendarAutoSyncOnStart),
+    calendarBackendConnected: Boolean(raw.calendarBackendConnected),
+    ...(Array.isArray(raw.availableCalendars) ? { availableCalendars: raw.availableCalendars } : {}),
+    ...(Array.isArray(raw.selectedCalendarIds) ? { selectedCalendarIds: raw.selectedCalendarIds } : {}),
+    ...(typeof raw.taskCalendarId === 'string' && raw.taskCalendarId
+      ? { taskCalendarId: raw.taskCalendarId }
+      : {}),
+    ...(typeof raw.lastCalendarSyncAt === 'string' ? { lastCalendarSyncAt: raw.lastCalendarSyncAt } : {}),
+    ...(typeof raw.timezone === 'string' && raw.timezone ? { timezone: raw.timezone } : {}),
     gmailSyncEnabled: Boolean(raw.gmailSyncEnabled),
     ...(Array.isArray(raw.fcmTokens) ? { fcmTokens: raw.fcmTokens } : {}),
   };

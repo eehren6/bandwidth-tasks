@@ -15,6 +15,7 @@ import {
 } from 'firebase/firestore';
 import { getStorage, FirebaseStorage } from 'firebase/storage';
 import { getMessaging, isSupported as isMessagingSupported, Messaging } from 'firebase/messaging';
+import { getFunctions, Functions } from 'firebase/functions';
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY as string | undefined,
@@ -33,6 +34,7 @@ let appInstance: FirebaseApp | null = null;
 let authInstance: Auth | null = null;
 let dbInstance: Firestore | null = null;
 let storageInstance: FirebaseStorage | null = null;
+let functionsInstance: Functions | null = null;
 let googleProviderInstance: GoogleAuthProvider | null = null;
 
 export function getFirebaseApp(): FirebaseApp | null {
@@ -87,6 +89,15 @@ export function getFirebaseStorage(): FirebaseStorage | null {
     storageInstance = getStorage(app);
   }
   return storageInstance;
+}
+
+export function getFirebaseFunctions(): Functions | null {
+  const app = getFirebaseApp();
+  if (!app) return null;
+  if (!functionsInstance) {
+    functionsInstance = getFunctions(app, 'us-central1');
+  }
+  return functionsInstance;
 }
 
 export async function getFirebaseMessaging(): Promise<Messaging | null> {

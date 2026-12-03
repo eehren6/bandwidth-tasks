@@ -9,7 +9,7 @@ import {
   mapGoogleEventsToCalendarItems,
   saveStoredCalendarToken,
 } from './googleCalendar';
-import { normalizeUserProfile } from './normalize';
+import { normalizeTask, normalizeUserProfile } from './normalize';
 import { CalendarEventItem, Task } from '../types/models';
 
 const baseTask: Task = {
@@ -199,7 +199,34 @@ describe('googleCalendar helpers', () => {
 
     const defaulted = normalizeUserProfile({ uid: 'u1' }, 'u1');
     expect(defaulted.calendarAutoSyncOnStart).toBe(false);
-    const enabled = normalizeUserProfile({ uid: 'u1', calendarAutoSyncOnStart: true }, 'u1');
+    expect(defaulted.calendarBackendConnected).toBe(false);
+    const enabled = normalizeUserProfile(
+      {
+        uid: 'u1',
+        calendarAutoSyncOnStart: true,
+        calendarBackendConnected: true,
+        selectedCalendarIds: ['primary', 'work@example.com'],
+        availableCalendars: [
+          { id: 'primary', summary: 'Personal', primary: true },
+          { id: 'work@example.com', summary: 'Work', primary: false, backgroundColor: '#1a73e8' },
+        ],
+        lastCalendarSyncAt: '2026-12-03T18:00:00.000Z',
+        timezone: 'America/New_York',
+      },
+      'u1'
+    );
     expect(enabled.calendarAutoSyncOnStart).toBe(true);
+    expect(enabled.calendarBackendConnected).toBe(true);
+    expect(enabled.selectedCalendarIds).toEqual(['primary', 'work@example.com']);
+    expect(enabled.availableCalendars).toHaveLength(2);
+    expect(enabled.lastCalendarSyncAt).toBe('2026-12-03T18:00:00.000Z');
+    expect(enabled.timezone).toBe('America/New_York');
+
+    const normTask = normalizeTask({
+      ...baseTask,
+      googleCalendarEventId: 'evt-9',
+      googleCalendarSyncedAt: '2026-12-03T18:00:00.000Z',
+    });
+    expect(normTask.googleCalendarSyncedAt).toBe('2026-12-03T18:00:00.000Z');
   });
 });

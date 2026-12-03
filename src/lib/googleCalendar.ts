@@ -1,7 +1,8 @@
 import { GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
+import { httpsCallable } from 'firebase/functions';
 import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
-import { CalendarEventItem, ComplexityLevel, Task } from '../types/models';
-import { getFirebaseAuth } from './firebase';
+import { AvailableCalendarInfo, CalendarEventItem, ComplexityLevel, Task } from '../types/models';
+import { getFirebaseAuth, getFirebaseFunctions } from './firebase';
 import { isNativeAndroid } from './androidBridge';
 import { isActionableTask } from './bandwidth';
 
@@ -472,4 +473,62 @@ export async function runTwoWayGoogleCalendarSync(params: {
     syncStartDate: startDateStr,
     syncEndDate: endDateStr,
   };
+}
+
+export function getBrowserTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/New_York';
+  } catch {
+    return 'America/New_York';
+  }
+}
+
+export interface ServerCalendarSyncResponse {
+  ok: boolean;
+  externalCount: number;
+  pushedCount: number;
+  pulledCount: number;
+  lastSyncedAt: string;
+  availableCalendars: AvailableCalendarInfo[];
+}
+
+export async function startServerGoogleCalendarOAuth(timezone?: string): Promise<string> {
+  const functions = getFirebaseFunctions();
+  if (!functions) {
+    throw new Error('Firebase Functions is not configured');
+  }
+  const fn = httpsCallable<{ timezone?: string }, { authUrl: string }>(
+    functions,
+    'startGoogleCalendarOAuth'
+  );
+  const res = await fn({ timezone: timezone || getBrowserTimeZone() });
+  if (!res.data?.authUrl) {
+    throw new Error('Server did not return a Google OAuth URL');
+  }
+  return res.data.authUrl;
+}
+
+export async function syncServerGoogleCalendar(
+  timezone?: string
+): Promise<ServerCalendarSyncResponse> {
+  const functions = getFirebaseFunctions();
+  if (!functions) {
+    throw new Error('Firebase Functions is not configured');
+  }
+  const fn = httpsCallable<{ timezone?: string }, ServerCalendarSyncResponse>(
+    functions,
+    'syncGoogleCalendar'
+  );
+  const res = await fn({ timezone: timezone || getBrowserTimeZone() });
+  return res.data;
+}
+
+export async function disconnectServerGoogleCalendar(): Promise<void> {
+  const functions = getFirebaseFunctions();
+  if (!functions) return;
+  const fn = httpsCallable<Record<string, never>, { ok: boolean }>(
+    functions,
+    'disconnectGoogleCalendarServer'
+  );
+  await fn({});
 }

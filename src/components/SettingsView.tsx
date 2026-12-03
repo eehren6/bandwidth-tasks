@@ -56,6 +56,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
     connectGoogleCalendar,
     disconnectGoogleCalendar,
     syncGoogleCalendarNow,
+    updateSelectedCalendars,
+    updateTaskCalendarId,
     enableNotifications,
     resetDemoData,
     pushToast,
@@ -1056,11 +1058,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
               <div style={{ fontSize: 12.5, color: 'var(--md-on-surface-variant)', marginTop: 2 }}>
                 {mode === 'demo'
                   ? 'Sign in with Google to connect your Google Calendar and import meetings into daily capacity.'
-                  : calendarConnected
-                    ? `Connected${lastCalendarSyncAt ? ` · Last synced ${new Date(lastCalendarSyncAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}`
-                    : currentUser.calendarSyncEnabled
-                      ? 'Reconnect to refresh your Google Calendar session.'
-                      : 'Pull Google Calendar meetings into daily Bandwidth and push scheduled tasks.'}
+                  : currentUser.calendarBackendConnected
+                    ? `Connected · Automatic 2-way & real-time sync${lastCalendarSyncAt ? ` · Last synced ${new Date(lastCalendarSyncAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}`
+                    : calendarConnected
+                      ? `Connected (session)${lastCalendarSyncAt ? ` · Last synced ${new Date(lastCalendarSyncAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}`
+                      : currentUser.calendarSyncEnabled
+                        ? 'Reconnect to refresh your Google Calendar connection.'
+                        : 'Pull Google Calendar meetings into daily Bandwidth and sync tasks automatically.'}
               </div>
             </div>
 
@@ -1071,10 +1075,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
                     type="button"
                     className="btn btn-filled btn-sm"
                     disabled={calendarSyncing}
-                    onClick={() => void syncGoogleCalendarNow(true)}
+                    onClick={() =>
+                      void (
+                        currentUser.calendarBackendConnected
+                          ? syncGoogleCalendarNow(true)
+                          : connectGoogleCalendar()
+                      )
+                    }
                   >
                     <Icon name="sync" size={16} />
-                    {calendarSyncing ? 'Syncing…' : calendarConnected ? 'Sync Now' : 'Reconnect & Sync'}
+                    {calendarSyncing
+                      ? 'Syncing…'
+                      : currentUser.calendarBackendConnected
+                        ? 'Sync Now'
+                        : calendarConnected
+                          ? 'Upgrade to 24/7 Sync'
+                          : 'Reconnect & Sync'}
                   </button>
                   <button
                     type="button"
@@ -1113,7 +1129,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
             <div>
               <div style={{ fontWeight: 600, fontSize: 13.5 }}>Auto-sync on app start</div>
               <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
-                Automatically run Google Calendar sync when opening the app while your session is active
+                Immediately refresh Google Calendar when opening the app (in addition to automatic 15-min background sync)
               </div>
             </div>
             <button
@@ -1132,6 +1148,151 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
               <span className="m3-switch-thumb" />
             </button>
           </div>
+
+          {/* Multi-Calendar Picker (shown when connected via server-side Blaze sync) */}
+          {mode === 'firebase' && currentUser.calendarBackendConnected && (
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 12,
+                paddingTop: 8,
+                borderTop: '1px solid var(--md-outline-variant)',
+              }}
+            >
+              {Array.isArray(currentUser.availableCalendars) &&
+              currentUser.availableCalendars.length > 0 ? (
+                <>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: 13.5 }}>
+                        Calendars to Import into Bandwidth
+                      </div>
+                      <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+                        Pick which Google Calendars (e.g. Main, Shared Family) count toward your daily load.
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                      {currentUser.availableCalendars.map((cal) => {
+                        const selectedIds =
+                          currentUser.selectedCalendarIds && currentUser.selectedCalendarIds.length > 0
+                            ? currentUser.selectedCalendarIds
+                            : ['primary'];
+                        const isSelected = selectedIds.includes(cal.id);
+                        const toggleCal = () => {
+                          const next = isSelected
+                            ? selectedIds.filter((id) => id !== cal.id)
+                            : [...selectedIds, cal.id];
+                          if (next.length === 0) {
+                            pushToast('Keep at least one calendar selected');
+                            return;
+                          }
+                          void updateSelectedCalendars(next);
+                        };
+                        return (
+                          <button
+                            key={cal.id}
+                            type="button"
+                            role="checkbox"
+                            aria-checked={isSelected}
+                            disabled={calendarSyncing}
+                            onClick={toggleCal}
+                            className={`chip ${isSelected ? 'selected' : ''}`}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 6,
+                              padding: '6px 10px',
+                            }}
+                          >
+                            <span
+                              style={{
+                                width: 10,
+                                height: 10,
+                                borderRadius: '50%',
+                                background: cal.backgroundColor || 'var(--md-primary)',
+                                flexShrink: 0,
+                              }}
+                            />
+                            <span>{cal.summary}</span>
+                            {cal.primary && (
+                              <span style={{ fontSize: 10.5, opacity: 0.75 }}>(Primary)</span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Destination calendar for synced Bandwidth tasks */}
+                  {(() => {
+                    const writableCalendars = currentUser.availableCalendars.filter(
+                      (c) => c.primary || c.accessRole === 'owner' || c.accessRole === 'writer'
+                    );
+                    if (writableCalendars.length === 0) return null;
+                    const activeTaskCal = currentUser.taskCalendarId || 'primary';
+                    return (
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          flexWrap: 'wrap',
+                          gap: 10,
+                        }}
+                      >
+                        <div>
+                          <div style={{ fontWeight: 600, fontSize: 13.5 }}>
+                            Calendar for Synced Tasks
+                          </div>
+                          <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+                            Choose which calendar receives your scheduled tasks (completed tasks get a ✓ prefix)
+                          </div>
+                        </div>
+                        <select
+                          aria-label="Calendar for Synced Tasks"
+                          className="m3-select"
+                          style={{ width: 'auto', minWidth: 180 }}
+                          disabled={calendarSyncing}
+                          value={activeTaskCal}
+                          onChange={(e) => void updateTaskCalendarId(e.target.value)}
+                        >
+                          {writableCalendars.map((cal) => (
+                            <option key={cal.id} value={cal.id}>
+                              {cal.summary}
+                              {cal.primary ? ' (Primary)' : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    );
+                  })()}
+                </>
+              ) : (
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <div style={{ fontSize: 12.5, color: 'var(--md-on-surface-variant)' }}>
+                    Tap Sync Now to load your Google Calendars (Main, shared calendars, etc.).
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-tonal btn-sm"
+                    disabled={calendarSyncing}
+                    onClick={() => void syncGoogleCalendarNow(true)}
+                  >
+                    Load Calendars
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
           <p style={{ margin: 0, fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
             Optional power-user background bridge (<code>functions/src/index.ts</code> +{' '}

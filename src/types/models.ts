@@ -79,6 +79,7 @@ export interface Task {
   recurrenceSeriesId?: string | null;
   reminders: TaskReminder[];
   googleCalendarEventId: string | null;
+  googleCalendarSyncedAt?: string | null;
   gmailSource: GmailSource | null;
   completedAt: string | null;
   /** When set, hides a completed task from Today's Completed list while preserving daily Bandwidth & History */
@@ -183,6 +184,7 @@ export interface CalendarEventItem {
   complexity: ComplexityLevel;
   excludeFromBandwidth: boolean;
   calendarName: string;
+  calendarId?: string | null;
   isAppManagedTask?: boolean;
   /** Original Google Calendar event ID (for deep-linking / updates) */
   googleEventId?: string | null;
@@ -244,6 +246,14 @@ export interface BandwidthSettings {
   complexityMultipliers: Record<ComplexityLevel, number>;
 }
 
+export interface AvailableCalendarInfo {
+  id: string;
+  summary: string;
+  primary: boolean;
+  backgroundColor?: string;
+  accessRole?: string;
+}
+
 export interface UserProfile {
   uid: string;
   displayName: string;
@@ -261,6 +271,12 @@ export interface UserProfile {
   morningBriefing?: MorningBriefingSettings;
   calendarSyncEnabled: boolean;
   calendarAutoSyncOnStart?: boolean;
+  calendarBackendConnected?: boolean;
+  availableCalendars?: AvailableCalendarInfo[];
+  selectedCalendarIds?: string[];
+  taskCalendarId?: string;
+  lastCalendarSyncAt?: string | null;
+  timezone?: string;
   gmailSyncEnabled: boolean;
   fcmTokens?: string[];
 }

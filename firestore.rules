@@ -148,5 +148,10 @@ service cloud.firestore {
         resource.data.uid == request.auth.uid &&
         request.resource.data.uid == request.auth.uid;
     }
+
+    // Server-only Google Calendar OAuth refresh/access tokens (Admin SDK only)
+    match /calendarSecrets/{uid} {
+      allow read, write: if false;
+    }
   }
 }
