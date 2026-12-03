@@ -546,3 +546,19 @@ export async function disconnectServerGoogleCalendar(): Promise<void> {
   );
   await fn({});
 }
+
+export async function pushSingleTaskToServerCalendar(
+  taskId: string,
+  timezone?: string
+): Promise<string> {
+  const functions = getFirebaseFunctions();
+  if (!functions) {
+    throw new Error('Firebase Functions is not configured');
+  }
+  const fn = httpsCallable<
+    { taskId: string; timezone?: string },
+    { ok: boolean; googleCalendarEventId: string }
+  >(functions, 'pushTaskToGoogleCalendar');
+  const res = await fn({ taskId, timezone: timezone || getBrowserTimeZone() });
+  return res.data.googleCalendarEventId;
+}

@@ -5,6 +5,7 @@ import {
   COMPLEXITY_META,
   getCompletedTaskBandwidth,
   getEffectiveTaskBandwidth,
+  isActionableTask,
 } from '../lib/bandwidth';
 import { getTaskPriority, PRIORITY_META } from '../lib/taskSorting';
 import { formatDateTimeShort, formatDuration, formatFriendlyDate, formatTime12h, getTodayString } from '../lib/dateUtils';
@@ -40,12 +41,14 @@ export const TaskCard: React.FC<TaskCardProps> = ({
     moveTaskToDate,
     toggleSubtask,
     setTaskActualBandwidth,
+    pushTaskToCalendar,
   } = useAppStore();
 
   const [editingActual, setEditingActual] = useState(false);
   const [actualDraft, setActualDraft] = useState('');
   const [showSubtasks, setShowSubtasks] = useState(false);
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+  const [pushingToCal, setPushingToCal] = useState(false);
 
   const isDone = task.status === 'done';
   const plannedPct = getEffectiveTaskBandwidth(task, currentUser.bandwidth);
@@ -226,7 +229,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
             </span>
           )}
 
-          {task.googleCalendarEventId && (
+          {task.googleCalendarEventId ? (
             <button
               type="button"
               className="meta-badge"
@@ -242,6 +245,40 @@ export const TaskCard: React.FC<TaskCardProps> = ({
               Synced
               <Icon name="open_in_new" size={11} />
             </button>
+          ) : (
+            currentUser.calendarBackendConnected &&
+            currentUser.calendarTaskPushMode === 'manual' &&
+            Boolean(task.scheduledDate) &&
+            !isDone &&
+            task.assigneeId === currentUser.uid &&
+            isActionableTask(task) && (
+              <button
+                type="button"
+                className="meta-badge"
+                disabled={pushingToCal}
+                style={{
+                  border: '1px solid var(--md-outline-variant)',
+                  cursor: pushingToCal ? 'wait' : 'pointer',
+                  fontFamily: 'inherit',
+                  background: 'var(--md-surface-container-low)',
+                  color: 'var(--md-primary)',
+                }}
+                onClick={async (e) => {
+                  e.stopPropagation();
+                  setPushingToCal(true);
+                  try {
+                    await pushTaskToCalendar(task.id);
+                  } finally {
+                    setPushingToCal(false);
+                  }
+                }}
+                title="Add this task to Google Calendar"
+                aria-label={`Add "${task.title}" to Google Calendar`}
+              >
+                <Icon name="calendar_add_on" size={12} />
+                {pushingToCal ? 'Adding…' : 'Add to Cal'}
+              </button>
+            )
           )}
 
           {task.reminders.length > 0 && (

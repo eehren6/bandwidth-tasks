@@ -199,11 +199,13 @@ describe('googleCalendar helpers', () => {
 
     const defaulted = normalizeUserProfile({ uid: 'u1' }, 'u1');
     expect(defaulted.calendarAutoSyncOnStart).toBe(false);
+    expect(defaulted.calendarTaskPushMode).toBe('auto');
     expect(defaulted.calendarBackendConnected).toBe(false);
     const enabled = normalizeUserProfile(
       {
         uid: 'u1',
         calendarAutoSyncOnStart: true,
+        calendarTaskPushMode: 'manual',
         calendarBackendConnected: true,
         selectedCalendarIds: ['primary', 'work@example.com'],
         availableCalendars: [
@@ -216,6 +218,7 @@ describe('googleCalendar helpers', () => {
       'u1'
     );
     expect(enabled.calendarAutoSyncOnStart).toBe(true);
+    expect(enabled.calendarTaskPushMode).toBe('manual');
     expect(enabled.calendarBackendConnected).toBe(true);
     expect(enabled.selectedCalendarIds).toEqual(['primary', 'work@example.com']);
     expect(enabled.availableCalendars).toHaveLength(2);

@@ -622,6 +622,7 @@ export {
   startGoogleCalendarOAuth,
   googleCalendarOAuthCallback,
   syncGoogleCalendar,
+  pushTaskToGoogleCalendar,
   disconnectGoogleCalendarServer,
   scheduledGoogleCalendarSync,
   onTaskWrittenCalendarSync,

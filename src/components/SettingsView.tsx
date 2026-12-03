@@ -1149,6 +1149,46 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
             </button>
           </div>
 
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              flexWrap: 'wrap',
+              paddingTop: 8,
+              borderTop: '1px solid var(--md-outline-variant)',
+              opacity: mode === 'demo' || (!calendarConnected && !currentUser.calendarSyncEnabled) ? 0.6 : 1,
+            }}
+          >
+            <div>
+              <div style={{ fontWeight: 600, fontSize: 13.5 }}>Push Tasks to Google Calendar</div>
+              <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+                {currentUser.calendarTaskPushMode === 'manual'
+                  ? 'Only push a task when you tap "Add to Cal" on that task (linked tasks stay synced)'
+                  : 'Automatically push scheduled tasks when created or assigned a date'}
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className={`chip ${currentUser.calendarTaskPushMode !== 'manual' ? 'selected' : ''}`}
+                disabled={mode === 'demo' || (!calendarConnected && !currentUser.calendarSyncEnabled)}
+                onClick={() => updateCurrentUserProfile({ calendarTaskPushMode: 'auto' })}
+              >
+                Automatic
+              </button>
+              <button
+                type="button"
+                className={`chip ${currentUser.calendarTaskPushMode === 'manual' ? 'selected' : ''}`}
+                disabled={mode === 'demo' || (!calendarConnected && !currentUser.calendarSyncEnabled)}
+                onClick={() => updateCurrentUserProfile({ calendarTaskPushMode: 'manual' })}
+              >
+                Button per task
+              </button>
+            </div>
+          </div>
+
           {/* Multi-Calendar Picker (shown when connected via server-side Blaze sync) */}
           {mode === 'firebase' && currentUser.calendarBackendConnected && (
             <div

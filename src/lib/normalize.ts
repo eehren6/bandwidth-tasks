@@ -125,6 +125,7 @@ export function normalizeUserProfile(
     },
     calendarSyncEnabled: Boolean(raw.calendarSyncEnabled),
     calendarAutoSyncOnStart: Boolean(raw.calendarAutoSyncOnStart),
+    calendarTaskPushMode: raw.calendarTaskPushMode === 'manual' ? 'manual' : 'auto',
     calendarBackendConnected: Boolean(raw.calendarBackendConnected),
     ...(Array.isArray(raw.availableCalendars) ? { availableCalendars: raw.availableCalendars } : {}),
     ...(Array.isArray(raw.selectedCalendarIds) ? { selectedCalendarIds: raw.selectedCalendarIds } : {}),

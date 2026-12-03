@@ -368,6 +368,10 @@ function getUserTaskCalendarId(user: FirebaseFirestore.DocumentData): string {
   return raw || 'primary';
 }
 
+function isAutoPushTasksEnabled(user: FirebaseFirestore.DocumentData): boolean {
+  return user.calendarTaskPushMode !== 'manual';
+}
+
 function getUserTimeZone(user: FirebaseFirestore.DocumentData): string {
   return (
     (typeof user.timezone === 'string' && user.timezone.trim()) ||
@@ -726,8 +730,13 @@ export async function syncUserGoogleCalendar(
       continue;
     }
 
-    // No remote event found in window: push open scheduled tasks that don't have an event ID yet
-    if (task.status === 'todo' && inTaskWindow && !task.googleCalendarEventId) {
+    // No remote event found in window: push open scheduled tasks only when auto-push mode is active
+    if (
+      isAutoPushTasksEnabled(user) &&
+      task.status === 'todo' &&
+      inTaskWindow &&
+      !task.googleCalendarEventId
+    ) {
       const body = buildGoogleEventBodyFromTask(task, timeZone);
       const created = await calendarApiFetch<GoogleCalendarApiEvent>(
         accessToken,
@@ -1233,8 +1242,8 @@ export const onTaskWrittenCalendarSync = onDocumentWritten(
       }
     }
 
-    // Case 5: No event yet -> create one for open scheduled tasks (don't create brand-new events for already-done tasks)
-    if (after.status === 'todo') {
+    // Case 5: No event yet -> create one for open scheduled tasks only when auto-push mode is enabled
+    if (after.status === 'todo' && isAutoPushTasksEnabled(user)) {
       try {
         const created = await calendarApiFetch<GoogleCalendarApiEvent>(
           accessToken,
@@ -1254,5 +1263,99 @@ export const onTaskWrittenCalendarSync = onDocumentWritten(
         console.error(`Failed creating calendar event for task ${after.id}:`, err);
       }
     }
+  }
+);
+
+/**
+ * 7. Manual Push Single Task -> Google Calendar (Callable for "Add to Cal" button)
+ */
+export const pushTaskToGoogleCalendar = onCall(
+  { secrets: [GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET] },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError('unauthenticated', 'Sign in with Google first.');
+    }
+    const uid = request.auth.uid;
+    const taskId = typeof request.data?.taskId === 'string' ? request.data.taskId.trim() : '';
+    if (!taskId) {
+      throw new HttpsError('invalid-argument', 'Missing taskId.');
+    }
+
+    const clientId = GOOGLE_OAUTH_CLIENT_ID.value().trim();
+    const clientSecret = GOOGLE_OAUTH_CLIENT_SECRET.value().trim();
+    if (!clientId || !clientSecret) {
+      throw new HttpsError('failed-precondition', 'Google Calendar OAuth secrets are not configured.');
+    }
+
+    const db = admin.firestore();
+    const [userSnap, taskSnap] = await Promise.all([
+      db.collection('users').doc(uid).get(),
+      db.collection('tasks').doc(taskId).get(),
+    ]);
+
+    if (!userSnap.exists) {
+      throw new HttpsError('not-found', 'User profile not found.');
+    }
+    if (!taskSnap.exists) {
+      throw new HttpsError('not-found', 'Task not found.');
+    }
+
+    const user = userSnap.data() || {};
+    const task = { id: taskSnap.id, ...(taskSnap.data() as Omit<TaskDoc, 'id'>) };
+    if (task.assigneeId !== uid) {
+      throw new HttpsError('permission-denied', 'You can only push tasks assigned to you.');
+    }
+    if (!task.scheduledDate) {
+      throw new HttpsError('failed-precondition', 'Schedule a date on this task before adding it to Google Calendar.');
+    }
+
+    const accessToken = await getValidAccessTokenForUser(db, uid, clientId, clientSecret);
+    if (!accessToken) {
+      throw new HttpsError('failed-precondition', 'CALENDAR_NOT_CONNECTED');
+    }
+
+    const timeZone =
+      (typeof request.data?.timezone === 'string' && request.data.timezone.trim()) ||
+      getUserTimeZone(user);
+    const taskCalId = getUserTaskCalendarId(user);
+    const body = buildGoogleEventBodyFromTask(task, timeZone);
+    const nowIso = new Date().toISOString();
+
+    let eventId = task.googleCalendarEventId || null;
+    if (eventId) {
+      try {
+        await calendarApiFetch<GoogleCalendarApiEvent>(
+          accessToken,
+          `/calendars/${encodeURIComponent(taskCalId)}/events/${encodeURIComponent(eventId)}`,
+          { method: 'PATCH', body: JSON.stringify(body) }
+        );
+      } catch (err) {
+        const status = (err as { status?: number })?.status;
+        if (status === 404 || status === 410) {
+          eventId = null;
+        } else {
+          throw new HttpsError('internal', err instanceof Error ? err.message : 'Failed updating event');
+        }
+      }
+    }
+
+    if (!eventId) {
+      const created = await calendarApiFetch<GoogleCalendarApiEvent>(
+        accessToken,
+        `/calendars/${encodeURIComponent(taskCalId)}/events`,
+        { method: 'POST', body: JSON.stringify(body) }
+      );
+      if (!created.id) {
+        throw new HttpsError('internal', 'Google Calendar did not return an event ID.');
+      }
+      eventId = created.id;
+    }
+
+    await taskSnap.ref.update({
+      googleCalendarEventId: eventId,
+      googleCalendarSyncedAt: nowIso,
+    });
+
+    return { ok: true, googleCalendarEventId: eventId };
   }
 );

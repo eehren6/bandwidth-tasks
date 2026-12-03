@@ -271,6 +271,7 @@ export interface UserProfile {
   morningBriefing?: MorningBriefingSettings;
   calendarSyncEnabled: boolean;
   calendarAutoSyncOnStart?: boolean;
+  calendarTaskPushMode?: 'auto' | 'manual';
   calendarBackendConnected?: boolean;
   availableCalendars?: AvailableCalendarInfo[];
   selectedCalendarIds?: string[];

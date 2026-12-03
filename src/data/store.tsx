@@ -51,6 +51,7 @@ import {
   disconnectServerGoogleCalendar,
   getBrowserTimeZone,
   getStoredCalendarToken,
+  pushSingleTaskToServerCalendar,
   requestGoogleCalendarAccessToken,
   runTwoWayGoogleCalendarSync,
   startServerGoogleCalendarOAuth,
@@ -150,6 +151,7 @@ export interface AppStoreContextValue {
   syncGoogleCalendarNow: (interactive?: boolean) => Promise<boolean>;
   updateSelectedCalendars: (calendarIds: string[]) => Promise<void>;
   updateTaskCalendarId: (calendarId: string) => Promise<void>;
+  pushTaskToCalendar: (taskId: string) => Promise<boolean>;
   toggleCalendarEventIncluded: (eventId: string) => void;
   updateCalendarEventComplexity: (eventId: string, complexity: ComplexityLevel) => void;
   setDailyCapacityOverride: (dateStr: string, capacityPct: number | null, label?: string) => void;
@@ -1473,6 +1475,48 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     [currentUser, isLiveFirebase, syncDoc, pushToast]
   );
 
+  const pushTaskToCalendar = useCallback(
+    async (taskId: string): Promise<boolean> => {
+      if (!isLiveFirebase || !firebaseUser) {
+        pushToast('Sign in with Google to push tasks to Google Calendar');
+        return false;
+      }
+      const task = snapshotRef.current.tasks.find((t) => t.id === taskId);
+      if (!task) return false;
+      if (!task.scheduledDate) {
+        pushToast('Schedule a date on this task first');
+        return false;
+      }
+      if (!currentUser.calendarBackendConnected) {
+        pushToast('Connect Google Calendar in Settings first');
+        return false;
+      }
+      try {
+        const eventId = await pushSingleTaskToServerCalendar(taskId, getBrowserTimeZone());
+        const nowIso = new Date().toISOString();
+        setSnapshot((prev) => ({
+          ...prev,
+          tasks: prev.tasks.map((t) =>
+            t.id === taskId
+              ? { ...t, googleCalendarEventId: eventId, googleCalendarSyncedAt: nowIso }
+              : t
+          ),
+        }));
+        pushToast(`Added "${task.title}" to Google Calendar`);
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to push task to Google Calendar';
+        pushToast(
+          msg.includes('CALENDAR_NOT_CONNECTED')
+            ? 'Reconnect Google Calendar in Settings first'
+            : msg
+        );
+        return false;
+      }
+    },
+    [isLiveFirebase, firebaseUser, currentUser.calendarBackendConnected, pushToast]
+  );
+
   const startupCalendarSyncAttemptedUidRef = useRef<string | null>(null);
   useEffect(() => {
     if (!isLiveFirebase || !firebaseUser) {
@@ -1711,6 +1755,7 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       syncGoogleCalendarNow,
       updateSelectedCalendars,
       updateTaskCalendarId,
+      pushTaskToCalendar,
       toggleCalendarEventIncluded,
       updateCalendarEventComplexity,
       setDailyCapacityOverride,
@@ -1780,6 +1825,7 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       syncGoogleCalendarNow,
       updateSelectedCalendars,
       updateTaskCalendarId,
+      pushTaskToCalendar,
       toggleCalendarEventIncluded,
       updateCalendarEventComplexity,
       setDailyCapacityOverride,
