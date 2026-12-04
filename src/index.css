@@ -945,9 +945,19 @@ input[type='range']:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
   padding: 14px 22px;
   border-top: 1px solid var(--md-outline-variant);
   background: var(--md-surface-container-low);
+}
+
+.dialog-footer > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  max-width: 100%;
 }
 
 /* Form Fields */
@@ -1232,6 +1242,16 @@ input[type='range']:focus-visible {
 
   .toast-stack {
     bottom: 82px;
+  }
+
+  .dialog-footer {
+    padding: 12px 14px;
+    gap: 6px;
+  }
+
+  .dialog-footer .btn {
+    padding: 8px 12px;
+    font-size: 13px;
   }
 }
 
