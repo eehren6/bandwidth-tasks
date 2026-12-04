@@ -33,6 +33,9 @@ const AllTasksView = lazy(() =>
 const UpcomingView = lazy(() =>
   import('./components/UpcomingView').then((m) => ({ default: m.UpcomingView }))
 );
+const SomedayView = lazy(() =>
+  import('./components/SomedayView').then((m) => ({ default: m.SomedayView }))
+);
 const NotesView = lazy(() =>
   import('./components/NotesView').then((m) => ({ default: m.NotesView }))
 );
@@ -66,6 +69,9 @@ const GlobalSearchModal = lazy(() =>
 const MorningBriefingDialog = lazy(() =>
   import('./components/MorningBriefingDialog').then((m) => ({ default: m.MorningBriefingDialog }))
 );
+const ShareIntakeDialog = lazy(() =>
+  import('./components/ShareIntakeDialog').then((m) => ({ default: m.ShareIntakeDialog }))
+);
 
 interface EditorState {
   open: boolean;
@@ -82,6 +88,7 @@ interface EditorState {
     assigneeIds?: string[];
     listId?: string;
     scheduledDate?: string | null;
+    isSomeday?: boolean;
   };
 }
 
@@ -101,6 +108,17 @@ const WorkspaceApp: React.FC = () => {
   const [editor, setEditor] = useState<EditorState>({ open: false });
   const [quickEditNote, setQuickEditNote] = useState<Note | null>(null);
   const [quickCreateNoteOpen, setQuickCreateNoteOpen] = useState(false);
+  const [notePrefill, setNotePrefill] = useState<{
+    sessionKey: number;
+    title?: string;
+    content?: string;
+    attachments?: NoteAttachment[];
+  } | null>(null);
+  const [pendingShare, setPendingShare] = useState<{
+    title: string;
+    notes: string;
+    attachments: NoteAttachment[];
+  } | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [morningBriefingOpen, setMorningBriefingOpen] = useState(false);
   const [celebration, setCelebration] = useState<{ title: string; subtitle: string } | null>(null);
@@ -138,16 +156,7 @@ const WorkspaceApp: React.FC = () => {
         text: sharedText,
         url: sharedUrl,
       });
-      setEditor((prev) => ({
-        open: true,
-        sessionKey: (prev.sessionKey || 0) + 1,
-        existingTask: null,
-        prefill: {
-          title: parsed.title,
-          notes: parsed.notes,
-          scheduledDate: getTodayString(),
-        },
-      }));
+      setPendingShare(parsed);
       window.history.replaceState({}, '', '/');
     }
   }, []);
@@ -177,17 +186,7 @@ const WorkspaceApp: React.FC = () => {
         text: payload.text,
         images: payload.images,
       });
-      setEditor((prev) => ({
-        open: true,
-        sessionKey: (prev.sessionKey || 0) + 1,
-        existingTask: null,
-        prefill: {
-          title: parsed.title,
-          notes: parsed.notes,
-          attachments: parsed.attachments,
-          scheduledDate: getTodayString(),
-        },
-      }));
+      setPendingShare(parsed);
     };
 
     consumeAndroidQuickAction().then((pending) => {
@@ -507,6 +506,8 @@ const WorkspaceApp: React.FC = () => {
     pageTitle = 'All Open Tasks';
   } else if (activeView.type === 'upcoming') {
     pageTitle = 'Upcoming';
+  } else if (activeView.type === 'someday') {
+    pageTitle = 'Someday';
   } else if (activeView.type === 'notes') {
     pageTitle = 'Notes';
   } else if (activeView.type === 'history') {
@@ -554,6 +555,9 @@ const WorkspaceApp: React.FC = () => {
             {activeView.type === 'upcoming' && (
               <UpcomingView onEditTask={openEditTask} onOpenNewTask={openNewTask} />
             )}
+            {activeView.type === 'someday' && (
+              <SomedayView onEditTask={openEditTask} onOpenNewTask={openNewTask} />
+            )}
             {activeView.type === 'notes' && <NotesView />}
             {activeView.type === 'history' && <HistoryView onEditTask={openEditTask} />}
             {activeView.type === 'help' && <HelpGuideView />}
@@ -588,11 +592,56 @@ const WorkspaceApp: React.FC = () => {
 
         {(quickEditNote || quickCreateNoteOpen) && (
           <NoteEditorDialog
+            key={quickEditNote?.id ?? `new-note-${notePrefill?.sessionKey ?? 0}`}
             existingNote={quickEditNote}
+            prefill={
+              quickEditNote || !notePrefill
+                ? undefined
+                : {
+                    title: notePrefill.title,
+                    content: notePrefill.content,
+                    attachments: notePrefill.attachments,
+                  }
+            }
             onClose={() => {
               setQuickEditNote(null);
               setQuickCreateNoteOpen(false);
+              setNotePrefill(null);
             }}
+          />
+        )}
+
+        {pendingShare && (
+          <ShareIntakeDialog
+            shared={pendingShare}
+            onSaveAsTask={() => {
+              const shared = pendingShare;
+              setPendingShare(null);
+              setEditor((prev) => ({
+                open: true,
+                sessionKey: (prev.sessionKey || 0) + 1,
+                existingTask: null,
+                prefill: {
+                  title: shared.title,
+                  notes: shared.notes,
+                  attachments: shared.attachments,
+                  scheduledDate: getTodayString(),
+                },
+              }));
+            }}
+            onSaveAsNote={() => {
+              const shared = pendingShare;
+              setPendingShare(null);
+              setQuickEditNote(null);
+              setNotePrefill((prev) => ({
+                sessionKey: (prev?.sessionKey || 0) + 1,
+                title: shared.title,
+                content: shared.notes,
+                attachments: shared.attachments,
+              }));
+              setQuickCreateNoteOpen(true);
+            }}
+            onClose={() => setPendingShare(null)}
           />
         )}
 

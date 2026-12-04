@@ -1,4 +1,4 @@
-import { BandwidthSettings, ListSortMode, Task, TaskPriority } from '../types/models';
+import { BandwidthSettings, ListSortMode, Task, TaskList, TaskPriority } from '../types/models';
 import { getEffectiveTaskBandwidth } from './bandwidth';
 
 export const PRIORITY_ORDER: TaskPriority[] = ['none', 'low', 'medium', 'high'];
@@ -111,4 +111,17 @@ export function sortTasks(
     return (b.createdAt || '').localeCompare(a.createdAt || '');
   });
   return copy;
+}
+
+/**
+ * Sorts task lists so favorites appear first, followed by manual `order` and name.
+ */
+export function sortTaskLists(lists: TaskList[]): TaskList[] {
+  return [...lists].sort((a, b) => {
+    const favDiff = Number(Boolean(b.isFavorite)) - Number(Boolean(a.isFavorite));
+    if (favDiff !== 0) return favDiff;
+    const orderDiff = (a.order ?? 0) - (b.order ?? 0);
+    if (orderDiff !== 0) return orderDiff;
+    return a.name.localeCompare(b.name);
+  });
 }

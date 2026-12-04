@@ -29,6 +29,7 @@ export function normalizeTask(raw: Partial<Task> & { id?: string }, fallbackId =
     status: raw.status === 'done' ? 'done' : 'todo',
     scheduledDate: raw.scheduledDate ?? null,
     scheduledTime: raw.scheduledTime ?? null,
+    isSomeday: Boolean(raw.isSomeday),
     durationMinutes: typeof raw.durationMinutes === 'number' ? raw.durationMinutes : null,
     complexity: raw.complexity ?? null,
     priority:

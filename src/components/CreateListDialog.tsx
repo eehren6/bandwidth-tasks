@@ -17,6 +17,7 @@ export const CreateListDialog: React.FC<CreateListDialogProps> = ({ onClose, onC
   const [icon, setIcon] = useState('checklist');
   const [color, setColor] = useState('#1a73e8');
   const [isPrivate, setIsPrivate] = useState(false);
+  const [isFavorite, setIsFavorite] = useState(false);
   const [defaultSort, setDefaultSort] = useState<ListSortMode>('bandwidth_desc');
   const [defaultGroup, setDefaultGroup] = useState<ListGroupMode>('none');
 
@@ -29,6 +30,7 @@ export const CreateListDialog: React.FC<CreateListDialogProps> = ({ onClose, onC
       icon,
       color,
       isPrivate,
+      isFavorite,
       defaultSort,
       defaultGroup,
     });
@@ -171,6 +173,37 @@ export const CreateListDialog: React.FC<CreateListDialogProps> = ({ onClose, onC
               <option value="tag">By Tag</option>
             </select>
           </div>
+        </div>
+
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '10px 12px',
+            borderRadius: 12,
+            background: 'var(--md-surface-container)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Icon name="star" size={18} filled={isFavorite} style={{ color: isFavorite ? '#d97706' : undefined }} />
+            <div>
+              <div style={{ fontWeight: 600, fontSize: 13 }}>Favorite List</div>
+              <div style={{ fontSize: 11.5, color: 'var(--md-on-surface-variant)' }}>
+                Pin this list to the top of your lists
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-label="Favorite List"
+            aria-checked={isFavorite}
+            className={`m3-switch ${isFavorite ? 'on' : ''}`}
+            onClick={() => setIsFavorite((v) => !v)}
+          >
+            <span className="m3-switch-thumb" />
+          </button>
         </div>
 
         <div

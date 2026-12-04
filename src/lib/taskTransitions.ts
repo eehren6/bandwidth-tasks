@@ -35,9 +35,19 @@ export function applyTaskUpdate(
     ? { assignmentStatus: 'accepted', declineReason: null, declinedByUid: null }
     : {};
 
+  const somedayPatch: Partial<Task> =
+    patch.isSomeday === true
+      ? { isSomeday: true, scheduledDate: null, scheduledTime: null }
+      : typeof patch.scheduledDate === 'string' &&
+          patch.scheduledDate.length > 0 &&
+          patch.isSomeday === undefined
+        ? { isSomeday: false }
+        : {};
+
   const updated: Task = {
     ...existing,
     ...patch,
+    ...somedayPatch,
     ...assignmentPatch,
     updatedAt: nowIso,
   };

@@ -11,6 +11,8 @@ import { Icon } from './Icon';
 interface QuickAddBarProps {
   defaultListId?: string;
   defaultDate?: string | null;
+  defaultSomeday?: boolean;
+  placeholder?: string;
   onOpenFullEditor: (prefill: {
     title: string;
     durationMinutes: number | null;
@@ -20,6 +22,7 @@ interface QuickAddBarProps {
     assigneeIds?: string[];
     listId?: string;
     scheduledDate?: string | null;
+    isSomeday?: boolean;
   }) => void;
 }
 
@@ -29,6 +32,8 @@ const COMPLEXITIES: ComplexityLevel[] = ['low', 'medium', 'high', 'draining'];
 export const QuickAddBar: React.FC<QuickAddBarProps> = ({
   defaultListId,
   defaultDate = getTodayString(),
+  defaultSomeday = false,
+  placeholder,
   onOpenFullEditor,
 }) => {
   const { currentUser, allMembers, tags, createTask } = useAppStore();
@@ -62,7 +67,9 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
     manualAssigneeIds && manualAssigneeIds.length > 0
       ? manualAssigneeIds
       : [parsed.assigneeId ?? currentUser.uid];
-  const effectiveDate = parsed.scheduledDate ?? defaultDate;
+  const effectiveSomeday =
+    parsed.scheduledDate !== null ? false : parsed.isSomeday || defaultSomeday;
+  const effectiveDate = effectiveSomeday ? null : parsed.scheduledDate ?? defaultDate;
 
   const previewPct =
     parsed.bandwidthOverridePct ??
@@ -97,7 +104,8 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
         sharedAssigneeIds: sharedMeta,
         listId: defaultListId,
         scheduledDate: effectiveDate,
-        scheduledTime: parsed.scheduledTime,
+        scheduledTime: effectiveSomeday ? null : parsed.scheduledTime,
+        isSomeday: effectiveSomeday,
         tagIds: parsed.tagIds,
       });
     }
@@ -111,7 +119,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
         <input
           type="text"
           className="quick-add-input"
-          placeholder="Add a task… (e.g. Clean kitchen tomorrow 2pm 1h high)"
+          placeholder={placeholder || 'Add a task… (e.g. Clean kitchen tomorrow 2pm 1h high)'}
           value={rawText}
           onFocus={(e) => {
             setExpanded(true);
@@ -299,6 +307,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
                 assigneeIds: effectiveAssignees,
                 listId: defaultListId,
                 scheduledDate: effectiveDate,
+                isSomeday: effectiveSomeday,
               };
               resetQuickAdd();
               onOpenFullEditor(prefill);

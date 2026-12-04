@@ -25,6 +25,7 @@ export interface NaturalTaskParseResult {
   cleanTitle: string;
   scheduledDate: string | null;
   scheduledTime: string | null;
+  isSomeday: boolean;
   durationMinutes: number | null;
   complexity: ComplexityLevel | null;
   priority: TaskPriority | null;
@@ -122,6 +123,7 @@ export function parseNaturalTaskInput(
 
   let scheduledDate: string | null = null;
   let scheduledTime: string | null = null;
+  let isSomeday = false;
   let durationMinutes: number | null = null;
   let complexity: ComplexityLevel | null = null;
   let priority: TaskPriority | null = null;
@@ -338,6 +340,16 @@ export function parseNaturalTaskInput(
           scheduledDate = target;
         }
       }
+    } else {
+      const somedayMatch = /(?:^|\s)(someday)(?=\s|$|[.,!?])/i.exec(input);
+      if (somedayMatch) {
+        const start = somedayMatch.index + (somedayMatch[0].startsWith(' ') ? 1 : 0);
+        const end = somedayMatch.index + somedayMatch[0].length;
+        if (claim({ kind: 'date', raw: somedayMatch[1], label: 'Someday', start, end, value: 'someday' })) {
+          isSomeday = true;
+          scheduledDate = null;
+        }
+      }
     }
   }
 
@@ -395,6 +407,7 @@ export function parseNaturalTaskInput(
     cleanTitle: cleanTitle || input.trim(),
     scheduledDate,
     scheduledTime,
+    isSomeday,
     durationMinutes,
     complexity,
     priority,

@@ -40,6 +40,7 @@ export const AppShell: React.FC<AppShellProps> = ({
     switchDemoUser,
     signInWithGoogle,
     updateThemeSettings,
+    updateList,
   } = useAppStore();
 
   const [createListOpen, setCreateListOpen] = useState(false);
@@ -58,7 +59,19 @@ export const AppShell: React.FC<AppShellProps> = ({
   ).length;
 
   const openCount = visibleTasks.filter(
-    (t) => t.status === 'todo' && isActionableTask(t) && t.assigneeId === currentUser.uid
+    (t) =>
+      t.status === 'todo' &&
+      !t.isSomeday &&
+      isActionableTask(t) &&
+      t.assigneeId === currentUser.uid
+  ).length;
+
+  const somedayCount = visibleTasks.filter(
+    (t) =>
+      t.status === 'todo' &&
+      Boolean(t.isSomeday) &&
+      isActionableTask(t) &&
+      t.assigneeId === currentUser.uid
   ).length;
 
   const toggleLightDark = () => {
@@ -118,6 +131,16 @@ export const AppShell: React.FC<AppShellProps> = ({
           >
             <Icon name="calendar_view_week" filled={activeView.type === 'upcoming'} />
             <span>Upcoming (7d)</span>
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${activeView.type === 'someday' ? 'active' : ''}`}
+            onClick={() => onSelectView({ type: 'someday' })}
+          >
+            <Icon name="cloud_queue" filled={activeView.type === 'someday'} />
+            <span>Someday</span>
+            {somedayCount > 0 && <span className="nav-item-badge">{somedayCount}</span>}
           </button>
 
           <button
@@ -186,6 +209,14 @@ export const AppShell: React.FC<AppShellProps> = ({
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {list.name}
                 </span>
+                {list.isFavorite && (
+                  <Icon
+                    name="star"
+                    size={14}
+                    filled
+                    style={{ color: '#d97706', flexShrink: 0 }}
+                  />
+                )}
                 {list.isPrivate && <Icon name="lock" size={14} style={{ opacity: 0.7 }} />}
                 {count > 0 && <span className="nav-item-badge">{count}</span>}
               </button>
@@ -418,6 +449,7 @@ export const AppShell: React.FC<AppShellProps> = ({
           className={`mobile-nav-btn ${
             activeView.type === 'list' ||
             activeView.type === 'tags' ||
+            activeView.type === 'someday' ||
             activeView.type === 'history'
               ? 'active'
               : ''
@@ -453,6 +485,19 @@ export const AppShell: React.FC<AppShellProps> = ({
             </button>
           </div>
             <div className="dialog-body" style={{ gap: 6 }}>
+              <button
+                type="button"
+                className={`nav-item ${activeView.type === 'someday' ? 'active' : ''}`}
+                onClick={() => {
+                  onSelectView({ type: 'someday' });
+                  setMobileListsOpen(false);
+                }}
+              >
+                <Icon name="cloud_queue" />
+                <span>Someday</span>
+                {somedayCount > 0 && <span className="nav-item-badge">{somedayCount}</span>}
+              </button>
+
               <button
                 type="button"
                 className={`nav-item ${activeView.type === 'history' ? 'active' : ''}`}
@@ -491,21 +536,44 @@ export const AppShell: React.FC<AppShellProps> = ({
 
               <div style={{ borderTop: '1px solid var(--md-outline-variant)', margin: '6px 0' }} />
               {visibleLists.map((list) => (
-                <button
+                <div
                   key={list.id}
-                  type="button"
-                  className={`nav-item ${
-                    activeView.type === 'list' && activeView.listId === list.id ? 'active' : ''
-                  }`}
-                  onClick={() => {
-                    onSelectView({ type: 'list', listId: list.id });
-                    setMobileListsOpen(false);
-                  }}
+                  style={{ display: 'flex', alignItems: 'center', gap: 4 }}
                 >
-                  <Icon name={list.icon} style={{ color: list.color }} />
-                  <span>{list.name}</span>
-                  {list.isPrivate && <Icon name="lock" size={14} />}
-                </button>
+                  <button
+                    type="button"
+                    className={`nav-item ${
+                      activeView.type === 'list' && activeView.listId === list.id ? 'active' : ''
+                    }`}
+                    style={{ flex: 1, minWidth: 0 }}
+                    onClick={() => {
+                      onSelectView({ type: 'list', listId: list.id });
+                      setMobileListsOpen(false);
+                    }}
+                  >
+                    <Icon name={list.icon} style={{ color: list.color }} />
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {list.name}
+                    </span>
+                    {list.isPrivate && <Icon name="lock" size={14} />}
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    style={{ width: 34, height: 34, flexShrink: 0 }}
+                    aria-label={list.isFavorite ? `Remove ${list.name} from favorites` : `Favorite ${list.name}`}
+                    aria-pressed={Boolean(list.isFavorite)}
+                    title={list.isFavorite ? 'Unfavorite list' : 'Favorite list'}
+                    onClick={() => updateList(list.id, { isFavorite: !list.isFavorite })}
+                  >
+                    <Icon
+                      name="star"
+                      size={18}
+                      filled={Boolean(list.isFavorite)}
+                      style={{ color: list.isFavorite ? '#d97706' : 'var(--md-on-surface-variant)' }}
+                    />
+                  </button>
+                </div>
               ))}
 
               <button

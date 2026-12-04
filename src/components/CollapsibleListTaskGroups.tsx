@@ -4,7 +4,7 @@ import { TaskCard } from './TaskCard';
 import { Icon } from './Icon';
 
 interface CollapsibleListTaskGroupsProps {
-  viewKey: 'today' | 'today_overdue' | 'all_tasks';
+  viewKey: 'today' | 'today_overdue' | 'all_tasks' | 'someday';
   tasks: Task[];
   lists: TaskList[];
   onEditTask: (task: Task) => void;

@@ -37,6 +37,7 @@ interface TaskEditorDialogProps {
     assigneeIds?: string[];
     listId?: string;
     scheduledDate?: string | null;
+    isSomeday?: boolean;
   };
   onClose: () => void;
 }
@@ -103,10 +104,19 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
     if (prefill?.assigneeIds && prefill.assigneeIds.length > 0) return prefill.assigneeIds;
     return [prefill?.assigneeId ?? currentUser.uid];
   });
-  const [scheduledDate, setScheduledDate] = useState(
-    existingTask?.scheduledDate ?? (prefill?.scheduledDate === undefined ? getTodayString() : prefill.scheduledDate) ?? ''
+  const [isSomeday, setIsSomeday] = useState<boolean>(
+    Boolean(existingTask?.isSomeday ?? prefill?.isSomeday)
   );
-  const [scheduledTime, setScheduledTime] = useState(existingTask?.scheduledTime ?? '');
+  const [scheduledDate, setScheduledDate] = useState(
+    existingTask?.isSomeday || prefill?.isSomeday
+      ? ''
+      : existingTask?.scheduledDate ??
+          (prefill?.scheduledDate === undefined ? getTodayString() : prefill.scheduledDate) ??
+          ''
+  );
+  const [scheduledTime, setScheduledTime] = useState(
+    existingTask?.isSomeday || prefill?.isSomeday ? '' : existingTask?.scheduledTime ?? ''
+  );
   const [durationMinutes, setDurationMinutes] = useState<number | null>(
     existingTask?.durationMinutes ?? prefill?.durationMinutes ?? null
   );
@@ -318,8 +328,9 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
       isPrivate,
       assigneeId: effectiveAssignees[0],
       sharedAssigneeIds: sharedMeta,
-      scheduledDate: scheduledDate || null,
-      scheduledTime: scheduledTime || null,
+      scheduledDate: isSomeday ? null : scheduledDate || null,
+      scheduledTime: isSomeday ? null : scheduledTime || null,
+      isSomeday,
       durationMinutes,
       complexity,
       priority,
@@ -667,24 +678,72 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
           </div>
 
           {/* Schedule, List, Assignee & Privacy */}
-          <div className="grid-2">
-            <div className="field-group">
-              <label className="field-label">Scheduled Date</label>
-              <input
-                type="date"
-                className="m3-input"
-                value={scheduledDate}
-                onChange={(e) => setScheduledDate(e.target.value)}
-              />
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className={`chip ${!isSomeday && scheduledDate === getTodayString() ? 'selected' : ''}`}
+                onClick={() => {
+                  setIsSomeday(false);
+                  setScheduledDate(getTodayString());
+                }}
+              >
+                <Icon name="today" size={14} />
+                Today
+              </button>
+              <button
+                type="button"
+                className={`chip ${!isSomeday && !scheduledDate ? 'selected' : ''}`}
+                onClick={() => {
+                  setIsSomeday(false);
+                  setScheduledDate('');
+                  setScheduledTime('');
+                }}
+              >
+                <Icon name="event_busy" size={14} />
+                No Date
+              </button>
+              <button
+                type="button"
+                className={`chip ${isSomeday ? 'selected' : ''}`}
+                onClick={() => {
+                  const next = !isSomeday;
+                  setIsSomeday(next);
+                  if (next) {
+                    setScheduledDate('');
+                    setScheduledTime('');
+                  }
+                }}
+                title="Park this task in Someday (excluded from Today, Overdue, and daily Bandwidth)"
+              >
+                <Icon name="cloud_queue" size={14} />
+                Someday
+              </button>
             </div>
-            <div className="field-group">
-              <label className="field-label">Start Time (optional — syncs to Calendar)</label>
-              <input
-                type="time"
-                className="m3-input"
-                value={scheduledTime}
-                onChange={(e) => setScheduledTime(e.target.value)}
-              />
+
+            <div className="grid-2">
+              <div className="field-group">
+                <label className="field-label">Scheduled Date</label>
+                <input
+                  type="date"
+                  className="m3-input"
+                  value={scheduledDate}
+                  onChange={(e) => {
+                    setScheduledDate(e.target.value);
+                    if (e.target.value) setIsSomeday(false);
+                  }}
+                />
+              </div>
+              <div className="field-group">
+                <label className="field-label">Start Time (optional — syncs to Calendar)</label>
+                <input
+                  type="time"
+                  className="m3-input"
+                  value={scheduledTime}
+                  disabled={isSomeday}
+                  onChange={(e) => setScheduledTime(e.target.value)}
+                />
+              </div>
             </div>
           </div>
 

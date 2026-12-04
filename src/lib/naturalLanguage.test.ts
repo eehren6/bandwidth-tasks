@@ -105,4 +105,15 @@ describe('Natural Language Task Parser', () => {
     expect(low.cleanTitle).toBe('Sort photos');
     expect(low.priority).toBe('low');
   });
+
+  it('parses the someday keyword and clears scheduledDate', () => {
+    const res = parseNaturalTaskInput('Learn woodworking someday 2h low', {
+      todayStr: '2026-11-28',
+    });
+    expect(res.cleanTitle).toBe('Learn woodworking');
+    expect(res.isSomeday).toBe(true);
+    expect(res.scheduledDate).toBeNull();
+    expect(res.durationMinutes).toBe(120);
+    expect(res.complexity).toBe('low');
+  });
 });

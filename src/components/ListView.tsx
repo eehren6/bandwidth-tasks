@@ -43,6 +43,8 @@ export const ListView: React.FC<ListViewProps> = ({
   const [iconDraft, setIconDraft] = useState(list.icon);
   const [colorDraft, setColorDraft] = useState(list.color);
   const [privateDraft, setPrivateDraft] = useState(list.isPrivate);
+  const [favoriteDraft, setFavoriteDraft] = useState(Boolean(list.isFavorite));
+  const [showSomeday, setShowSomeday] = useState(false);
   const [showCompleted, setShowCompleted] = useState(false);
 
   const listTasks = useMemo(
@@ -51,7 +53,12 @@ export const ListView: React.FC<ListViewProps> = ({
   );
 
   const activeTasks = sortTaskItems(
-    listTasks.filter((t) => t.status === 'todo'),
+    listTasks.filter((t) => t.status === 'todo' && !t.isSomeday),
+    list.defaultSort,
+    currentUser.bandwidth
+  );
+  const somedayTasks = sortTaskItems(
+    listTasks.filter((t) => t.status === 'todo' && Boolean(t.isSomeday)),
     list.defaultSort,
     currentUser.bandwidth
   );
@@ -93,6 +100,7 @@ export const ListView: React.FC<ListViewProps> = ({
     setIconDraft(list.icon);
     setColorDraft(list.color);
     setPrivateDraft(list.isPrivate);
+    setFavoriteDraft(Boolean(list.isFavorite));
     setEditingList((v) => !v);
   };
 
@@ -105,6 +113,7 @@ export const ListView: React.FC<ListViewProps> = ({
       icon: iconDraft,
       color: colorDraft,
       isPrivate: privateDraft,
+      isFavorite: favoriteDraft,
     });
     setEditingList(false);
   };
@@ -147,6 +156,22 @@ export const ListView: React.FC<ListViewProps> = ({
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className={`btn btn-sm ${list.isFavorite ? 'btn-tonal' : 'btn-outlined'}`}
+              onClick={() => updateList(list.id, { isFavorite: !list.isFavorite })}
+              aria-pressed={Boolean(list.isFavorite)}
+              title={list.isFavorite ? 'Remove from Favorite Lists' : 'Pin to Favorite Lists'}
+            >
+              <Icon
+                name="star"
+                size={16}
+                filled={Boolean(list.isFavorite)}
+                style={{ color: list.isFavorite ? '#d97706' : undefined }}
+              />
+              {list.isFavorite ? 'Favorited' : 'Favorite'}
+            </button>
+
             <select
               className="m3-select"
               style={{ width: 'auto', padding: '6px 10px', fontSize: 12.5 }}
@@ -253,14 +278,24 @@ export const ListView: React.FC<ListViewProps> = ({
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  checked={privateDraft}
-                  onChange={(e) => setPrivateDraft(e.target.checked)}
-                />
-                Private list (only visible to {currentUser.displayName})
-              </label>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={favoriteDraft}
+                    onChange={(e) => setFavoriteDraft(e.target.checked)}
+                  />
+                  Favorite list (pin to the top of all task lists)
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={privateDraft}
+                    onChange={(e) => setPrivateDraft(e.target.checked)}
+                  />
+                  Private list (only visible to {currentUser.displayName})
+                </label>
+              </div>
 
               <div style={{ display: 'flex', gap: 8 }}>
                 <button
@@ -313,6 +348,28 @@ export const ListView: React.FC<ListViewProps> = ({
             </div>
           </section>
         ))
+      )}
+
+      {/* Someday Collapsible */}
+      {somedayTasks.length > 0 && (
+        <section>
+          <button
+            type="button"
+            className="btn btn-text"
+            style={{ paddingLeft: 4 }}
+            onClick={() => setShowSomeday((v) => !v)}
+          >
+            <Icon name={showSomeday ? 'expand_less' : 'expand_more'} size={18} />
+            Someday ({somedayTasks.length})
+          </button>
+          {showSomeday && (
+            <div className="task-list-stack" style={{ marginTop: 8 }}>
+              {somedayTasks.map((t) => (
+                <TaskCard key={t.id} task={t} onEdit={onEditTask} showListBadge={false} showDateBadge={false} />
+              ))}
+            </div>
+          )}
+        </section>
       )}
 
       {/* Completed Collapsible */}

@@ -192,6 +192,7 @@ export function computeDailyBandwidthSummary(params: {
   let todoCount = 0;
 
   for (const task of tasks) {
+    if (task.isSomeday) continue;
     if (task.assigneeId !== uid || task.scheduledDate !== date) continue;
     // Pending incoming or declined assignments don't consume your daily bandwidth until accepted
     if (task.assignmentStatus === 'pending' || task.assignmentStatus === 'declined') continue;

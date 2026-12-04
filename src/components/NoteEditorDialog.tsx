@@ -14,8 +14,15 @@ import { MemberPickerChips } from './MemberPickerChips';
 import { Icon } from './Icon';
 import { ModalDialog } from './ModalDialog';
 
+export interface NoteEditorPrefill {
+  title?: string;
+  content?: string;
+  attachments?: NoteAttachment[];
+}
+
 interface NoteEditorDialogProps {
   existingNote?: Note | null;
+  prefill?: NoteEditorPrefill;
   onClose: () => void;
 }
 
@@ -38,11 +45,15 @@ const FIELD_TYPES: { type: NoteFieldType; label: string; icon: string; placehold
   { type: 'address', label: 'Address (Maps)', icon: 'location_on', placeholder: '123 Main St, City' },
 ];
 
-export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({ existingNote, onClose }) => {
+export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
+  existingNote,
+  prefill,
+  onClose,
+}) => {
   const { household, currentUser, allMembers, tags, createNote, updateNote, deleteNote, convertNoteToTask, pushToast } = useAppStore();
 
-  const [title, setTitle] = useState(existingNote?.title ?? '');
-  const [content, setContent] = useState(existingNote?.content ?? '');
+  const [title, setTitle] = useState(existingNote?.title ?? prefill?.title ?? '');
+  const [content, setContent] = useState(existingNote?.content ?? prefill?.content ?? '');
   const [color, setColor] = useState<string | null>(existingNote?.color ?? null);
   const [pinned, setPinned] = useState(existingNote?.pinned ?? false);
   const [isPrivate, setIsPrivate] = useState(existingNote?.isPrivate ?? false);
@@ -56,7 +67,9 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({ existingNote
   const [newCheckItem, setNewCheckItem] = useState('');
 
   // Image Attachments
-  const [attachments, setAttachments] = useState<NoteAttachment[]>(existingNote?.attachments ?? []);
+  const [attachments, setAttachments] = useState<NoteAttachment[]>(
+    existingNote?.attachments ?? prefill?.attachments ?? []
+  );
   const [pendingDeletions, setPendingDeletions] = useState<string[]>([]);
   const [unsavedUploads, setUnsavedUploads] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);

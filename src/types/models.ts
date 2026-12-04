@@ -66,6 +66,8 @@ export interface Task {
   scheduledDate: string | null;
   /** HH:mm 24-hour local time, or null if all-day / anytime */
   scheduledTime: string | null;
+  /** When true, parks the task in the Someday bucket (excluded from active/overdue queues) */
+  isSomeday?: boolean;
   durationMinutes: number | null;
   complexity: ComplexityLevel | null;
   /** 4-level task priority (defaults to 'none') */
@@ -105,6 +107,7 @@ export interface TaskList {
   icon: string;
   color: string;
   isPrivate: boolean;
+  isFavorite?: boolean;
   ownerId: string;
   defaultSort: ListSortMode;
   defaultGroup: ListGroupMode;
@@ -297,6 +300,7 @@ export type ActiveNavView =
   | { type: 'today' }
   | { type: 'all_tasks' }
   | { type: 'upcoming' }
+  | { type: 'someday' }
   | { type: 'notes' }
   | { type: 'history' }
   | { type: 'help' }

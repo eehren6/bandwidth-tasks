@@ -186,6 +186,20 @@ export const TaskCard: React.FC<TaskCardProps> = ({
             </span>
           )}
 
+          {task.isSomeday && (
+            <span
+              className="meta-badge"
+              style={{
+                background: 'var(--md-secondary-container)',
+                color: 'var(--md-on-secondary-container)',
+              }}
+              title="Parked in Someday"
+            >
+              <Icon name="cloud_queue" size={12} />
+              Someday
+            </span>
+          )}
+
           {(showDateBadge || highlightOverdue) && task.scheduledDate && (
             <span
               className="meta-badge"
@@ -481,18 +495,18 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           </button>
         )}
 
-        {!isDone && highlightOverdue && (
+        {!isDone && (highlightOverdue || task.isSomeday) && (
           <button
             type="button"
             className="btn btn-tonal btn-sm"
             onClick={() => moveTaskToDate(task.id, getTodayString())}
-            title="Move overdue task to Today"
+            title={task.isSomeday ? 'Move Someday task to Today' : 'Move overdue task to Today'}
           >
             Today
           </button>
         )}
 
-        {!isDone && !highlightOverdue && (
+        {!isDone && !highlightOverdue && !task.isSomeday && (
           <button
             type="button"
             className="icon-btn"

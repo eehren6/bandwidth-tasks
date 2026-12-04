@@ -28,6 +28,7 @@ import {
 } from '../types/models';
 import { createSeedData, deriveInitials, HouseholdStateSnapshot } from './seedData';
 import { applyMaterialYouTheme } from '../lib/theme';
+import { sortTaskLists } from '../lib/taskSorting';
 import {
   applyRecurringTaskDelete,
   applyRecurringTaskUpdate,
@@ -275,9 +276,9 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   }, [currentUser.theme]);
 
   const visibleLists = useMemo(() => {
-    return snapshot.lists
-      .filter((l) => !l.isPrivate || l.ownerId === currentUser.uid)
-      .sort((a, b) => a.order - b.order);
+    return sortTaskLists(
+      snapshot.lists.filter((l) => !l.isPrivate || l.ownerId === currentUser.uid)
+    );
   }, [snapshot.lists, currentUser.uid]);
 
   const visibleListIds = useMemo(() => new Set(visibleLists.map((l) => l.id)), [visibleLists]);
@@ -569,8 +570,13 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         tagIds: input.tagIds || [],
         subtasks: input.subtasks || [],
         status: input.status || 'todo',
-        scheduledDate: input.scheduledDate === undefined ? getTodayString() : input.scheduledDate,
-        scheduledTime: input.scheduledTime ?? null,
+        isSomeday: Boolean(input.isSomeday),
+        scheduledDate: input.isSomeday
+          ? null
+          : input.scheduledDate === undefined
+            ? getTodayString()
+            : input.scheduledDate,
+        scheduledTime: input.isSomeday ? null : input.scheduledTime ?? null,
         durationMinutes: input.durationMinutes ?? null,
         complexity: input.complexity ?? null,
         priority: input.priority ?? 'none',

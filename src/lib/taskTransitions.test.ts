@@ -418,4 +418,33 @@ describe('taskTransitions', () => {
     expect(allRes.deletedTasks.map((t) => t.id)).toEqual(['t-2', 't-1', 't-3']);
     expect(allRes.createdTasks).toHaveLength(0);
   });
+
+  it('clears date/time when moving a task to Someday and clears isSomeday when scheduling a date', () => {
+    const scheduled = makeSampleTask({
+      assigneeId: 'user-eli',
+      assignmentStatus: 'accepted',
+      scheduledDate: '2026-12-03',
+      scheduledTime: '14:00',
+      isSomeday: false,
+    });
+
+    const parked = applyTaskUpdate(
+      scheduled,
+      { isSomeday: true },
+      'user-eli',
+      '2026-12-03T10:00:00.000Z'
+    );
+    expect(parked.updated.isSomeday).toBe(true);
+    expect(parked.updated.scheduledDate).toBeNull();
+    expect(parked.updated.scheduledTime).toBeNull();
+
+    const promoted = applyTaskUpdate(
+      parked.updated,
+      { scheduledDate: '2026-12-04' },
+      'user-eli',
+      '2026-12-03T11:00:00.000Z'
+    );
+    expect(promoted.updated.isSomeday).toBe(false);
+    expect(promoted.updated.scheduledDate).toBe('2026-12-04');
+  });
 });

@@ -39,7 +39,7 @@ export const AllTasksView: React.FC<AllTasksViewProps> = ({ onEditTask, onOpenNe
     const listNameMap = new Map(visibleLists.map((l) => [l.id, l.name]));
 
     const filtered = visibleTasks.filter((t) => {
-      if (t.status !== 'todo') return false;
+      if (t.status !== 'todo' || t.isSomeday) return false;
       // Incoming pending & declined tasks are surfaced in PendingAssignmentsBanner above
       if (t.assigneeId === currentUser.uid && !isActionableTask(t)) return false;
 
@@ -69,7 +69,7 @@ export const AllTasksView: React.FC<AllTasksViewProps> = ({ onEditTask, onOpenNe
   }, [visibleTasks, visibleLists, filter, sortBy, search, currentUser, today]);
 
   const myOpenCount = visibleTasks.filter(
-    (t) => t.status === 'todo' && t.assigneeId === currentUser.uid && isActionableTask(t)
+    (t) => t.status === 'todo' && !t.isSomeday && t.assigneeId === currentUser.uid && isActionableTask(t)
   ).length;
   const overdueCount = visibleTasks.filter(
     (t) =>

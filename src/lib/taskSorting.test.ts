@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { Task } from '../types/models';
+import { Task, TaskList } from '../types/models';
 import { DEFAULT_BANDWIDTH_SETTINGS } from './bandwidth';
-import { getPriorityRank, sortTasks } from './taskSorting';
+import { getPriorityRank, sortTaskLists, sortTasks } from './taskSorting';
 
 function makeTask(overrides: Partial<Task>): Task {
   return {
@@ -74,5 +74,26 @@ describe('taskSorting', () => {
 
     const sorted = sortTasks(tasks, 'bandwidth_desc', DEFAULT_BANDWIDTH_SETTINGS);
     expect(sorted.map((t) => t.id)).toEqual(['big', 'mid', 'small']);
+  });
+
+  it('sorts favorite task lists first while preserving order within each group', () => {
+    const base: Omit<TaskList, 'id' | 'name' | 'order' | 'isFavorite'> = {
+      householdId: 'hh-1',
+      icon: 'checklist',
+      color: '#1a73e8',
+      isPrivate: false,
+      ownerId: 'u1',
+      defaultSort: 'time_asc',
+      defaultGroup: 'none',
+    };
+    const lists: TaskList[] = [
+      { ...base, id: 'l1', name: 'General', order: 0, isFavorite: false },
+      { ...base, id: 'l2', name: 'Groceries', order: 1, isFavorite: true },
+      { ...base, id: 'l3', name: 'Home', order: 2 },
+      { ...base, id: 'l4', name: 'Urgent', order: 3, isFavorite: true },
+    ];
+
+    const sorted = sortTaskLists(lists);
+    expect(sorted.map((l) => l.id)).toEqual(['l2', 'l4', 'l1', 'l3']);
   });
 });

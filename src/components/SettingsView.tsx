@@ -28,6 +28,27 @@ import { Icon } from './Icon';
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const AVATAR_COLORS = ['#1a73e8', '#006a6a', '#6750a4', '#b3472a', '#1e6e3e', '#9c3b65', '#8d6000'];
 
+type SettingsSectionId =
+  | 'profile'
+  | 'bandwidth'
+  | 'appearance'
+  | 'notifications'
+  | 'calendar'
+  | 'data';
+
+const SETTINGS_SECTIONS: Array<{
+  id: SettingsSectionId;
+  label: string;
+  icon: string;
+}> = [
+  { id: 'profile', label: 'Profile & Workspace', icon: 'group' },
+  { id: 'bandwidth', label: 'Bandwidth', icon: 'speed' },
+  { id: 'appearance', label: 'Appearance & Layout', icon: 'palette' },
+  { id: 'notifications', label: 'Alerts & Android', icon: 'notifications_active' },
+  { id: 'calendar', label: 'Calendar Sync', icon: 'calendar_month' },
+  { id: 'data', label: 'Import & Data', icon: 'upload_file' },
+];
+
 interface SettingsViewProps {
   onPreviewMorningBriefing?: () => void;
 }
@@ -202,9 +223,44 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
     pushToast(`Copied workspace invite code: ${household.inviteCode}`);
   };
 
+  const [activeSection, setActiveSection] = useState<SettingsSectionId>('profile');
+
   return (
     <div className="content-container">
+      {/* Settings Section Navigation */}
+      <nav
+        role="tablist"
+        aria-label="Settings sections"
+        className="m3-card elevated"
+        style={{
+          display: 'flex',
+          gap: 8,
+          flexWrap: 'wrap',
+          padding: '10px 12px',
+        }}
+      >
+        {SETTINGS_SECTIONS.map((sec) => {
+          const isSelected = activeSection === sec.id;
+          const label =
+            sec.id === 'bandwidth' ? currentUser.bandwidth.metricName || 'Bandwidth' : sec.label;
+          return (
+            <button
+              key={sec.id}
+              type="button"
+              role="tab"
+              aria-selected={isSelected}
+              className={`chip ${isSelected ? 'selected' : ''}`}
+              onClick={() => setActiveSection(sec.id)}
+            >
+              <Icon name={sec.icon} size={16} filled={isSelected} />
+              <span>{label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
       {/* 1. Profile & Privacy */}
+      {activeSection === 'profile' && (
       <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <span
@@ -289,8 +345,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
           </button>
         </div>
       </section>
+      )}
 
       {/* 2. Import from TickTick */}
+      {activeSection === 'data' && (
       <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -389,8 +447,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
           </div>
         )}
       </section>
+      )}
 
       {/* 3. Material You Theme Studio */}
+      {activeSection === 'appearance' && (
+      <>
       <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <Icon name="palette" size={22} style={{ color: 'var(--md-primary)' }} />
@@ -574,8 +635,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
           </select>
         </div>
       </section>
+      </>
+      )}
 
       {/* 4b. Daily Morning Briefing */}
+      {activeSection === 'notifications' && (
       <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -675,8 +739,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
           </div>
         )}
       </section>
+      )}
 
       {/* 5. Personal Bandwidth Engine Configuration */}
+      {activeSection === 'bandwidth' && (
       <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <Icon name="speed" size={22} style={{ color: 'var(--md-primary)' }} />
@@ -795,8 +861,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
           </button>
         </div>
       </section>
+      )}
 
-      {/* 6. Workspace Members (up to 5), Firebase Sync & Google Integrations */}
+      {/* 6. Workspace Members (up to 5) */}
+      {activeSection === 'profile' && (
       <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -937,7 +1005,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
             </button>
           </form>
         )}
+      </section>
+      )}
 
+      {/* 7. Alerts & Android Device Controls */}
+      {activeSection === 'notifications' && (
+      <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         {/* Native Android Home-Screen Widget & Persistent Quick-Add Notification */}
         <div className="m3-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div style={{ fontWeight: 700, fontSize: 14, display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -1038,7 +1111,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
             {currentUser.notificationsEnabled ? 'Test / Refresh Push' : 'Enable Notifications'}
           </button>
         </div>
+      </section>
+      )}
 
+      {/* 8. Google Calendar 2-Way Sync */}
+      {activeSection === 'calendar' && (
+      <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         {/* Google Calendar 2-Way Sync */}
         <div className="m3-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div
@@ -1357,16 +1435,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
             add-on support.
           </p>
         </div>
-
-        {mode === 'demo' && (
-          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-            <button type="button" className="btn btn-danger-text btn-sm" onClick={resetDemoData}>
-              <Icon name="restart_alt" size={16} />
-              Reset Demo Sample Data
-            </button>
-          </div>
-        )}
       </section>
+      )}
+
+      {activeSection === 'data' && mode === 'demo' && (
+        <section className="m3-card elevated" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+          <div>
+            <div style={{ fontWeight: 700, fontSize: 14 }}>Reset Preview Data</div>
+            <div style={{ fontSize: 12.5, color: 'var(--md-on-surface-variant)' }}>
+              Restore the local demo workspace to its original sample tasks and notes
+            </div>
+          </div>
+          <button type="button" className="btn btn-danger-text btn-sm" onClick={resetDemoData}>
+            <Icon name="restart_alt" size={16} />
+            Reset Demo Sample Data
+          </button>
+        </section>
+      )}
     </div>
   );
 };

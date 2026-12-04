@@ -1,7 +1,7 @@
 # Bandwidth — Project Plan & Task Tracker
 
 ## Up Next (Features)
-*(All planned features completed — add new ideas here!)*
+- [ ] **Get Full Authorization for the App:** (Manual / Google Cloud Console) Complete Google OAuth verification for `calendar.readonly` and `calendar.events` using `https://bandwidth-tasks-app.web.app/privacy.html` and a short demo video so any Google user can connect Calendar sync without Test User limits.
 
 ## Bugs & Fixes
 - [ ] Verify latest Android APK on physical device: keyboard no longer auto-opens with blank space, top header stays fixed while scrolling, Quick-Add notification stays at top of tray, Completed Today starts collapsed, top-bar History button opens analytics cleanly, Notes Call/Email links launch native dialer/mail, and Morning Briefing alarm fires cleanly.
@@ -25,6 +25,10 @@
 - [x] **4-Level Task Priority & Custom Sorting:** Added first-class `none | low | medium | high` priority on tasks with Quick-Add parsing (`p1`–`p3`, `!high`/`!med`/`!low`), flag badges, editor picker, shared `sortTasks()` utility, and persisted sort dropdowns across Today, All Open Tasks, and Lists.
 - [x] **Collapsible Group-by-List Views:** Added `CollapsibleListTaskGroups` with persisted collapse state and Settings toggle (`dashboard.groupTasksByList`) for Today and All Open Tasks.
 - [x] **Daily Morning Briefing & Notifications:** Added configurable Morning Briefing (`in_app_banner`, `email`, `both`, `off`; default `09:00` local time) with in-app briefing dialog + Settings Preview button, Android `AlarmManager` daily headline notification (`MorningBriefingHelper` / `MorningBriefingReceiver`), and Blaze scheduled Cloud Function (`dispatchMorningBriefings`).
+- [x] **Share to Note (`ShareIntakeDialog`):** Extended Android Share Sheet and Web Share Target intake with a chooser dialog to save shared text, links, and images into either a **New Task** or a **New Note** (`NoteEditorDialog` prefill).
+- [x] **Favorite Lists (`sortTaskLists`):** Added `TaskList.isFavorite` with star toggles in the list header, list customizer, create-list dialog, and mobile Lists sheet so favorite lists automatically pin to the top everywhere.
+- [x] **Separate Sections for Settings:** Reorganized `SettingsView` into 6 clean, accessible tabbed sections (**Profile & Workspace**, **Bandwidth**, **Appearance & Layout**, **Alerts & Android**, **Calendar Sync**, and **Import & Data**).
+- [x] **Someday Feature (`SomedayView`):** Added `Task.isSomeday` with pure transition invariants (`applyTaskUpdate`), Quick-Add `someday` keyword parsing, Task Editor `Someday` chip, collapsible Someday sections in Lists, 1-tap `Today` promotion on Someday cards, and a dedicated Someday view excluded from active/overdue queues and daily Bandwidth.
 
 ## Notes / Parking Lot
 - **Dedicated Project Folder (`Bandwidth App`):** When moving the project into `Projects\Bandwidth App`, keep `AGENTS.md`, `CONTEXT.md`, `PLAN.md`, and `.env.local` in the `Bandwidth App` root (and note that the path contains a space when quoting in PowerShell).
