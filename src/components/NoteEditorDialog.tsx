@@ -8,7 +8,11 @@ import {
 } from '../types/models';
 import { useAppStore } from '../data/store';
 import { formatPhoneInput } from '../lib/phoneUtils';
-import { buildCustomField, finalizeNoteDraft } from '../lib/noteHelpers';
+import {
+  buildChecklistItemsFromText,
+  buildCustomField,
+  finalizeNoteDraft,
+} from '../lib/noteHelpers';
 import { deleteNoteImageFromStorage, uploadNoteImage } from '../lib/storage';
 import { MemberPickerChips } from './MemberPickerChips';
 import { Icon } from './Icon';
@@ -84,12 +88,24 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
   const [fieldMasked, setFieldMasked] = useState(true);
 
   const addChecklistItem = () => {
-    if (!newCheckItem.trim()) return;
-    setChecklist((prev) => [
-      ...prev,
-      { id: `nc-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, text: newCheckItem.trim(), done: false },
-    ]);
+    const items = buildChecklistItemsFromText(newCheckItem);
+    if (items.length === 0) return;
+    setChecklist((prev) => [...prev, ...items]);
     setNewCheckItem('');
+    if (items.length > 1) {
+      pushToast(`Added ${items.length} checklist items`);
+    }
+  };
+
+  const handleChecklistPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const pasted = e.clipboardData?.getData('text/plain') || '';
+    if (!/\r?\n/.test(pasted)) return;
+    const items = buildChecklistItemsFromText(pasted);
+    if (items.length <= 1) return;
+    e.preventDefault();
+    setChecklist((prev) => [...prev, ...items]);
+    setNewCheckItem('');
+    pushToast(`Added ${items.length} checklist items`);
   };
 
   const attachImageFiles = async (files: File[]) => {
@@ -295,9 +311,10 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
               <input
                 type="text"
                 className="m3-input"
-                placeholder="Add list item…"
+                placeholder="Add item or paste a list…"
                 value={newCheckItem}
                 onChange={(e) => setNewCheckItem(e.target.value)}
+                onPaste={handleChecklistPaste}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault();

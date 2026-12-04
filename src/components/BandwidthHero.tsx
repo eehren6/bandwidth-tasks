@@ -23,7 +23,7 @@ export const BandwidthHero: React.FC<BandwidthHeroProps> = ({ dateStr = getToday
     pushTaskToTomorrow,
   } = useAppStore();
 
-  const [editingCapacity, setEditingCapacity] = useState(false);
+  const [moreInfoOpen, setMoreInfoOpen] = useState(false);
   const [customCapInput, setCustomCapInput] = useState('60');
 
   const metric = getMetricTerminology(currentUser.bandwidth.metricName);
@@ -76,8 +76,15 @@ export const BandwidthHero: React.FC<BandwidthHeroProps> = ({ dateStr = getToday
     const num = Number(customCapInput);
     if (!Number.isNaN(num) && num >= 10 && num <= 200) {
       setDailyCapacityOverride(dateStr, num, num <= 70 ? 'Low-Energy Day' : 'Custom Capacity');
-      setEditingCapacity(false);
     }
+  };
+
+  const toggleMoreInfo = () => {
+    setMoreInfoOpen((prev) => {
+      const next = !prev;
+      if (next) setCustomCapInput(String(mySummary.capacityPct));
+      return next;
+    });
   };
 
   return (
@@ -105,86 +112,22 @@ export const BandwidthHero: React.FC<BandwidthHeroProps> = ({ dateStr = getToday
             </div>
           </div>
 
-          <div
+          <span
+            className="bw-stat-pill"
             style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              flexWrap: 'wrap',
-              justifyContent: 'flex-end',
+              fontWeight: 600,
+              alignSelf: 'flex-start',
+              color:
+                mySummary.overflowPct > 0
+                  ? 'var(--md-error)'
+                  : 'var(--md-on-surface-variant)',
             }}
           >
-            <button
-              type="button"
-              className={`chip ${myOverride ? 'selected' : ''}`}
-              onClick={toggleLowEnergy}
-              title="Toggle a 60% low-energy day cap"
-              style={{
-                padding: '3px 8px',
-                fontSize: 11.5,
-                gap: 4,
-                whiteSpace: 'nowrap',
-                color: myOverride ? undefined : 'var(--md-on-surface-variant)',
-                borderColor: myOverride ? undefined : 'var(--md-outline-variant)',
-              }}
-            >
-              <Icon name="self_improvement" size={14} />
-              {myOverride ? 'Reset' : 'Low energy'}
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => {
-                setCustomCapInput(String(mySummary.capacityPct));
-                setEditingCapacity((v) => !v);
-              }}
-              aria-label="Set custom capacity for today"
-              title="Set custom capacity for today"
-            >
-              <Icon name="tune" size={18} />
-            </button>
-          </div>
+            {mySummary.overflowPct > 0
+              ? `${mySummary.overflowPct}% over cap`
+              : `${mySummary.remainingHeadroomPct}% free`}
+          </span>
         </div>
-
-        {editingCapacity && (
-          <form
-            onSubmit={applyCustomCapacity}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              padding: '8px 12px',
-              borderRadius: 12,
-              background: 'var(--md-surface-container)',
-            }}
-          >
-            <span style={{ fontSize: 12.5, fontWeight: 600 }}>Today&apos;s cap %:</span>
-            <input
-              type="number"
-              min={10}
-              max={200}
-              value={customCapInput}
-              onChange={(e) => setCustomCapInput(e.target.value)}
-              className="m3-input"
-              style={{ width: 84, padding: '6px 10px' }}
-            />
-            <button type="submit" className="btn btn-filled btn-sm">
-              Apply
-            </button>
-            {myOverride && (
-              <button
-                type="button"
-                className="btn btn-text btn-sm"
-                onClick={() => {
-                  setDailyCapacityOverride(dateStr, null);
-                  setEditingCapacity(false);
-                }}
-              >
-                Default
-              </button>
-            )}
-          </form>
-        )}
 
         <div>
           <div
@@ -217,27 +160,114 @@ export const BandwidthHero: React.FC<BandwidthHeroProps> = ({ dateStr = getToday
           </div>
         </div>
 
-        <div className="bw-stats-row">
-          <span className="bw-stat-pill">
-            <span className="bw-dot used" />
-            <strong>{mySummary.usedPct}%</strong> completed ({mySummary.completedCount})
-          </span>
-          <span className="bw-stat-pill">
-            <span className="bw-dot expected" />
-            <strong>{mySummary.expectedTasksPct}%</strong> added ({mySummary.todoCount} open)
-          </span>
-          {currentUser.bandwidth.includeCalendarEvents && mySummary.calendarEventsPct > 0 && (
-            <span className="bw-stat-pill">
-              <span className="bw-dot calendar" />
-              <strong>{mySummary.calendarEventsPct}%</strong> calendar (
-              {mySummary.includedCalendarEventCount})
-            </span>
+        {/* Collapsible More Info & Daily Capacity Adjustments */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <button
+            type="button"
+            className="btn btn-text btn-sm"
+            onClick={toggleMoreInfo}
+            aria-expanded={moreInfoOpen}
+            style={{
+              alignSelf: 'flex-start',
+              padding: '2px 6px',
+              marginLeft: -6,
+              fontSize: 12.5,
+              color: 'var(--md-on-surface-variant)',
+            }}
+          >
+            <Icon name={moreInfoOpen ? 'expand_less' : 'expand_more'} size={17} />
+            {moreInfoOpen ? 'Less info' : 'More info & adjustments'}
+          </button>
+
+          {moreInfoOpen && (
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+                padding: '10px 12px',
+                borderRadius: 12,
+                background: 'var(--md-surface-container-low)',
+                border: '1px solid var(--md-outline-variant)',
+              }}
+            >
+              <div className="bw-stats-row">
+                <span className="bw-stat-pill">
+                  <span className="bw-dot used" />
+                  <strong>{mySummary.usedPct}%</strong> completed ({mySummary.completedCount})
+                </span>
+                <span className="bw-stat-pill">
+                  <span className="bw-dot expected" />
+                  <strong>{mySummary.expectedTasksPct}%</strong> added ({mySummary.todoCount} open)
+                </span>
+                {currentUser.bandwidth.includeCalendarEvents && mySummary.calendarEventsPct > 0 && (
+                  <span className="bw-stat-pill">
+                    <span className="bw-dot calendar" />
+                    <strong>{mySummary.calendarEventsPct}%</strong> calendar (
+                    {mySummary.includedCalendarEventCount})
+                  </span>
+                )}
+              </div>
+
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: 8,
+                  paddingTop: 8,
+                  borderTop: '1px solid var(--md-outline-variant)',
+                }}
+              >
+                <button
+                  type="button"
+                  className={`chip ${myOverride ? 'selected' : ''}`}
+                  onClick={toggleLowEnergy}
+                  title="Toggle a 60% low-energy day cap"
+                  style={{
+                    padding: '4px 10px',
+                    fontSize: 12,
+                    gap: 5,
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  <Icon name="self_improvement" size={15} />
+                  {myOverride ? 'Reset to default' : 'Low-Energy Day (60%)'}
+                </button>
+
+                <form
+                  onSubmit={applyCustomCapacity}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <label
+                    htmlFor="bw-custom-cap-input"
+                    style={{ fontSize: 12, fontWeight: 600, color: 'var(--md-on-surface-variant)' }}
+                  >
+                    Today&apos;s cap %:
+                  </label>
+                  <input
+                    id="bw-custom-cap-input"
+                    type="number"
+                    min={10}
+                    max={200}
+                    value={customCapInput}
+                    onChange={(e) => setCustomCapInput(e.target.value)}
+                    className="m3-input"
+                    style={{ width: 76, padding: '5px 8px', fontSize: 12.5 }}
+                  />
+                  <button type="submit" className="btn btn-filled btn-sm">
+                    Apply
+                  </button>
+                </form>
+              </div>
+            </div>
           )}
-          <span className="bw-stat-pill" style={{ marginLeft: 'auto', fontWeight: 600 }}>
-            {mySummary.overflowPct > 0
-              ? `${mySummary.overflowPct}% over cap`
-              : `${mySummary.remainingHeadroomPct}% free`}
-          </span>
         </div>
 
         {mySummary.status === 'overloaded' && (

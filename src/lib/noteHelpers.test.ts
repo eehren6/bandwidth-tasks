@@ -3,6 +3,7 @@ import {
   buildCustomField,
   finalizeNoteDraft,
   getDefaultCustomFieldLabel,
+  parseBulkChecklistText,
 } from './noteHelpers';
 
 describe('noteHelpers', () => {
@@ -64,5 +65,31 @@ describe('noteHelpers', () => {
       value: '(555) 987-6543',
       masked: true,
     });
+  });
+
+  it('parses bulk multi-line, bulleted, numbered, and checkbox lists cleanly', () => {
+    const raw = `
+      - Milk
+      * Eggs
+      • Bread
+      1. Apples
+      2) Bananas
+      - [ ] Dish soap
+      - [x] Paper towels
+      ✓ Trash bags
+
+      Coffee beans
+    `;
+    expect(parseBulkChecklistText(raw)).toEqual([
+      { text: 'Milk', done: false },
+      { text: 'Eggs', done: false },
+      { text: 'Bread', done: false },
+      { text: 'Apples', done: false },
+      { text: 'Bananas', done: false },
+      { text: 'Dish soap', done: false },
+      { text: 'Paper towels', done: true },
+      { text: 'Trash bags', done: true },
+      { text: 'Coffee beans', done: false },
+    ]);
   });
 });
