@@ -906,6 +906,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
+                flexWrap: 'wrap',
                 gap: 10,
                 padding: '8px 12px',
                 borderRadius: 12,
@@ -913,21 +914,41 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
                 border: '1px solid var(--md-outline-variant)',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span className="avatar-circle" style={{ background: member.avatarColor }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: '1 1 170px', minWidth: 0 }}>
+                <span
+                  className="avatar-circle"
+                  style={{ background: member.avatarColor, flexShrink: 0 }}
+                >
                   {member.initials}
                 </span>
-                <div>
-                  <div style={{ fontWeight: 600, fontSize: 13.5 }}>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div
+                    style={{
+                      fontWeight: 600,
+                      fontSize: 13.5,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
                     {member.displayName} {member.uid === currentUser.uid ? '(You)' : ''}
                   </div>
-                  <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+                  <div
+                    title={member.email}
+                    style={{
+                      fontSize: 12,
+                      color: 'var(--md-on-surface-variant)',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
                     {member.email}
                   </div>
                 </div>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span className="meta-badge">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0, marginLeft: 'auto' }}>
+                <span className="meta-badge" style={{ whiteSpace: 'nowrap' }}>
                   <Icon name={member.shareTasksWithGroup ? 'visibility' : 'visibility_off'} size={13} />
                   {member.shareTasksWithGroup ? 'Tasks visible' : 'Tasks private'}
                 </span>
@@ -991,16 +1012,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
               await joinHouseholdByCode(joinCode);
               setJoinCode('');
             }}
-            style={{ display: 'flex', gap: 8 }}
+            style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}
           >
             <input
               type="text"
               className="m3-input"
-              placeholder="Have a workspace invite code? Enter it here…"
+              style={{ flex: '1 1 160px', minWidth: 0 }}
+              placeholder="Invite code (e.g. BW-R276)"
               value={joinCode}
               onChange={(e) => setJoinCode(e.target.value)}
             />
-            <button type="submit" className="btn btn-outlined">
+            <button type="submit" className="btn btn-outlined" style={{ flexShrink: 0 }}>
               Join
             </button>
           </form>
