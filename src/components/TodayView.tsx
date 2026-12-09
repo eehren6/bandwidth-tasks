@@ -59,6 +59,7 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
   const [completedExpanded, setCompletedExpanded] = useState<boolean>(false);
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
   const [dragOverTaskId, setDragOverTaskId] = useState<string | null>(null);
+  const [dragOffsetY, setDragOffsetY] = useState<number>(0);
   const draggedTaskIdRef = useRef<string | null>(null);
   const dragOverTaskIdRef = useRef<string | null>(null);
   const todayListContainerRef = useRef<HTMLDivElement | null>(null);
@@ -125,76 +126,79 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
     commitManualReorder(taskId, ids[nextIdx]);
   };
 
-  const findTaskRowAtClientY = (clientY: number): string | null => {
-    const container = todayListContainerRef.current;
-    if (!container) return null;
-    const rows = Array.from(
-      container.querySelectorAll<HTMLElement>('[data-today-task-id]')
-    );
-    if (rows.length === 0) return null;
-    let closestId: string | null = null;
-    let closestDist = Infinity;
-    for (const row of rows) {
-      const rect = row.getBoundingClientRect();
-      const midY = rect.top + rect.height / 2;
-      const dist = Math.abs(clientY - midY);
-      if (dist < closestDist) {
-        closestDist = dist;
-        closestId = row.getAttribute('data-today-task-id');
-      }
-    }
-    return closestId;
-  };
-
   const startPointerDrag = (taskId: string, e: React.PointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     e.preventDefault();
     e.stopPropagation();
 
+    const container = todayListContainerRef.current;
+    const rowSlots = container
+      ? Array.from(container.querySelectorAll<HTMLElement>('[data-today-task-id]')).map((row) => {
+          const rect = row.getBoundingClientRect();
+          return {
+            id: row.getAttribute('data-today-task-id') || '',
+            midY: rect.top + rect.height / 2,
+          };
+        })
+      : [];
+
+    const startY = e.clientY;
     draggedTaskIdRef.current = taskId;
     dragOverTaskIdRef.current = taskId;
     setDraggedTaskId(taskId);
     setDragOverTaskId(taskId);
+    setDragOffsetY(0);
 
     const onMove = (ev: PointerEvent) => {
       if (draggedTaskIdRef.current !== taskId) return;
       ev.preventDefault();
-      const hitId = findTaskRowAtClientY(ev.clientY);
-      if (hitId && hitId !== dragOverTaskIdRef.current) {
-        dragOverTaskIdRef.current = hitId;
-        setDragOverTaskId(hitId);
+      setDragOffsetY(ev.clientY - startY);
+      let closestId: string | null = null;
+      let closestDist = Infinity;
+      for (const slot of rowSlots) {
+        const dist = Math.abs(ev.clientY - slot.midY);
+        if (dist < closestDist) {
+          closestDist = dist;
+          closestId = slot.id;
+        }
+      }
+      if (closestId && closestId !== dragOverTaskIdRef.current) {
+        dragOverTaskIdRef.current = closestId;
+        setDragOverTaskId(closestId);
       }
     };
 
-    const finishDrag = () => {
+    const cleanup = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', finishDrag);
       window.removeEventListener('pointercancel', cancelDrag);
-      const fromId = draggedTaskIdRef.current;
-      const toId = dragOverTaskIdRef.current;
       draggedTaskIdRef.current = null;
       dragOverTaskIdRef.current = null;
       setDraggedTaskId(null);
       setDragOverTaskId(null);
+      setDragOffsetY(0);
+    };
+
+    const finishDrag = () => {
+      const fromId = draggedTaskIdRef.current;
+      const toId = dragOverTaskIdRef.current;
+      cleanup();
       if (fromId && toId && fromId !== toId) {
         commitManualReorder(fromId, toId);
       }
     };
 
     const cancelDrag = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', finishDrag);
-      window.removeEventListener('pointercancel', cancelDrag);
-      draggedTaskIdRef.current = null;
-      dragOverTaskIdRef.current = null;
-      setDraggedTaskId(null);
-      setDragOverTaskId(null);
+      cleanup();
     };
 
     window.addEventListener('pointermove', onMove, { passive: false });
     window.addEventListener('pointerup', finishDrag);
     window.addEventListener('pointercancel', cancelDrag);
   };
+
+  const draggedIdx = draggedTaskId ? todayTodoTasks.findIndex((t) => t.id === draggedTaskId) : -1;
+  const dragOverIdx = dragOverTaskId ? todayTodoTasks.findIndex((t) => t.id === dragOverTaskId) : -1;
 
   const renderTodayTaskRow = (task: Task, showListBadge = true) => {
     if (!manualTodaySort) {
@@ -210,6 +214,11 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
 
     const isDragging = draggedTaskId === task.id;
     const isDragOver = dragOverTaskId === task.id && draggedTaskId !== task.id;
+    const dropEdgeClass = isDragOver
+      ? draggedIdx !== -1 && dragOverIdx !== -1 && draggedIdx < dragOverIdx
+        ? 'drag-over-bottom'
+        : 'drag-over-top'
+      : '';
     const dragHandleNode = (
       <button
         type="button"
@@ -236,9 +245,14 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
       <div
         key={task.id}
         data-today-task-id={task.id}
-        className={`draggable-task-row ${isDragging ? 'dragging' : ''} ${
-          isDragOver ? 'drag-over' : ''
-        }`}
+        className={`draggable-task-row ${isDragging ? 'dragging' : ''} ${dropEdgeClass}`}
+        style={
+          isDragging
+            ? {
+                transform: `translate3d(0, ${dragOffsetY}px, 0) scale(1.015)`,
+              }
+            : undefined
+        }
       >
         <TaskCard
           task={task}

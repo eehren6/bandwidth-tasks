@@ -856,19 +856,40 @@ input[type='range']:focus-visible {
 }
 
 .draggable-task-row {
+  position: relative;
   border-radius: var(--radius-lg);
-  transition: opacity 0.15s, outline-color 0.15s, transform 0.15s;
+  transition: transform 0.16s var(--ease-standard), box-shadow 0.16s var(--ease-standard);
 }
 
 .draggable-task-row.dragging {
-  opacity: 0.6;
-  transform: scale(0.99);
+  position: relative;
+  z-index: 25;
+  transition: none;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.2);
   user-select: none;
+  -webkit-user-select: none;
+  pointer-events: none;
 }
 
-.draggable-task-row.drag-over {
-  outline: 2.5px dashed var(--md-primary);
-  outline-offset: 2px;
+.draggable-task-row.drag-over-top::before,
+.draggable-task-row.drag-over-bottom::after {
+  content: '';
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--md-primary);
+  z-index: 30;
+  pointer-events: none;
+}
+
+.draggable-task-row.drag-over-top::before {
+  top: -5px;
+}
+
+.draggable-task-row.drag-over-bottom::after {
+  bottom: -5px;
 }
 
 .task-drag-handle {
