@@ -1,22 +1,20 @@
-import * as crypto from 'crypto';
 import * as admin from 'firebase-admin';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { onRequest, onCall, HttpsError } from 'firebase-functions/v2/https';
 import { defineSecret } from 'firebase-functions/params';
+import {
+  escapeHtml,
+  getLocalDateAndMinutes,
+  parseTargetMinutes,
+  secretsEqual,
+  shiftDateString,
+} from './helpers';
 
 admin.initializeApp();
 const db = admin.firestore();
 const BRIDGE_SECRET = defineSecret('BRIDGE_SECRET');
 const MAX_WORKSPACE_MEMBERS = 5;
 const MAX_BATCH_OPS = 450;
-
-function secretsEqual(provided: string, expected: string): boolean {
-  if (!provided || !expected) return false;
-  const bufA = Buffer.from(provided, 'utf8');
-  const bufB = Buffer.from(expected, 'utf8');
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
-}
 
 async function commitInChunks(
   ops: Array<(batch: FirebaseFirestore.WriteBatch) => void>
@@ -410,53 +408,6 @@ export const bridgeApi = onRequest({ secrets: [BRIDGE_SECRET], cors: false }, as
  * performance + today's/upcoming tasks summary, sends an email via Resend API when
  * RESEND_API_KEY is configured, and/or pushes a compact FCM headline banner.
  */
-function getLocalDateAndMinutes(now: Date, timeZone: string): { dateStr: string; minutes: number } {
-  const safeTz = timeZone || 'UTC';
-  try {
-    const fmt = new Intl.DateTimeFormat('en-CA', {
-      timeZone: safeTz,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-    });
-    const parts = fmt.formatToParts(now);
-    const get = (type: string) => parts.find((p) => p.type === type)?.value || '00';
-    const dateStr = `${get('year')}-${get('month')}-${get('day')}`;
-    const hour = Number(get('hour')) % 24;
-    const minute = Number(get('minute'));
-    return { dateStr, minutes: hour * 60 + minute };
-  } catch {
-    const iso = now.toISOString();
-    return {
-      dateStr: iso.slice(0, 10),
-      minutes: now.getUTCHours() * 60 + now.getUTCMinutes(),
-    };
-  }
-}
-
-function shiftDateString(ymd: string, deltaDays: number): string {
-  const [y, m, d] = ymd.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays, 12, 0, 0));
-  return dt.toISOString().slice(0, 10);
-}
-
-function parseTargetMinutes(hhmm: unknown): number {
-  const m = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm || '09:00').trim());
-  if (!m) return 9 * 60;
-  return Math.min(23, Math.max(0, Number(m[1]))) * 60 + Math.min(59, Math.max(0, Number(m[2])));
-}
-
-function escapeHtml(str: string): string {
-  return str
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
 export const dispatchMorningBriefings = onSchedule('every 15 minutes', async () => {
   const now = new Date();
   const usersSnap = await db.collection('users').get();

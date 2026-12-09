@@ -1,230 +1,53 @@
-import * as crypto from 'crypto';
 import * as admin from 'firebase-admin';
 import { onRequest, onCall, HttpsError } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { onDocumentWritten } from 'firebase-functions/v2/firestore';
 import { defineSecret } from 'firebase-functions/params';
+import {
+  FUTURE_DAYS_WINDOW,
+  GOOGLE_REVOKE_URL,
+  GOOGLE_TOKEN_URL,
+  MAX_BATCH_OPS,
+  OAUTH_SCOPES,
+  PAST_DAYS_WINDOW,
+  TASK_PAST_DAYS_WINDOW,
+  type AvailableCalendarInfo,
+  type CalendarSecretDoc,
+  type GoogleCalendarApiEvent,
+  type TaskDoc,
+} from './calendarTypes';
+import {
+  buildGoogleEventBodyFromTask,
+  buildPullPatchFromGoogleEvent,
+  eventDiffersFromTask,
+  formatTaskEventTitle,
+  getLocalDateTimeParts,
+  getUserTaskCalendarId,
+  getUserTimeZone,
+  isActionableTask,
+  isAutoPushTasksEnabled,
+  resolveSelectedCalendars,
+  sanitizeDocId,
+  shiftDateYmd,
+  shouldPullFromGoogleEvent,
+  stripCompletedPrefix,
+  taskSyncFieldsUnchanged,
+} from './calendarMapping';
+import {
+  calendarApiFetch,
+  fetchUserCalendarList,
+  getRedirectUri,
+  getValidAccessTokenForUser,
+  renderOAuthResultHtml,
+  signState,
+  verifyState,
+} from './calendarOAuth';
+
+export type { AvailableCalendarInfo };
+export { stripCompletedPrefix, formatTaskEventTitle };
 
 const GOOGLE_OAUTH_CLIENT_ID = defineSecret('GOOGLE_OAUTH_CLIENT_ID');
 const GOOGLE_OAUTH_CLIENT_SECRET = defineSecret('GOOGLE_OAUTH_CLIENT_SECRET');
-
-const CALENDAR_API_BASE = 'https://www.googleapis.com/calendar/v3';
-const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
-const GOOGLE_REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
-const OAUTH_SCOPES = [
-  'https://www.googleapis.com/auth/calendar.readonly',
-  'https://www.googleapis.com/auth/calendar.events',
-];
-const MAX_BATCH_OPS = 450;
-const PAST_DAYS_WINDOW = 30;
-const FUTURE_DAYS_WINDOW = 60;
-const TASK_PAST_DAYS_WINDOW = 7;
-
-export interface AvailableCalendarInfo {
-  id: string;
-  summary: string;
-  primary: boolean;
-  backgroundColor?: string;
-  accessRole?: string;
-}
-
-interface CalendarSecretDoc {
-  uid: string;
-  accessToken: string;
-  refreshToken: string;
-  expiresAt: number;
-  updatedAt: string;
-}
-
-interface GoogleCalendarApiEvent {
-  id: string;
-  status?: string;
-  summary?: string;
-  description?: string;
-  htmlLink?: string;
-  updated?: string;
-  start?: {
-    dateTime?: string;
-    date?: string;
-    timeZone?: string;
-  };
-  end?: {
-    dateTime?: string;
-    date?: string;
-    timeZone?: string;
-  };
-  extendedProperties?: {
-    private?: Record<string, string>;
-  };
-}
-
-interface GoogleCalendarListItem {
-  id: string;
-  summary?: string;
-  summaryOverride?: string;
-  primary?: boolean;
-  deleted?: boolean;
-  hidden?: boolean;
-  backgroundColor?: string;
-  accessRole?: string;
-}
-
-interface TaskDoc {
-  id: string;
-  householdId: string;
-  assigneeId: string;
-  assignmentStatus?: string;
-  title: string;
-  notes?: string;
-  status: 'todo' | 'done';
-  scheduledDate: string | null;
-  scheduledTime: string | null;
-  durationMinutes: number | null;
-  googleCalendarEventId?: string | null;
-  googleCalendarSyncedAt?: string | null;
-  updatedAt?: string;
-}
-
-function getRedirectUri(): string {
-  if (process.env.GOOGLE_OAUTH_REDIRECT_URI) {
-    return process.env.GOOGLE_OAUTH_REDIRECT_URI;
-  }
-  const projectId = process.env.GCLOUD_PROJECT || 'bandwidth-tasks-app';
-  return `https://${projectId}.web.app/api/gcal-oauth-callback`;
-}
-
-function signState(payload: Record<string, unknown>, secret: string): string {
-  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
-  const sig = crypto.createHmac('sha256', secret).update(encoded).digest('base64url');
-  return `${encoded}.${sig}`;
-}
-
-function verifyState(state: string, secret: string): Record<string, unknown> | null {
-  const parts = state.split('.');
-  if (parts.length !== 2) return null;
-  const [encoded, sig] = parts;
-  const expected = crypto.createHmac('sha256', secret).update(encoded).digest('base64url');
-  const bufA = Buffer.from(sig, 'utf8');
-  const bufB = Buffer.from(expected, 'utf8');
-  if (bufA.length !== bufB.length || !crypto.timingSafeEqual(bufA, bufB)) {
-    return null;
-  }
-  try {
-    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as Record<string, unknown>;
-    if (typeof parsed.exp !== 'number' || Date.now() > parsed.exp) {
-      return null;
-    }
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-function isActionableTask(task: Pick<TaskDoc, 'assignmentStatus'>): boolean {
-  return task.assignmentStatus !== 'pending' && task.assignmentStatus !== 'declined';
-}
-
-export function stripCompletedPrefix(summary: string): string {
-  return summary.replace(/^✓\s*/, '').trim();
-}
-
-export function formatTaskEventTitle(title: string, status: string): string {
-  const clean = stripCompletedPrefix(title || 'Task');
-  return status === 'done' ? `✓ ${clean}` : clean;
-}
-
-function getLocalDateTimeParts(
-  date: Date,
-  timeZone: string
-): { dateStr: string; timeStr: string } {
-  const safeTz = timeZone || 'UTC';
-  try {
-    const fmt = new Intl.DateTimeFormat('en-CA', {
-      timeZone: safeTz,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-    });
-    const parts = fmt.formatToParts(date);
-    const get = (type: string) => parts.find((p) => p.type === type)?.value || '00';
-    const hour = String(Number(get('hour')) % 24).padStart(2, '0');
-    return {
-      dateStr: `${get('year')}-${get('month')}-${get('day')}`,
-      timeStr: `${hour}:${get('minute')}`,
-    };
-  } catch {
-    const iso = date.toISOString();
-    return {
-      dateStr: iso.slice(0, 10),
-      timeStr: iso.slice(11, 16),
-    };
-  }
-}
-
-function shiftDateYmd(ymd: string, deltaDays: number): string {
-  const [y, m, d] = ymd.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays, 12, 0, 0));
-  return dt.toISOString().slice(0, 10);
-}
-
-function addMinutesToWallClock(
-  dateStr: string,
-  timeStr: string,
-  durationMinutes: number
-): string {
-  const [y, m, d] = dateStr.split('-').map(Number);
-  const [hh, mm] = timeStr.split(':').map(Number);
-  const utcMs = Date.UTC(y, m - 1, d, hh, mm, 0, 0) + durationMinutes * 60_000;
-  const end = new Date(utcMs);
-  const ey = end.getUTCFullYear();
-  const em = String(end.getUTCMonth() + 1).padStart(2, '0');
-  const ed = String(end.getUTCDate()).padStart(2, '0');
-  const eh = String(end.getUTCHours()).padStart(2, '0');
-  const emin = String(end.getUTCMinutes()).padStart(2, '0');
-  return `${ey}-${em}-${ed}T${eh}:${emin}:00`;
-}
-
-function buildGoogleEventBodyFromTask(task: TaskDoc, timeZone: string): Record<string, unknown> {
-  const scheduledDate = task.scheduledDate!;
-  const body: Record<string, unknown> = {
-    summary: formatTaskEventTitle(task.title, task.status),
-    description: task.notes || '',
-    extendedProperties: {
-      private: {
-        bandwidthTaskId: task.id,
-      },
-    },
-  };
-
-  if (task.scheduledTime) {
-    const duration = Math.max(15, task.durationMinutes || 30);
-    body.start = {
-      dateTime: `${scheduledDate}T${task.scheduledTime}:00`,
-      timeZone,
-    };
-    body.end = {
-      dateTime: addMinutesToWallClock(scheduledDate, task.scheduledTime, duration),
-      timeZone,
-    };
-  } else {
-    body.start = { date: scheduledDate };
-    body.end = { date: shiftDateYmd(scheduledDate, 1) };
-  }
-
-  return body;
-}
-
-function sanitizeDocId(uid: string, calendarId: string, eventId: string): string {
-  const cleanEvent = eventId.replace(/[^a-zA-Z0-9_-]/g, '');
-  if (calendarId === 'primary') {
-    return `${uid}_${cleanEvent}`;
-  }
-  const calHash = crypto.createHash('sha1').update(calendarId).digest('hex').slice(0, 8);
-  return `${uid}_${calHash}_${cleanEvent}`;
-}
 
 async function commitInChunks(
   db: FirebaseFirestore.Firestore,
@@ -237,246 +60,6 @@ async function commitInChunks(
     }
     await batch.commit();
   }
-}
-
-async function refreshAccessToken(
-  db: FirebaseFirestore.Firestore,
-  uid: string,
-  secretDoc: CalendarSecretDoc,
-  clientId: string,
-  clientSecret: string
-): Promise<string> {
-  if (secretDoc.accessToken && Date.now() < secretDoc.expiresAt - 120_000) {
-    return secretDoc.accessToken;
-  }
-  if (!secretDoc.refreshToken) {
-    throw new Error('NO_REFRESH_TOKEN');
-  }
-
-  const body = new URLSearchParams({
-    client_id: clientId,
-    client_secret: clientSecret,
-    refresh_token: secretDoc.refreshToken,
-    grant_type: 'refresh_token',
-  });
-
-  const resp = await fetch(GOOGLE_TOKEN_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: body.toString(),
-  });
-
-  if (!resp.ok) {
-    const errText = await resp.text().catch(() => '');
-    if (resp.status === 400 && errText.includes('invalid_grant')) {
-      // Refresh token was revoked by user; mark disconnected cleanly
-      await db.collection('calendarSecrets').doc(uid).delete().catch(() => undefined);
-      await db
-        .collection('users')
-        .doc(uid)
-        .set({ calendarBackendConnected: false, calendarSyncEnabled: false }, { merge: true })
-        .catch(() => undefined);
-      throw new Error('GOOGLE_TOKEN_REVOKED');
-    }
-    throw new Error(`Google token refresh failed (${resp.status}): ${errText.slice(0, 160)}`);
-  }
-
-  const data = (await resp.json()) as { access_token?: string; expires_in?: number };
-  if (!data.access_token) {
-    throw new Error('Google token refresh did not return an access_token');
-  }
-
-  const expiresAt = Date.now() + (data.expires_in || 3500) * 1000;
-  await db.collection('calendarSecrets').doc(uid).set(
-    {
-      accessToken: data.access_token,
-      expiresAt,
-      updatedAt: new Date().toISOString(),
-    },
-    { merge: true }
-  );
-
-  return data.access_token;
-}
-
-async function getValidAccessTokenForUser(
-  db: FirebaseFirestore.Firestore,
-  uid: string,
-  clientId: string,
-  clientSecret: string
-): Promise<string | null> {
-  const snap = await db.collection('calendarSecrets').doc(uid).get();
-  if (!snap.exists) return null;
-  const secretDoc = snap.data() as CalendarSecretDoc;
-  if (!secretDoc.refreshToken && !secretDoc.accessToken) return null;
-  return refreshAccessToken(db, uid, secretDoc, clientId, clientSecret);
-}
-
-async function calendarApiFetch<T>(
-  accessToken: string,
-  path: string,
-  init?: RequestInit
-): Promise<T> {
-  const res = await fetch(`${CALENDAR_API_BASE}${path}`, {
-    ...init,
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
-      ...(init?.headers || {}),
-    },
-  });
-
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    const err = new Error(`Google Calendar API (${res.status}): ${text.slice(0, 180)}`) as Error & {
-      status?: number;
-    };
-    err.status = res.status;
-    throw err;
-  }
-
-  if (res.status === 204) {
-    return {} as T;
-  }
-  return (await res.json()) as T;
-}
-
-async function fetchUserCalendarList(accessToken: string): Promise<AvailableCalendarInfo[]> {
-  const resp = await calendarApiFetch<{ items?: GoogleCalendarListItem[] }>(
-    accessToken,
-    '/users/me/calendarList?showHidden=false'
-  );
-  const items = Array.isArray(resp.items) ? resp.items : [];
-  return items
-    .filter((c) => c.id && !c.deleted && !c.hidden)
-    .map((c) => ({
-      id: c.primary ? 'primary' : c.id,
-      summary: (c.summaryOverride || c.summary || c.id).trim(),
-      primary: Boolean(c.primary),
-      ...(c.backgroundColor ? { backgroundColor: c.backgroundColor } : {}),
-      ...(c.accessRole ? { accessRole: c.accessRole } : {}),
-    }))
-    .sort((a, b) => {
-      if (a.primary && !b.primary) return -1;
-      if (!a.primary && b.primary) return 1;
-      return a.summary.localeCompare(b.summary);
-    });
-}
-
-function getUserTaskCalendarId(user: FirebaseFirestore.DocumentData): string {
-  const raw = typeof user.taskCalendarId === 'string' ? user.taskCalendarId.trim() : '';
-  return raw || 'primary';
-}
-
-function isAutoPushTasksEnabled(user: FirebaseFirestore.DocumentData): boolean {
-  return user.calendarTaskPushMode !== 'manual';
-}
-
-function getUserTimeZone(user: FirebaseFirestore.DocumentData): string {
-  return (
-    (typeof user.timezone === 'string' && user.timezone.trim()) ||
-    (typeof user.morningBriefing?.timezone === 'string' && user.morningBriefing.timezone.trim()) ||
-    'America/New_York'
-  );
-}
-
-function eventDiffersFromTask(
-  task: TaskDoc,
-  ev: GoogleCalendarApiEvent,
-  timeZone: string
-): boolean {
-  const expectedTitle = formatTaskEventTitle(task.title, task.status);
-  if ((ev.summary || '').trim() !== expectedTitle) return true;
-  if ((ev.description || '').trim() !== (task.notes || '').trim()) return true;
-
-  if (task.scheduledTime) {
-    if (!ev.start?.dateTime || !ev.end?.dateTime) return true;
-    const startDt = new Date(ev.start.dateTime);
-    const endDt = new Date(ev.end.dateTime);
-    if (Number.isNaN(startDt.getTime()) || Number.isNaN(endDt.getTime())) return true;
-    const localStart = getLocalDateTimeParts(startDt, timeZone);
-    const dur = Math.max(15, Math.round((endDt.getTime() - startDt.getTime()) / 60_000));
-    const expectedDur = Math.max(15, task.durationMinutes || 30);
-    if (
-      localStart.dateStr !== task.scheduledDate ||
-      localStart.timeStr !== task.scheduledTime ||
-      dur !== expectedDur
-    ) {
-      return true;
-    }
-    return false;
-  } else {
-    if (!ev.start?.date) return true;
-    if (ev.start.date !== task.scheduledDate) return true;
-    return false;
-  }
-}
-
-function buildPullPatchFromGoogleEvent(
-  task: TaskDoc,
-  ev: GoogleCalendarApiEvent,
-  timeZone: string,
-  nowIso: string
-): Record<string, unknown> | null {
-  if (ev.status === 'cancelled') {
-    if (!task.googleCalendarEventId) return null;
-    return {
-      googleCalendarEventId: null,
-      googleCalendarSyncedAt: nowIso,
-      updatedAt: nowIso,
-    };
-  }
-
-  const patch: Record<string, unknown> = {
-    googleCalendarEventId: ev.id,
-    googleCalendarSyncedAt: nowIso,
-    updatedAt: nowIso,
-  };
-  let changed = task.googleCalendarEventId !== ev.id;
-
-  const evCleanTitle = stripCompletedPrefix(ev.summary || '');
-  if (evCleanTitle && evCleanTitle !== stripCompletedPrefix(task.title || '')) {
-    patch.title = evCleanTitle;
-    changed = true;
-  }
-
-  const evNotes = (ev.description || '').trim();
-  if (evNotes !== (task.notes || '').trim()) {
-    patch.notes = ev.description || '';
-    changed = true;
-  }
-
-  if (ev.start?.dateTime && ev.end?.dateTime) {
-    const startDt = new Date(ev.start.dateTime);
-    const endDt = new Date(ev.end.dateTime);
-    if (!Number.isNaN(startDt.getTime()) && !Number.isNaN(endDt.getTime())) {
-      const localStart = getLocalDateTimeParts(startDt, timeZone);
-      const dur = Math.max(15, Math.round((endDt.getTime() - startDt.getTime()) / 60_000));
-      if (localStart.dateStr !== task.scheduledDate) {
-        patch.scheduledDate = localStart.dateStr;
-        changed = true;
-      }
-      if (localStart.timeStr !== task.scheduledTime) {
-        patch.scheduledTime = localStart.timeStr;
-        changed = true;
-      }
-      if ((task.durationMinutes || 30) !== dur) {
-        patch.durationMinutes = dur;
-        changed = true;
-      }
-    }
-  } else if (ev.start?.date) {
-    if (ev.start.date !== task.scheduledDate) {
-      patch.scheduledDate = ev.start.date;
-      changed = true;
-    }
-    if (task.scheduledTime !== null) {
-      patch.scheduledTime = null;
-      changed = true;
-    }
-  }
-
-  return changed ? patch : null;
 }
 
 export async function syncUserGoogleCalendar(
@@ -512,23 +95,14 @@ export async function syncUserGoogleCalendar(
   }
 
   const availableCalendars = await fetchUserCalendarList(accessToken);
-  const rawSelected: string[] =
-    Array.isArray(overrides?.selectedCalendarIds) && overrides!.selectedCalendarIds!.length > 0
-      ? overrides!.selectedCalendarIds!
-      : Array.isArray(user.selectedCalendarIds) && user.selectedCalendarIds.length > 0
-        ? user.selectedCalendarIds
-        : ['primary'];
-  // Ensure every selected calendar still exists in availableCalendars (or is 'primary')
   const availableMap = new Map(availableCalendars.map((c) => [c.id, c]));
-  const selectedIds = Array.from(
-    new Set(rawSelected.filter((id) => id === 'primary' || availableMap.has(id)))
+  const { selectedIds, taskCalendarId } = resolveSelectedCalendars(
+    availableCalendars,
+    overrides?.selectedCalendarIds,
+    user.selectedCalendarIds,
+    overrides?.taskCalendarId,
+    user
   );
-  if (selectedIds.length === 0) {
-    selectedIds.push('primary');
-  }
-  const rawTaskCalId = overrides?.taskCalendarId?.trim() || getUserTaskCalendarId(user);
-  const taskCalendarId =
-    rawTaskCalId === 'primary' || availableMap.has(rawTaskCalId) ? rawTaskCalId : 'primary';
 
   const now = new Date();
   const nowIso = now.toISOString();
@@ -689,11 +263,7 @@ export async function syncUserGoogleCalendar(
       }
 
       if (eventDiffersFromTask(task, remoteEv, timeZone)) {
-        const evUpdatedMs = Date.parse(remoteEv.updated || '') || 0;
-        const taskUpdatedMs = Date.parse(task.updatedAt || '') || 0;
-        const lastSyncedMs = Date.parse(task.googleCalendarSyncedAt || '') || 0;
-
-        if (evUpdatedMs > Math.max(taskUpdatedMs, lastSyncedMs) + 2000) {
+        if (shouldPullFromGoogleEvent(task, remoteEv)) {
           // Google Calendar was edited more recently -> pull into Bandwidth
           const pullPatch = buildPullPatchFromGoogleEvent(task, remoteEv, timeZone, nowIso);
           if (pullPatch) {
@@ -828,43 +398,6 @@ export const startGoogleCalendarOAuth = onCall(
     };
   }
 );
-
-function renderOAuthResultHtml(title: string, message: string, success: boolean): string {
-  const accent = success ? '#1a73e8' : '#b3261e';
-  const appUrl = `https://${process.env.GCLOUD_PROJECT || 'bandwidth-tasks-app'}.web.app/`;
-  return `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>${title}</title>
-  <style>
-    body { font-family: system-ui, -apple-system, sans-serif; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; background: #f8f9fa; color: #1f1f1f; padding: 20px; }
-    .card { background: #fff; border-radius: 16px; padding: 28px 24px; max-width: 420px; width: 100%; box-shadow: 0 4px 20px rgba(0,0,0,0.08); text-align: center; }
-    h1 { font-size: 20px; margin: 0 0 10px; color: ${accent}; }
-    p { font-size: 14px; color: #5f6368; line-height: 1.5; margin: 0 0 20px; }
-    .btn { display: inline-block; background: ${accent}; color: #fff; text-decoration: none; padding: 10px 20px; border-radius: 999px; font-weight: 600; font-size: 14px; border: none; cursor: pointer; }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <h1>${title}</h1>
-    <p>${message}</p>
-    <a class="btn" href="${appUrl}" onclick="if (window.opener) { window.close(); return false; }">Return to Bandwidth</a>
-  </div>
-  <script>
-    try {
-      if (window.opener) {
-        window.opener.postMessage({ type: 'BANDWIDTH_GCAL_OAUTH_DONE', success: ${success ? 'true' : 'false'} }, '*');
-        ${success ? 'setTimeout(function() { try { window.close(); } catch (e) {} }, 1200);' : ''}
-      } else if (${success ? 'true' : 'false'}) {
-        setTimeout(function() { window.location.replace(${JSON.stringify(appUrl)}); }, 1500);
-      }
-    } catch (e) {}
-  </script>
-</body>
-</html>`;
-}
 
 /**
  * 2. Google Calendar OAuth Callback (exchanges code for refresh token + runs initial sync)
@@ -1109,19 +642,6 @@ export const scheduledGoogleCalendarSync = onSchedule(
     }
   }
 );
-
-function taskSyncFieldsUnchanged(before: TaskDoc, after: TaskDoc): boolean {
-  return (
-    before.title === after.title &&
-    (before.notes || '') === (after.notes || '') &&
-    before.status === after.status &&
-    before.scheduledDate === after.scheduledDate &&
-    before.scheduledTime === after.scheduledTime &&
-    (before.durationMinutes || null) === (after.durationMinutes || null) &&
-    before.assigneeId === after.assigneeId &&
-    (before.assignmentStatus || 'accepted') === (after.assignmentStatus || 'accepted')
-  );
-}
 
 /**
  * 6. Real-Time Task -> Google Calendar Push (Firestore Trigger)

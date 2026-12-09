@@ -1,4 +1,4 @@
-name: Build Android APK
+name: CI & Build Android APK
 
 on:
   workflow_dispatch:
@@ -6,9 +6,54 @@ on:
     branches: [ main ]
     paths-ignore:
       - '**.md'
+  pull_request:
+    branches: [ main ]
+    paths-ignore:
+      - '**.md'
 
 jobs:
+  quality-checks:
+    name: Web, Functions & Firestore Rules Checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Setup Java 21 (for Firestore Emulator)
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install web dependencies
+        run: npm ci
+
+      - name: Typecheck & run web unit tests
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Verify production web bundle
+        run: npm run build
+
+      - name: Install & test Cloud Functions
+        run: |
+          npm --prefix functions ci
+          npm --prefix functions test
+
+      - name: Run Firestore Security Rules tests
+        run: npx --yes firebase-tools emulators:exec --only firestore --project bandwidth-tasks-rules-test "npm run test:rules"
+
   build-apk:
+    name: Lint & Build Android APK
+    needs: quality-checks
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -59,11 +104,11 @@ jobs:
             keytool -changealias -keystore android/app/debug.p12 -storetype PKCS12 -storepass android -alias "$ALIAS" -destalias androiddebugkey
           fi
 
-      - name: Build Debug APK
+      - name: Lint & Build Debug APK
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew lintDebug assembleDebug
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7
