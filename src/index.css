@@ -857,15 +857,17 @@ input[type='range']:focus-visible {
 
 .draggable-task-row {
   border-radius: var(--radius-lg);
-  transition: opacity 0.15s, outline-color 0.15s;
+  transition: opacity 0.15s, outline-color 0.15s, transform 0.15s;
 }
 
 .draggable-task-row.dragging {
-  opacity: 0.5;
+  opacity: 0.6;
+  transform: scale(0.99);
+  user-select: none;
 }
 
 .draggable-task-row.drag-over {
-  outline: 2px dashed var(--md-primary);
+  outline: 2.5px dashed var(--md-primary);
   outline-offset: 2px;
 }
 
@@ -873,24 +875,30 @@ input[type='range']:focus-visible {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  min-width: 24px;
-  height: 32px;
+  width: 32px;
+  min-width: 32px;
+  height: 36px;
   padding: 0;
-  margin-left: -4px;
+  margin-left: -6px;
   border: none;
-  border-radius: 8px;
+  border-radius: 10px;
   background: transparent;
   color: var(--md-on-surface-variant);
   cursor: grab;
   touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
   flex-shrink: 0;
+}
+
+.task-drag-handle:hover,
+.task-drag-handle:active {
+  color: var(--md-primary);
+  background: var(--md-surface-container-high);
 }
 
 .task-drag-handle:active {
   cursor: grabbing;
-  color: var(--md-primary);
-  background: var(--md-surface-container-high);
 }
 
 /* Quick Add Composer */

@@ -10,6 +10,7 @@ interface CollapsibleListTaskGroupsProps {
   onEditTask: (task: Task) => void;
   showDateBadge?: boolean;
   todayStr?: string;
+  renderTask?: (task: Task) => React.ReactNode;
 }
 
 interface ListGroupBucket {
@@ -38,6 +39,7 @@ export const CollapsibleListTaskGroups: React.FC<CollapsibleListTaskGroupsProps>
   onEditTask,
   showDateBadge = false,
   todayStr,
+  renderTask,
 }) => {
   const storageKey = `bandwidth_collapsed_lists_${viewKey}`;
   const [collapsedMap, setCollapsedMap] = useState<Record<string, boolean>>(() =>
@@ -174,18 +176,22 @@ export const CollapsibleListTaskGroups: React.FC<CollapsibleListTaskGroupsProps>
 
             {!isCollapsed && (
               <div className="task-list-stack">
-                {group.tasks.map((task) => (
-                  <TaskCard
-                    key={task.id}
-                    task={task}
-                    onEdit={onEditTask}
-                    showListBadge={false}
-                    showDateBadge={showDateBadge}
-                    highlightOverdue={Boolean(
-                      todayStr && task.scheduledDate && task.scheduledDate < todayStr
-                    )}
-                  />
-                ))}
+                {group.tasks.map((task) =>
+                  renderTask ? (
+                    <React.Fragment key={task.id}>{renderTask(task)}</React.Fragment>
+                  ) : (
+                    <TaskCard
+                      key={task.id}
+                      task={task}
+                      onEdit={onEditTask}
+                      showListBadge={false}
+                      showDateBadge={showDateBadge}
+                      highlightOverdue={Boolean(
+                        todayStr && task.scheduledDate && task.scheduledDate < todayStr
+                      )}
+                    />
+                  )
+                )}
               </div>
             )}
           </div>
