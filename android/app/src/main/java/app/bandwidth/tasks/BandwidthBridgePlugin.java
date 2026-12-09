@@ -144,9 +144,17 @@ public class BandwidthBridgePlugin extends Plugin {
                 tasks != null ? tasks.toString() : "[]"
             );
         }
+        if (call.hasOption("notes")) {
+            JSArray notes = call.getArray("notes");
+            editor.putString(
+                NoteWidgetProvider.KEY_NOTES_JSON,
+                notes != null ? notes.toString() : "[]"
+            );
+        }
         editor.apply();
 
         BandwidthWidgetProvider.updateAllWidgets(ctx);
+        NoteWidgetProvider.updateAllWidgets(ctx);
         if (QuickAddNotificationHelper.isEnabled(ctx)) {
             QuickAddNotificationHelper.show(ctx);
         }
@@ -418,6 +426,74 @@ public class BandwidthBridgePlugin extends Plugin {
             call.resolve(res);
         } catch (Exception e) {
             call.reject("Could not open URL: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void shareText(PluginCall call) {
+        String title = call.getString("title", "Bandwidth");
+        String text = call.getString("text", "");
+        if (text == null || text.trim().isEmpty()) {
+            call.reject("Nothing to share");
+            return;
+        }
+        try {
+            Intent sendIntent = new Intent(Intent.ACTION_SEND);
+            sendIntent.setType("text/plain");
+            sendIntent.putExtra(Intent.EXTRA_SUBJECT, title != null ? title : "Bandwidth");
+            sendIntent.putExtra(Intent.EXTRA_TEXT, text);
+            Intent chooser = Intent.createChooser(sendIntent, title != null && !title.isEmpty() ? title : "Share");
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(chooser);
+            JSObject res = new JSObject();
+            res.put("ok", true);
+            call.resolve(res);
+        } catch (Exception e) {
+            call.reject("Could not open share sheet: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void shareCsvFile(PluginCall call) {
+        String rawFilename = call.getString("filename", "bandwidth-export.csv");
+        String content = call.getString("content", "");
+        if (content == null) content = "";
+        String safeName = rawFilename != null
+            ? rawFilename.replaceAll("[^a-zA-Z0-9._-]", "_")
+            : "bandwidth-export.csv";
+        if (!safeName.toLowerCase(Locale.US).endsWith(".csv")) {
+            safeName = safeName + ".csv";
+        }
+        try {
+            Context appCtx = getContext().getApplicationContext();
+            File exportsDir = new File(appCtx.getCacheDir(), "exports");
+            if (!exportsDir.exists() && !exportsDir.mkdirs()) {
+                call.reject("Could not prepare export directory");
+                return;
+            }
+            File outFile = new File(exportsDir, safeName);
+            try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                fos.write(content.getBytes("UTF-8"));
+                fos.flush();
+            }
+            Uri fileUri = FileProvider.getUriForFile(
+                appCtx,
+                appCtx.getPackageName() + ".fileprovider",
+                outFile
+            );
+            Intent shareIntent = new Intent(Intent.ACTION_SEND);
+            shareIntent.setType("text/csv");
+            shareIntent.putExtra(Intent.EXTRA_STREAM, fileUri);
+            shareIntent.putExtra(Intent.EXTRA_SUBJECT, safeName);
+            shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Intent chooser = Intent.createChooser(shareIntent, "Export CSV");
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(chooser);
+            JSObject res = new JSObject();
+            res.put("ok", true);
+            call.resolve(res);
+        } catch (Exception e) {
+            call.reject("Could not export CSV: " + e.getMessage());
         }
     }
 

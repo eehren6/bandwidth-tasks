@@ -96,6 +96,7 @@ const WorkspaceApp: React.FC = () => {
   const {
     visibleLists,
     visibleTasks,
+    visibleNotes,
     calendarEvents,
     dailyOverrides,
     currentUser,
@@ -108,6 +109,7 @@ const WorkspaceApp: React.FC = () => {
   const [editor, setEditor] = useState<EditorState>({ open: false });
   const [quickEditNote, setQuickEditNote] = useState<Note | null>(null);
   const [quickCreateNoteOpen, setQuickCreateNoteOpen] = useState(false);
+  const [pendingOpenNoteId, setPendingOpenNoteId] = useState<string | null>(null);
   const [notePrefill, setNotePrefill] = useState<{
     sessionKey: number;
     title?: string;
@@ -175,6 +177,14 @@ const WorkspaceApp: React.FC = () => {
       } else if (action === 'new_note') {
         setActiveView({ type: 'notes' });
         setQuickCreateNoteOpen(true);
+      } else if (action.startsWith('open_note:')) {
+        const targetNoteId = action.slice('open_note:'.length).trim();
+        setActiveView({ type: 'notes' });
+        if (targetNoteId) {
+          setPendingOpenNoteId(targetNoteId);
+        } else {
+          setQuickCreateNoteOpen(true);
+        }
       } else if (action === 'morning_briefing') {
         setActiveView({ type: 'today' });
         setMorningBriefingOpen(true);
@@ -220,7 +230,25 @@ const WorkspaceApp: React.FC = () => {
     };
   }, []);
 
-  // Keep native Android home-screen widget in sync with Today's tasks & Bandwidth
+  // Open a specific note when launched from an Android Individual Note home-screen widget
+  useEffect(() => {
+    if (!pendingOpenNoteId || authLoading || needsLogin || !tasksHydrated) return;
+    const found = visibleNotes.find((n) => n.id === pendingOpenNoteId);
+    if (found) {
+      setActiveView({ type: 'notes' });
+      setQuickEditNote(found);
+      setQuickCreateNoteOpen(false);
+      setPendingOpenNoteId(null);
+    } else {
+      // Note may have been deleted; open new note composer so user isn't stuck
+      setActiveView({ type: 'notes' });
+      setQuickEditNote(null);
+      setQuickCreateNoteOpen(true);
+      setPendingOpenNoteId(null);
+    }
+  }, [pendingOpenNoteId, visibleNotes, authLoading, needsLogin, tasksHydrated]);
+
+  // Keep native Android home-screen widgets in sync with Today's tasks, Bandwidth & Notes
   useEffect(() => {
     if (!isNativeAndroid() || authLoading || needsLogin) return;
     const today = getTodayString();
@@ -250,6 +278,17 @@ const WorkspaceApp: React.FC = () => {
         typeof window !== 'undefined' &&
         window.matchMedia('(prefers-color-scheme: dark)').matches);
 
+    const sortedNotesForWidget = [...visibleNotes]
+      .sort((a, b) => {
+        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+        return (b.updatedAt || '').localeCompare(a.updatedAt || '');
+      })
+      .map((n) => ({
+        id: n.id,
+        title: n.title || 'Untitled Note',
+        color: n.color ?? null,
+      }));
+
     syncAndroidWidget({
       metricLabel: currentUser.bandwidth.metricName || 'Bandwidth',
       usedPercent: summary.totalExpectedPct,
@@ -260,6 +299,7 @@ const WorkspaceApp: React.FC = () => {
         bandwidth: getEffectiveTaskBandwidth(t, currentUser.bandwidth),
         completed: t.status === 'done',
       })),
+      notes: sortedNotesForWidget,
     });
 
     const mb = currentUser.morningBriefing;
@@ -278,7 +318,7 @@ const WorkspaceApp: React.FC = () => {
       title: briefing.headlineTitle,
       body: briefing.headlineBody,
     });
-  }, [visibleTasks, calendarEvents, dailyOverrides, currentUser, authLoading, needsLogin]);
+  }, [visibleTasks, visibleNotes, calendarEvents, dailyOverrides, currentUser, authLoading, needsLogin]);
 
   // Trigger in-app Morning Briefing once per day after configured local time
   useEffect(() => {
@@ -527,7 +567,11 @@ const WorkspaceApp: React.FC = () => {
       <AppShell
         activeView={activeView}
         onSelectView={setActiveView}
-        onOpenNewTask={() => openNewTask()}
+        onOpenNewTask={() =>
+          openNewTask(
+            activeView.type === 'list' && activeList ? { listId: activeList.id } : undefined
+          )
+        }
         onOpenNewNote={() => setQuickCreateNoteOpen(true)}
         onOpenSearch={() => setSearchOpen(true)}
         title={pageTitle}

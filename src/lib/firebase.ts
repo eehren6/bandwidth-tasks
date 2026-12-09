@@ -17,10 +17,32 @@ import { getStorage, FirebaseStorage } from 'firebase/storage';
 import { getMessaging, isSupported as isMessagingSupported, Messaging } from 'firebase/messaging';
 import { getFunctions, Functions } from 'firebase/functions';
 
+export function resolveAuthDomain(
+  configuredAuthDomain: string | undefined,
+  projectId: string | undefined,
+  currentHostname?: string
+): string | undefined {
+  if (!configuredAuthDomain) return configuredAuthDomain;
+  const host =
+    currentHostname ?? (typeof window !== 'undefined' ? window.location.hostname : '');
+  if (
+    projectId &&
+    (host === `${projectId}.web.app` || host === `${projectId}.firebaseapp.com`)
+  ) {
+    return host;
+  }
+  return configuredAuthDomain;
+}
+
+const projectId = import.meta.env.VITE_FIREBASE_PROJECT_ID as string | undefined;
+
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY as string | undefined,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN as string | undefined,
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID as string | undefined,
+  authDomain: resolveAuthDomain(
+    import.meta.env.VITE_FIREBASE_AUTH_DOMAIN as string | undefined,
+    projectId
+  ),
+  projectId,
   storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET as string | undefined,
   messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID as string | undefined,
   appId: import.meta.env.VITE_FIREBASE_APP_ID as string | undefined,

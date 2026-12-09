@@ -7,6 +7,12 @@ export interface WidgetTaskItem {
   completed: boolean;
 }
 
+export interface WidgetNoteItem {
+  id: string;
+  title: string;
+  color?: string | null;
+}
+
 export interface SyncWidgetPayload {
   metricLabel?: string;
   usedPercent?: number;
@@ -14,6 +20,7 @@ export interface SyncWidgetPayload {
   alphaPercent?: number;
   darkMode?: boolean;
   tasks?: WidgetTaskItem[];
+  notes?: WidgetNoteItem[];
 }
 
 export interface NativeAndroidSettings {
@@ -42,6 +49,8 @@ interface BandwidthBridgePlugin {
     url: string;
   }): Promise<{ ok: boolean; needsPermission?: boolean }>;
   openExternalUrl(options: { url: string }): Promise<{ ok: boolean }>;
+  shareText(options: { title: string; text: string }): Promise<{ ok: boolean }>;
+  shareCsvFile(options: { filename: string; content: string }): Promise<{ ok: boolean }>;
   getNativeSettings(): Promise<NativeAndroidSettings>;
   consumeQuickAction(): Promise<{ action: string | null }>;
   consumeSharePayload(): Promise<{
@@ -126,6 +135,56 @@ export async function openExternalUrl(url: string): Promise<void> {
     return;
   }
   window.open(url, '_blank', 'noopener,noreferrer');
+}
+
+export async function shareTextOut(options: {
+  title: string;
+  text: string;
+}): Promise<'native' | 'web' | 'clipboard' | 'cancelled' | 'failed'> {
+  const title = options.title.trim() || 'Bandwidth';
+  const text = options.text.trim();
+  if (!text) return 'failed';
+
+  if (isNativeAndroid()) {
+    try {
+      await BandwidthBridge.shareText({ title, text });
+      return 'native';
+    } catch {
+      // Fall through to Web Share / clipboard fallback
+    }
+  }
+
+  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+    try {
+      await navigator.share({ title, text });
+      return 'web';
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        return 'cancelled';
+      }
+    }
+  }
+
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return 'clipboard';
+    } catch {
+      return 'failed';
+    }
+  }
+
+  return 'failed';
+}
+
+export async function shareAndroidCsvFile(filename: string, content: string): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+  try {
+    const res = await BandwidthBridge.shareCsvFile({ filename, content });
+    return Boolean(res?.ok);
+  } catch {
+    return false;
+  }
 }
 
 export async function getAndroidNativeSettings(): Promise<NativeAndroidSettings> {

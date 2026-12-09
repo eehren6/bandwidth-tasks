@@ -16,8 +16,9 @@ import { calculateDefaultBandwidth, COMPLEXITY_META } from '../lib/bandwidth';
 import { getTaskPriority, PRIORITY_META, PRIORITY_ORDER } from '../lib/taskSorting';
 import { getMetricTerminology } from '../config/terminology';
 import { formatRecurrenceSummary } from '../lib/recurrence';
-import { formatDateTimeShort, getTodayString } from '../lib/dateUtils';
-import { openExternalUrl } from '../lib/androidBridge';
+import { formatCreatedDateTime, formatDateTimeShort, getTodayString } from '../lib/dateUtils';
+import { openExternalUrl, shareTextOut } from '../lib/androidBridge';
+import { formatTaskForShare } from '../lib/shareFormat';
 import { deleteNoteImageFromStorage, uploadNoteImage } from '../lib/storage';
 import { MemberPickerChips } from './MemberPickerChips';
 import { Icon } from './Icon';
@@ -391,6 +392,26 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
     onClose();
   };
 
+  const handleShareTask = async () => {
+    const chosenList = visibleLists.find((l) => l.id === listId);
+    const payload = formatTaskForShare({
+      title,
+      notes,
+      listName: chosenList?.name,
+      scheduledDate: isSomeday ? null : scheduledDate || null,
+      scheduledTime: isSomeday ? null : scheduledTime || null,
+      subtasks,
+    });
+    const result = await shareTextOut(payload);
+    if (result === 'clipboard') {
+      pushToast('Task details copied to clipboard');
+    } else if (result === 'failed') {
+      pushToast('Nothing to share yet');
+    }
+  };
+
+  const createdLabel = existingTask ? formatCreatedDateTime(existingTask.createdAt) : '';
+
   return (
     <ModalDialog
       as="form"
@@ -401,9 +422,20 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
     >
       <div className="dialog-header">
         <h2 style={{ fontSize: 18 }}>{existingTask ? 'Edit Task' : 'New Task'}</h2>
-        <button type="button" className="icon-btn" onClick={handleCancel} aria-label="Close">
-          <Icon name="close" />
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => void handleShareTask()}
+            aria-label="Share task"
+            title="Share task text to another app"
+          >
+            <Icon name="share" size={20} />
+          </button>
+          <button type="button" className="icon-btn" onClick={handleCancel} aria-label="Close">
+            <Icon name="close" />
+          </button>
+        </div>
       </div>
 
         <div className="dialog-body">
@@ -749,9 +781,15 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
 
           <div className="grid-2">
             <div className="field-group">
-              <label className="field-label">List</label>
+              <label
+                className="field-label"
+                style={{ fontWeight: 800, color: 'var(--md-on-surface)', fontSize: 13 }}
+              >
+                List
+              </label>
               <select
                 className="m3-select"
+                style={{ fontWeight: 600 }}
                 value={listId}
                 onChange={(e) => {
                   setListId(e.target.value);
@@ -1141,6 +1179,22 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
               </div>
             )}
           </div>
+
+          {createdLabel && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: 11.5,
+                color: 'var(--md-on-surface-variant)',
+                paddingTop: 4,
+              }}
+            >
+              <Icon name="schedule" size={14} />
+              <span>Created {createdLabel}</span>
+            </div>
+          )}
         </div>
 
         <div className="dialog-footer">

@@ -14,6 +14,9 @@ import {
   finalizeNoteDraft,
 } from '../lib/noteHelpers';
 import { deleteNoteImageFromStorage, uploadNoteImage } from '../lib/storage';
+import { formatCreatedDateTime } from '../lib/dateUtils';
+import { shareTextOut } from '../lib/androidBridge';
+import { formatNoteForShare } from '../lib/shareFormat';
 import { MemberPickerChips } from './MemberPickerChips';
 import { Icon } from './Icon';
 import { ModalDialog } from './ModalDialog';
@@ -222,6 +225,32 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
     onClose();
   };
 
+  const handleShareNote = async () => {
+    const { checklist: finalChecklist, customFields: finalCustomFields } = finalizeNoteDraft({
+      checklist,
+      pendingCheckItem: newCheckItem,
+      customFields,
+      pendingFieldType: fieldType,
+      pendingFieldLabel: fieldLabel,
+      pendingFieldValue: fieldValue,
+      pendingFieldMasked: fieldMasked,
+    });
+    const payload = formatNoteForShare({
+      title,
+      content,
+      customFields: finalCustomFields,
+      checklist: finalChecklist,
+    });
+    const result = await shareTextOut(payload);
+    if (result === 'clipboard') {
+      pushToast('Note details copied to clipboard');
+    } else if (result === 'failed') {
+      pushToast('Nothing to share yet');
+    }
+  };
+
+  const createdLabel = existingNote ? formatCreatedDateTime(existingNote.createdAt) : '';
+
   const selectedFieldMeta = FIELD_TYPES.find((f) => f.type === fieldType) || FIELD_TYPES[0];
 
   return (
@@ -245,9 +274,20 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
               {pinned ? 'Pinned' : 'Pin'}
             </button>
           </div>
-          <button type="button" className="icon-btn" onClick={handleCancel} aria-label="Close">
-            <Icon name="close" />
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => void handleShareNote()}
+              aria-label="Share note"
+              title="Share note text and custom fields to another app"
+            >
+              <Icon name="share" size={20} />
+            </button>
+            <button type="button" className="icon-btn" onClick={handleCancel} aria-label="Close">
+              <Icon name="close" />
+            </button>
+          </div>
         </div>
 
         <div className="dialog-body">
@@ -582,6 +622,22 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
                   </button>
                 );
               })}
+            </div>
+          )}
+
+          {createdLabel && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: 11.5,
+                color: 'var(--md-on-surface-variant)',
+                paddingTop: 4,
+              }}
+            >
+              <Icon name="schedule" size={14} />
+              <span>Created {createdLabel}</span>
             </div>
           )}
         </div>

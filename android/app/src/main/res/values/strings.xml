@@ -5,4 +5,5 @@
     <string name="package_name">app.bandwidth.tasks</string>
     <string name="custom_url_scheme">app.bandwidth.tasks</string>
     <string name="widget_description">Today\'s tasks and daily Bandwidth bar with adjustable transparency.</string>
+    <string name="note_widget_description">Compact shortcut to a single Note with a + button for quick editing.</string>
 </resources>

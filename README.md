@@ -26,13 +26,13 @@ A cross-platform **Android, Web, and Windows** task & notes app built around dai
 
 ### 4. Quick Capture, Tasks & Rich Notes
 - **Natural-Language Quick Add**: Type dates, times, `someday`, durations, complexity, priority (`p1`–`p3` / `!high`), explicit `%`, `@person`, and `#tag` inline as removable smart chips.
-- **Everyday Organization**: Today (with collapsed Completed section), 7-Day Forecast, All Open Tasks, dedicated **Someday** bucket, optional collapsible **Group by List**, 4-level **Priority** flags & custom sorting, **Favorite** Custom Lists (pinned to top), Tags, global `Ctrl+K` Search, tabbed **Settings** sections, overdue rescheduling, subtasks, reminders, flexible recurrence (with series edit/delete scope), and **TickTick CSV import**.
+- **Everyday Organization**: Today (with collapsed Completed section and optional **drag-and-drop manual sorting**), 7-Day Forecast, All Open Tasks, dedicated **Someday** bucket, optional collapsible **Group by List**, 4-level **Priority** flags & custom sorting, **Favorite** Custom Lists (pinned to top), Tags, global `Ctrl+K` Search, tabbed **Settings** sections, overdue rescheduling, subtasks, reminders, flexible recurrence (with series edit/delete scope), **CSV Workspace Export**, and **TickTick CSV import**.
 - **Daily Morning Briefing**: Configurable once-a-day recap of yesterday's performance and upcoming tasks (default 9:00 AM) delivered via in-app digest + headline banner, scheduled Android notification, and/or Blaze Cloud Function email.
 - **Rich Notes & Attachments**: Interactive checklists (with **bulk paste** from multi-line or bulleted lists), image attachments on both tasks and notes, structured custom fields (tap-to-call phone numbers, masked secrets, links, addresses), color tints, and **Convert to Task**.
 
 ### 5. Cross-Platform Apps & Widgets
 - **Real-Time Sync**: Changes stay synced live across Android, Web/PWA, and Windows.
-- **Native Android App**: **Share to Task or Note** from any app (text, links, images), resizable **Bandwidth Today** home widget with opacity control, high-priority **Quick-Add** notification bar, and 1-tap in-app updates.
+- **Native Android App**: **Share to Task or Note** from any app (text, links, images) and **Share Out** task/note descriptions & custom fields to any app, resizable **Bandwidth Today** widget + compact **Individual Note** home-screen widget, high-priority **Quick-Add** notification bar, and 1-tap in-app updates.
 - **Windows Floating Desktop Widget**: Transparent, always-on-top desktop widget with System Tray menu and `Ctrl+Shift+Space` shortcut.
 
 > Want every detail? See the **[Full Feature Guide](FEATURES.md)**.

@@ -99,6 +99,10 @@ export function normalizeUserProfile(
       autoOpenKeyboardOnNewTask: false,
       groupTasksByList: false,
       defaultTaskSort: 'time_asc',
+      manualTodaySortEnabled: false,
+      todayTaskOrder: Array.isArray(raw.dashboard?.todayTaskOrder)
+        ? raw.dashboard!.todayTaskOrder.filter((id): id is string => typeof id === 'string')
+        : [],
       ...(raw.dashboard || {}),
     },
     bandwidth: {

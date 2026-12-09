@@ -11,6 +11,8 @@ import { COMPLEXITY_META } from '../lib/bandwidth';
 import { SORT_MODE_OPTIONS } from '../lib/taskSorting';
 import { getLocalTimezone } from '../lib/morningBriefing';
 import { parseTickTickCsv } from '../lib/ticktickImport';
+import { buildWorkspaceExportCsv, exportCsvFile } from '../lib/dataExport';
+import { getTodayString } from '../lib/dateUtils';
 import {
   downloadAndInstallAndroidUpdate,
   getAndroidNativeSettings,
@@ -60,6 +62,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
     household,
     currentUser,
     allMembers,
+    visibleTasks,
+    visibleNotes,
+    visibleLists,
+    tags,
     updateCurrentUserProfile,
     updateThemeSettings,
     updateDashboardSettings,
@@ -166,6 +172,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
   const [includeCompleted, setIncludeCompleted] = useState<boolean>(false);
   const [mapPriority, setMapPriority] = useState<boolean>(true);
   const [importSummaryMsg, setImportSummaryMsg] = useState<string>('');
+  const [exportIncludeCompleted, setExportIncludeCompleted] = useState<boolean>(true);
+  const [exportingCsv, setExportingCsv] = useState<boolean>(false);
+
+  const handleExportCsv = async () => {
+    setExportingCsv(true);
+    try {
+      const result = buildWorkspaceExportCsv({
+        tasks: visibleTasks,
+        notes: visibleNotes,
+        lists: visibleLists,
+        tags,
+        members: allMembers,
+        bandwidthSettings: currentUser.bandwidth,
+        includeCompletedTasks: exportIncludeCompleted,
+      });
+      const filename = `bandwidth-export-${getTodayString()}.csv`;
+      const target = await exportCsvFile(filename, result.csv);
+      pushToast(
+        target === 'android'
+          ? `Prepared ${filename} (${result.taskCount} tasks, ${result.noteCount} notes)`
+          : `Exported ${result.taskCount} tasks and ${result.noteCount} notes to ${filename}`
+      );
+    } catch {
+      pushToast('Could not export workspace CSV right now');
+    } finally {
+      setExportingCsv(false);
+    }
+  };
 
   const tickTickPreview = useMemo(() => {
     if (!tickTickCsvText) return null;
@@ -347,8 +381,48 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
       </section>
       )}
 
-      {/* 2. Import from TickTick */}
+      {/* 2. Export Workspace CSV & Import from TickTick */}
       {activeSection === 'data' && (
+      <>
+      <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Icon name="download" size={22} style={{ color: 'var(--md-primary)' }} />
+            <div>
+              <h2 style={{ fontSize: 18 }}>Export Workspace Data (CSV)</h2>
+              <div style={{ fontSize: 12.5, color: 'var(--md-on-surface-variant)' }}>
+                Download all your visible tasks, notes, subtasks, custom fields, lists, and tags in a single CSV spreadsheet
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn btn-filled btn-sm"
+            disabled={exportingCsv}
+            onClick={() => void handleExportCsv()}
+          >
+            <Icon name="file_download" size={16} />
+            {exportingCsv ? 'Exporting…' : 'Export CSV'}
+          </button>
+        </div>
+
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <span className="meta-badge">{visibleTasks.length} tasks</span>
+          <span className="meta-badge">{visibleNotes.length} notes</span>
+          <span className="meta-badge">{visibleLists.length} lists</span>
+          <span className="meta-badge">{tags.length} tags</span>
+        </div>
+
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
+          <input
+            type="checkbox"
+            checked={exportIncludeCompleted}
+            onChange={(e) => setExportIncludeCompleted(e.target.checked)}
+          />
+          Include completed tasks in export
+        </label>
+      </section>
+
       <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -447,6 +521,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
           </div>
         )}
       </section>
+      </>
       )}
 
       {/* 3. Material You Theme Studio */}
@@ -568,6 +643,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
               'groupTasksByList',
               'Group Tasks by List (Collapsible)',
               'Organize open tasks under collapsible List headers on Today and All Open Tasks',
+            ],
+            [
+              'manualTodaySortEnabled',
+              'Allow Manual Sorting of Today’s Tasks',
+              'Drag tasks above or below each other in Today and remember your custom order',
             ],
           ] as const
         ).map(([key, title, desc]) => {

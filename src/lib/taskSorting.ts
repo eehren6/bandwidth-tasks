@@ -125,3 +125,48 @@ export function sortTaskLists(lists: TaskList[]): TaskList[] {
     return a.name.localeCompare(b.name);
   });
 }
+
+/**
+ * Applies a persisted manual order of task IDs on top of an already-sorted task list.
+ * Tasks present in `manualOrderIds` come first in that exact order; any remaining
+ * tasks keep their existing fallback order.
+ */
+export function applyManualTaskOrder(tasks: Task[], manualOrderIds?: string[] | null): Task[] {
+  if (!Array.isArray(manualOrderIds) || manualOrderIds.length === 0) {
+    return tasks;
+  }
+  const rankById = new Map<string, number>();
+  manualOrderIds.forEach((id, idx) => {
+    if (!rankById.has(id)) {
+      rankById.set(id, idx);
+    }
+  });
+
+  return [...tasks].sort((a, b) => {
+    const rankA = rankById.get(a.id);
+    const rankB = rankById.get(b.id);
+    if (rankA !== undefined && rankB !== undefined) return rankA - rankB;
+    if (rankA !== undefined) return -1;
+    if (rankB !== undefined) return 1;
+    return 0;
+  });
+}
+
+/**
+ * Moves `draggedId` to the position of `targetId` inside `orderedIds`.
+ * Returns a new array without mutating the input.
+ */
+export function reorderTaskIds(
+  orderedIds: string[],
+  draggedId: string,
+  targetId: string
+): string[] {
+  if (!draggedId || !targetId || draggedId === targetId) return [...orderedIds];
+  const fromIdx = orderedIds.indexOf(draggedId);
+  const toIdx = orderedIds.indexOf(targetId);
+  if (fromIdx === -1 || toIdx === -1) return [...orderedIds];
+  const next = [...orderedIds];
+  const [moved] = next.splice(fromIdx, 1);
+  next.splice(toIdx, 0, moved);
+  return next;
+}

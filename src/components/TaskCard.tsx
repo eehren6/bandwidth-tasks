@@ -22,6 +22,7 @@ interface TaskCardProps {
   showListBadge?: boolean;
   showDateBadge?: boolean;
   highlightOverdue?: boolean;
+  dragHandle?: React.ReactNode;
 }
 
 export const TaskCard: React.FC<TaskCardProps> = ({
@@ -30,6 +31,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
   showListBadge = true,
   showDateBadge = false,
   highlightOverdue = false,
+  dragHandle,
 }) => {
   const {
     currentUser,
@@ -81,6 +83,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
 
   return (
     <article className={`task-card ${isDone ? 'done' : ''}`}>
+      {dragHandle}
       <button
         type="button"
         role="checkbox"

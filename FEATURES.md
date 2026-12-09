@@ -34,11 +34,11 @@ A detailed look at everything included in **Bandwidth** across Android, Web/PWA,
   - **Someday**: Dedicated bucket for parked ideas and low-urgency tasks (kept out of Today, Overdue, All Open Tasks, and daily Bandwidth), with 1-tap **Today** promotion, Quick Add `someday` parsing, and collapsible Someday sections inside Lists.
   - **Favorite Custom Lists & Tags**: Organize with custom icons, colors, sort orders, and grouping, and star **Favorite Lists** so they always pin to the top of the sidebar, mobile Lists sheet, and list pickers.
   - **Global Search (`Ctrl+K`)**, **tabbed Settings sections** (*Profile & Workspace*, *Bandwidth*, *Appearance & Layout*, *Alerts & Android*, *Calendar Sync*, *Import & Data*), and an **in-app Help & User Guide**.
-- **4-Level Task Priority & Custom Sorting**: Set `None`, `Low`, `Medium`, or `High` priority flags on any task (or inline via Quick Add) and sort Today, All Open Tasks, and Lists by Priority, Time, Due Date, Bandwidth, Title, or Newest — with a persisted default sort in Settings.
+- **4-Level Task Priority, Custom & Manual Sorting**: Set `None`, `Low`, `Medium`, or `High` priority flags on any task (or inline via Quick Add) and sort Today, All Open Tasks, and Lists by Priority, Time, Due Date, Bandwidth, Title, or Newest — or enable **Manual Sorting of Today's Tasks** in Settings to drag tasks above or below each other with persisted custom order.
 - **Daily Morning Briefing & Notifications**: Once-a-day briefing (default 9:00 AM, adjustable local time) recapping yesterday's completed Bandwidth and today's + upcoming tasks. Choose **In-App Digest + Headline Banner**, **Email Digest** (via Blaze Cloud Function), **Both**, or **Disabled**, with a 1-tap **Preview Briefing** button in Settings and native Android scheduled alarm notifications.
 - **Overdue Handling & Undo**: Reschedule overdue tasks quickly, and use floating Undo toasts on actions like completing, declining, or deleting.
 - **Subtasks, Reminders & Recurrence**: Add inline subtasks with progress bars, attach images directly to tasks, set reminders with browser/push notifications, and schedule repeating tasks using either **Fixed Calendar** (custom intervals and specific weekdays) or **After Completion** recurrence, with 3-option scope editing/deleting (*This task*, *This & following*, *All instances*).
-- **TickTick CSV Import**: Import existing tasks, notes, lists, tags, subtasks, checklists, and recurrence directly from a TickTick backup CSV in Settings.
+- **CSV Export & TickTick CSV Import**: Export all visible tasks, notes, subtasks, custom fields, lists, and tags to a single CSV spreadsheet from **Settings → Import & Data** (downloads on Web/Desktop or opens the Android share/save sheet), and import existing TickTick backup CSVs.
 
 ## 5. Rich Notes
 - **Checklists, Bulk Paste & Attachments**: Add interactive checklists — including **Bulk Checklists** by pasting any multi-line, bulleted, numbered, or Markdown checkbox list directly into the checklist field — plus image attachments with full-screen lightbox preview (pending checklist items and custom fields auto-save cleanly when you save a note).
@@ -49,8 +49,8 @@ A detailed look at everything included in **Bandwidth** across Android, Web/PWA,
 - **Real-Time Multi-Device Sync & Offline Preview**: Live Firebase sync keeps tasks, notes, and lists up to date across Android, Web/PWA, and Windows — plus a local Preview Mode so anyone can try the app without signing in.
 - **Native Android App (`android/`)**:
   - Edge-to-edge layout with proper system-bar and keyboard handling.
-  - **Share to Task or Note**: Share links, text, or images from any Android app (or Web Share Target) and choose to save directly as either a **New Task** or a **New Note**.
-  - **Bandwidth Today Home Widget**: Resizable home-screen widget with a live **25%–100%** background opacity slider in Settings.
+  - **Share In & Share Out**: Share links, text, or images from any Android app (or Web Share Target) directly into a **New Task** or **New Note**, and tap the **Share** button inside any Task or Note window to send its description, subtasks, or custom fields to any messaging or email app.
+  - **Home-Screen Widgets**: Resizable **Bandwidth Today** widget with a live **25%–100%** background opacity slider in Settings, plus a compact **Bandwidth Note** widget for pinning any individual note (displaying its name and a `+` shortcut for 1-tap editing).
   - **Quick-Add Notification Bar**: Optional high-priority pinned notification with `+ Task` and `+ Note` shortcuts.
   - **1-Tap In-App Updates**: Automatically detects new releases and installs updates directly from Settings.
 - **Windows Floating Desktop Widget (`desktop/`)**: Frameless, transparent Electron widget with adjustable opacity, always-on-top pin, System Tray menu, and global `Ctrl+Shift+Space` shortcut.

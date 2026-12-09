@@ -52,6 +52,13 @@ export function formatDateTimeShort(isoStr: string): string {
   return format(parsed, 'MMM d, h:mm a');
 }
 
+export function formatCreatedDateTime(isoStr?: string | null): string {
+  if (!isoStr) return '';
+  const parsed = parseISO(isoStr);
+  if (!isValid(parsed) || parsed.getTime() <= 0) return '';
+  return format(parsed, 'MMM d, yyyy · h:mm a');
+}
+
 export function getNextSevenDays(startDateStr: string = getTodayString()): string[] {
   const start = parseLocalDate(startDateStr);
   return Array.from({ length: 7 }, (_, i) => toLocalDateString(addDays(start, i)));

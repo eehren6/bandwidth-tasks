@@ -222,6 +222,10 @@ export interface DashboardSettings {
   groupTasksByList?: boolean;
   /** Default sort order for Today & All Tasks views */
   defaultTaskSort?: ListSortMode;
+  /** Allow dragging Today's tasks into a custom manual order */
+  manualTodaySortEnabled?: boolean;
+  /** Persisted task ID order for Today when manualTodaySortEnabled is on */
+  todayTaskOrder?: string[];
 }
 
 export type MorningBriefingMode = 'in_app_banner' | 'email' | 'both' | 'off';

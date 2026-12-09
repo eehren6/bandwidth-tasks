@@ -6,7 +6,12 @@ import {
   getCalendarEventBandwidth,
   isActionableTask,
 } from '../lib/bandwidth';
-import { sortTasks, SORT_MODE_OPTIONS } from '../lib/taskSorting';
+import {
+  applyManualTaskOrder,
+  reorderTaskIds,
+  sortTasks,
+  SORT_MODE_OPTIONS,
+} from '../lib/taskSorting';
 import { formatTime12h, getTodayString } from '../lib/dateUtils';
 import { openExternalUrl } from '../lib/androidBridge';
 import { getCalendarEventOpenUrl } from '../lib/googleCalendar';
@@ -52,9 +57,12 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
   // 'mine' | 'all' | specific opted-in member UID
   const [scopeFilter, setScopeFilter] = useState<string>('mine');
   const [completedExpanded, setCompletedExpanded] = useState<boolean>(false);
+  const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
+  const [dragOverTaskId, setDragOverTaskId] = useState<string | null>(null);
   const today = getTodayString();
   const sortMode: ListSortMode = currentUser.dashboard.defaultTaskSort ?? 'time_asc';
   const groupByList = Boolean(currentUser.dashboard.groupTasksByList);
+  const manualTodaySort = Boolean(currentUser.dashboard.manualTodaySortEnabled);
 
   useEffect(() => {
     setScopeFilter('mine');
@@ -77,7 +85,7 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
     )
     .sort((a, b) => (a.scheduledDate || '').localeCompare(b.scheduledDate || ''));
 
-  const todayTodoTasks = sortTasks(
+  const baseTodayTodoTasks = sortTasks(
     visibleTasks.filter(
       (t) =>
         t.status === 'todo' &&
@@ -88,6 +96,31 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
     sortMode,
     currentUser.bandwidth
   );
+
+  const todayTodoTasks = manualTodaySort
+    ? applyManualTaskOrder(baseTodayTodoTasks, currentUser.dashboard.todayTaskOrder)
+    : baseTodayTodoTasks;
+
+  const commitManualReorder = (fromId: string, toId: string) => {
+    if (!fromId || !toId || fromId === toId) return;
+    const currentIds = todayTodoTasks.map((t) => t.id);
+    const reorderedVisible = reorderTaskIds(currentIds, fromId, toId);
+    const visibleSet = new Set(reorderedVisible);
+    const preservedOther = (currentUser.dashboard.todayTaskOrder || []).filter(
+      (id) => !visibleSet.has(id)
+    );
+    updateDashboardSettings({
+      todayTaskOrder: [...reorderedVisible, ...preservedOther].slice(0, 200),
+    });
+  };
+
+  const moveManualTaskByOffset = (taskId: string, offset: -1 | 1) => {
+    const ids = todayTodoTasks.map((t) => t.id);
+    const idx = ids.indexOf(taskId);
+    const nextIdx = idx + offset;
+    if (idx === -1 || nextIdx < 0 || nextIdx >= ids.length) return;
+    commitManualReorder(taskId, ids[nextIdx]);
+  };
 
   const todayDoneTasks = visibleTasks.filter(
     (t) =>
@@ -303,21 +336,32 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
               <Icon name="view_agenda" size={14} />
               By List
             </button>
-            <select
-              className="m3-select"
-              aria-label="Sort Today's tasks"
-              value={sortMode}
-              onChange={(e) =>
-                updateDashboardSettings({ defaultTaskSort: e.target.value as ListSortMode })
-              }
-              style={{ width: 'auto', padding: '5px 10px', fontSize: 12 }}
-            >
-              {SORT_MODE_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  Sort: {opt.label}
-                </option>
-              ))}
-            </select>
+            {manualTodaySort && !groupByList ? (
+              <span
+                className="chip selected"
+                style={{ cursor: 'default' }}
+                title="Manual sorting is enabled in Settings — drag tasks to reorder"
+              >
+                <Icon name="drag_indicator" size={14} />
+                Manual Order
+              </span>
+            ) : (
+              <select
+                className="m3-select"
+                aria-label="Sort Today's tasks"
+                value={sortMode}
+                onChange={(e) =>
+                  updateDashboardSettings({ defaultTaskSort: e.target.value as ListSortMode })
+                }
+                style={{ width: 'auto', padding: '5px 10px', fontSize: 12 }}
+              >
+                {SORT_MODE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    Sort: {opt.label}
+                  </option>
+                ))}
+              </select>
+            )}
             {visibleOtherMembers.length > 0 && (
               <>
                 <button
@@ -366,9 +410,100 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
           />
         ) : (
           <div className="task-list-stack">
-            {todayTodoTasks.map((task) => (
-              <TaskCard key={task.id} task={task} onEdit={onEditTask} />
-            ))}
+            {todayTodoTasks.map((task) => {
+              const isDragging = draggedTaskId === task.id;
+              const isDragOver = dragOverTaskId === task.id && draggedTaskId !== task.id;
+              const dragHandleNode = manualTodaySort ? (
+                <button
+                  type="button"
+                  className="task-drag-handle"
+                  aria-label={`Drag to reorder "${task.title}" (or use Up/Down arrows)`}
+                  title="Drag to reorder (or press Up/Down arrows)"
+                  onClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => {
+                    if (e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      moveManualTaskByOffset(task.id, -1);
+                    } else if (e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      moveManualTaskByOffset(task.id, 1);
+                    }
+                  }}
+                  onPointerDown={(e) => {
+                    if (e.pointerType === 'mouse') return;
+                    e.stopPropagation();
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    setDraggedTaskId(task.id);
+                    setDragOverTaskId(task.id);
+                  }}
+                  onPointerMove={(e) => {
+                    if (e.pointerType === 'mouse' || draggedTaskId !== task.id) return;
+                    const el = document.elementFromPoint(e.clientX, e.clientY);
+                    const row = el?.closest('[data-today-task-id]') as HTMLElement | null;
+                    const hitId = row?.getAttribute('data-today-task-id');
+                    if (hitId && hitId !== dragOverTaskId) {
+                      setDragOverTaskId(hitId);
+                    }
+                  }}
+                  onPointerUp={(e) => {
+                    if (e.pointerType === 'mouse' || draggedTaskId !== task.id) return;
+                    if (dragOverTaskId && dragOverTaskId !== task.id) {
+                      commitManualReorder(task.id, dragOverTaskId);
+                    }
+                    setDraggedTaskId(null);
+                    setDragOverTaskId(null);
+                  }}
+                  onPointerCancel={() => {
+                    setDraggedTaskId(null);
+                    setDragOverTaskId(null);
+                  }}
+                >
+                  <Icon name="drag_indicator" size={18} />
+                </button>
+              ) : undefined;
+
+              if (!manualTodaySort) {
+                return <TaskCard key={task.id} task={task} onEdit={onEditTask} />;
+              }
+
+              return (
+                <div
+                  key={task.id}
+                  data-today-task-id={task.id}
+                  className={`draggable-task-row ${isDragging ? 'dragging' : ''} ${
+                    isDragOver ? 'drag-over' : ''
+                  }`}
+                  draggable
+                  onDragStart={(e) => {
+                    setDraggedTaskId(task.id);
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', task.id);
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    if (dragOverTaskId !== task.id) {
+                      setDragOverTaskId(task.id);
+                    }
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const fromId = draggedTaskId || e.dataTransfer.getData('text/plain');
+                    if (fromId && fromId !== task.id) {
+                      commitManualReorder(fromId, task.id);
+                    }
+                    setDraggedTaskId(null);
+                    setDragOverTaskId(null);
+                  }}
+                  onDragEnd={() => {
+                    setDraggedTaskId(null);
+                    setDragOverTaskId(null);
+                  }}
+                >
+                  <TaskCard task={task} onEdit={onEditTask} dragHandle={dragHandleNode} />
+                </div>
+              );
+            })}
           </div>
         )}
       </section>

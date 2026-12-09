@@ -1,7 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import { Task, TaskList } from '../types/models';
 import { DEFAULT_BANDWIDTH_SETTINGS } from './bandwidth';
-import { getPriorityRank, sortTaskLists, sortTasks } from './taskSorting';
+import {
+  applyManualTaskOrder,
+  getPriorityRank,
+  reorderTaskIds,
+  sortTaskLists,
+  sortTasks,
+} from './taskSorting';
 
 function makeTask(overrides: Partial<Task>): Task {
   return {
@@ -95,5 +101,23 @@ describe('taskSorting', () => {
 
     const sorted = sortTaskLists(lists);
     expect(sorted.map((l) => l.id)).toEqual(['l2', 'l4', 'l1', 'l3']);
+  });
+
+  it('applies manual task order and preserves fallback order for newly added tasks', () => {
+    const tasks = [
+      makeTask({ id: 'a', title: 'Alpha' }),
+      makeTask({ id: 'b', title: 'Beta' }),
+      makeTask({ id: 'c', title: 'Gamma' }),
+      makeTask({ id: 'd', title: 'Delta' }),
+    ];
+
+    const ordered = applyManualTaskOrder(tasks, ['c', 'a']);
+    expect(ordered.map((t) => t.id)).toEqual(['c', 'a', 'b', 'd']);
+  });
+
+  it('reorders task IDs cleanly when dragging up or down', () => {
+    expect(reorderTaskIds(['a', 'b', 'c', 'd'], 'd', 'b')).toEqual(['a', 'd', 'b', 'c']);
+    expect(reorderTaskIds(['a', 'b', 'c', 'd'], 'a', 'c')).toEqual(['b', 'c', 'a', 'd']);
+    expect(reorderTaskIds(['a', 'b', 'c'], 'b', 'b')).toEqual(['a', 'b', 'c']);
   });
 });
