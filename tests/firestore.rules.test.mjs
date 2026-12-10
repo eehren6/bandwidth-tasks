@@ -279,3 +279,29 @@ test('calendarSecrets is completely inaccessible from client SDKs', async () => 
     })
   );
 });
+
+test('account deletion rules allow self user delete and solo household delete only', async () => {
+  await seedWorkspace();
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, 'households', 'hh-solo'), {
+      id: 'hh-solo',
+      name: 'Solo Home',
+      inviteCode: 'SOLO01',
+      memberUids: ['eve'],
+      memberEmails: ['eve@example.com'],
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext('alice').firestore();
+  const eveDb = testEnv.authenticatedContext('eve').firestore();
+
+  // Shared 2-member household cannot be deleted directly by a member
+  await assertFails(deleteDoc(doc(aliceDb, 'households', 'hh-1')));
+  // Alice cannot delete Bob's user profile
+  await assertFails(deleteDoc(doc(aliceDb, 'users', 'bob')));
+
+  // Solo household and own user profile can be deleted by self
+  await assertSucceeds(deleteDoc(doc(eveDb, 'households', 'hh-solo')));
+  await assertSucceeds(deleteDoc(doc(eveDb, 'users', 'eve')));
+});

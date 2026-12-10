@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  deleteUser,
   GoogleAuthProvider,
   signInWithCredential,
   signInWithPopup,
@@ -7,6 +8,7 @@ import {
   signOut as firebaseSignOut,
   User as FirebaseUser,
 } from 'firebase/auth';
+import { httpsCallable } from 'firebase/functions';
 import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
 import { arrayUnion, deleteDoc, doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
 import {
@@ -42,6 +44,7 @@ import { TickTickImportPreview } from '../lib/ticktickImport';
 import {
   getFirebaseAuth,
   getFirebaseDb,
+  getFirebaseFunctions,
   getGoogleProvider,
   isFirebaseConfigured,
 } from '../lib/firebase';
@@ -104,6 +107,7 @@ export interface AppStoreContextValue {
   removeDemoMember: (uid: string) => void;
   signInWithGoogle: () => Promise<void>;
   signOutGoogle: () => Promise<void>;
+  deleteMyAccount: () => Promise<{ ok: boolean; error?: string }>;
   joinHouseholdByCode: (code: string) => Promise<boolean>;
   resetDemoData: () => void;
 
@@ -480,6 +484,145 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     setSnapshot(createEmptyLiveSnapshot());
     pushToast('Signed out');
   }, [pushToast]);
+
+  const deleteMyAccount = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
+    clearStoredCalendarToken();
+    setCalendarTokenVersion((v) => v + 1);
+
+    if (!isLiveFirebase || !firebaseUser) {
+      setSnapshot(createSeedData());
+      setDemoUid('user-alex');
+      pushToast('Preview data cleared');
+      return { ok: true };
+    }
+
+    const uid = firebaseUser.uid;
+    const email = firebaseUser.email || '';
+
+    // 1. Prefer Blaze server-side atomic deletion when Cloud Functions are deployed
+    const fns = getFirebaseFunctions();
+    if (fns) {
+      try {
+        const callable = httpsCallable<Record<string, never>, { ok: boolean }>(
+          fns,
+          'deleteUserAccount'
+        );
+        const res = await callable({});
+        if (res.data?.ok) {
+          if (isNativeAndroid()) {
+            await FirebaseAuthentication.signOut().catch(() => undefined);
+          }
+          const auth = getFirebaseAuth();
+          if (auth) await firebaseSignOut(auth).catch(() => undefined);
+          setPreviewOverride(false);
+          setSnapshot(createEmptyLiveSnapshot());
+          pushToast('Your account and data have been permanently deleted');
+          return { ok: true };
+        }
+      } catch (err) {
+        console.warn('Cloud Function deleteUserAccount unavailable, using client cleanup:', err);
+      }
+    }
+
+    // 2. Spark-compatible client deletion flow
+    const db = getFirebaseDb();
+    const auth = getFirebaseAuth();
+    const currentSnap = snapshotRef.current;
+    try {
+      if (db) {
+        const deletePromises: Promise<unknown>[] = [];
+        const isSolo = currentSnap.household.memberUids.filter((id) => id !== uid).length === 0;
+
+        for (const ov of currentSnap.dailyOverrides) {
+          if (ov.uid === uid) {
+            deletePromises.push(deleteDoc(doc(db, 'dailyOverrides', ov.id)).catch(() => undefined));
+          }
+        }
+        for (const ev of currentSnap.calendarEvents) {
+          if (ev.uid === uid) {
+            deletePromises.push(deleteDoc(doc(db, 'calendarEvents', ev.id)).catch(() => undefined));
+          }
+        }
+
+        if (isSolo) {
+          for (const t of currentSnap.tasks) {
+            deletePromises.push(deleteDoc(doc(db, 'tasks', t.id)).catch(() => undefined));
+          }
+          for (const l of currentSnap.lists) {
+            deletePromises.push(deleteDoc(doc(db, 'lists', l.id)).catch(() => undefined));
+          }
+          for (const n of currentSnap.notes) {
+            deletePromises.push(deleteDoc(doc(db, 'notes', n.id)).catch(() => undefined));
+          }
+          for (const tag of currentSnap.tags) {
+            deletePromises.push(deleteDoc(doc(db, 'tags', tag.id)).catch(() => undefined));
+          }
+          deletePromises.push(
+            deleteDoc(doc(db, 'households', currentSnap.household.id)).catch(() => undefined)
+          );
+        } else {
+          const remainingUids = currentSnap.household.memberUids.filter((id) => id !== uid);
+          const remainingEmails = currentSnap.household.memberEmails.filter((e) => e !== email);
+          const fallbackUid = remainingUids[0];
+          const nowIso = new Date().toISOString();
+
+          for (const t of currentSnap.tasks) {
+            if (t.ownerId === uid && t.isPrivate) {
+              deletePromises.push(deleteDoc(doc(db, 'tasks', t.id)).catch(() => undefined));
+            } else if (!t.isPrivate && t.assigneeId === uid && fallbackUid) {
+              deletePromises.push(
+                updateDoc(doc(db, 'tasks', t.id), {
+                  assigneeId: fallbackUid,
+                  updatedAt: nowIso,
+                }).catch(() => undefined)
+              );
+            }
+          }
+          for (const l of currentSnap.lists) {
+            if (l.ownerId === uid && l.isPrivate) {
+              deletePromises.push(deleteDoc(doc(db, 'lists', l.id)).catch(() => undefined));
+            }
+          }
+          for (const n of currentSnap.notes) {
+            if (n.ownerId === uid && n.isPrivate) {
+              deletePromises.push(deleteDoc(doc(db, 'notes', n.id)).catch(() => undefined));
+            }
+          }
+          deletePromises.push(
+            updateDoc(doc(db, 'households', currentSnap.household.id), {
+              memberUids: remainingUids,
+              memberEmails: remainingEmails,
+            }).catch(() => undefined)
+          );
+        }
+
+        deletePromises.push(deleteDoc(doc(db, 'users', uid)).catch(() => undefined));
+        await Promise.all(deletePromises);
+      }
+
+      if (auth?.currentUser) {
+        await deleteUser(auth.currentUser);
+      }
+      if (isNativeAndroid()) {
+        await FirebaseAuthentication.signOut().catch(() => undefined);
+      }
+      setPreviewOverride(false);
+      setSnapshot(createEmptyLiveSnapshot());
+      pushToast('Your account and data have been permanently deleted');
+      return { ok: true };
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/requires-recent-login') {
+        const msg =
+          'For security, Google requires a fresh sign-in before deleting your account. Please sign out, sign back in, and try again.';
+        pushToast(msg);
+        return { ok: false, error: msg };
+      }
+      const msg = err instanceof Error ? err.message : 'Could not delete account right now';
+      pushToast(msg);
+      return { ok: false, error: msg };
+    }
+  }, [firebaseUser, isLiveFirebase, pushToast]);
 
   const joinHouseholdByCode = useCallback(
     async (code: string): Promise<boolean> => {
@@ -1728,6 +1871,7 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       removeDemoMember,
       signInWithGoogle,
       signOutGoogle,
+      deleteMyAccount,
       joinHouseholdByCode,
       resetDemoData,
       createTask,
@@ -1798,6 +1942,7 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       removeDemoMember,
       signInWithGoogle,
       signOutGoogle,
+      deleteMyAccount,
       joinHouseholdByCode,
       resetDemoData,
       createTask,

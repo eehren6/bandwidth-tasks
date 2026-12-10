@@ -1,7 +1,6 @@
 # Bandwidth — Project Plan & Task Tracker
 
 ## Up Next (Features)
-- [ ] **Phase 4 — Public Compliance (Account Deletion & Terms):** Add in-app Account & Data Deletion (`deleteUserAccount` Cloud Function + Settings confirmation flow) and a plain-English Terms of Service page (`/terms.html`) linked alongside `/privacy.html` from Login and Settings.
 - [ ] **Get Full Authorization for the App:** (Manual / Google Cloud Console) Complete Google OAuth verification for `calendar.readonly` and `calendar.events` using `https://bandwidth-tasks-app.web.app/privacy.html` and a short demo video so any Google user can connect Calendar sync without Test User limits.
 
 ## Bugs & Fixes
@@ -36,6 +35,7 @@
 - [x] **Phase 1 — CI Hardening & Backend/Rules Reliability:** Modularized `functions/src/calendarSync.ts` into `calendarTypes.ts`, `calendarMapping.ts`, `calendarOAuth.ts`, and `helpers.ts` with 19 Node unit tests (`functions/test/*.test.mjs`), added a Firestore Security Rules test suite (`tests/firestore.rules.test.mjs`) covering household isolation, private items, invite caps, personal bandwidth isolation, and `calendarSecrets` lockout, and upgraded `.github/workflows/build-android-apk.yml` with a blocking `quality-checks` CI job (web typecheck, Vitest, Vite build, Functions build/tests, Firestore emulator rules tests) plus Android `lintDebug` before APK publish.
 - [x] **Phase 2 — Error & Crash Monitoring (Free Sentry):** Integrated `@sentry/react` (`src/lib/monitoring.ts`, isolated `vendor-sentry` chunk) with opt-in `VITE_SENTRY_DSN`, `bandwidth@<sha>` release tags, platform tags (`web-pwa` vs `android-webview`), opaque UID-only user tagging, `ErrorBoundary` capture, GitHub Actions secret passthrough, and unit-tested PII/OAuth/task-title scrubbing (`src/lib/monitoring.test.ts`).
 - [x] **Phase 3 — E2E UI Regression Suite (Playwright):** Added headless Playwright E2E tests (`playwright.config.ts`, `e2e/bandwidth.spec.ts`, `npm run test:e2e`) running in deterministic Preview Mode across both Desktop Chrome and Mobile Pixel 7 viewports (10 tests covering Quick Add + completion, Task Editor + creation metadata, Today manual drag-and-drop sorting, Notes custom fields + checklists, and Workspace CSV Export), wired into GitHub Actions `quality-checks`.
+- [x] **Phase 4 — Public Compliance (Account Deletion & Terms):** Added plain-English Terms of Service (`public/terms.html`) cross-linked with `public/privacy.html`, `LoginScreen`, and `SettingsView`; added in-app **Delete Account & Data** confirmation flow (`Settings → Profile & Workspace`, requiring typed `DELETE` + 1-tap CSV export first), Blaze `deleteUserAccount` Cloud Function (`functions/src/index.ts`), Spark-compatible client deletion fallback (`store.tsx`), and self-delete/solo-workspace Firestore rules with security rules tests.
 
 ## Notes / Parking Lot
 - **Dedicated Project Folder (`Bandwidth App`):** When moving the project into `Projects\Bandwidth App`, keep `AGENTS.md`, `CONTEXT.md`, `PLAN.md`, and `.env.local` in the `Bandwidth App` root (and note that the path contains a space when quoting in PowerShell).

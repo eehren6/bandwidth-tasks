@@ -569,6 +569,123 @@ export const dispatchMorningBriefings = onSchedule('every 15 minutes', async () 
   }
 });
 
+/**
+ * 5. Permanent Account & Data Deletion (Callable Function)
+ * Removes the authenticated user's personal Bandwidth data, private items,
+ * Google Calendar tokens, solo workspace (or membership in a shared workspace),
+ * user profile, and Firebase Auth account.
+ */
+export const deleteUserAccount = onCall(async (request) => {
+  if (!request.auth) {
+    throw new HttpsError('unauthenticated', 'You must be signed in to delete your account.');
+  }
+
+  const uid = request.auth.uid;
+  const email = request.auth.token.email || '';
+  const ops: Array<(batch: FirebaseFirestore.WriteBatch) => void> = [];
+
+  // 1. Revoke & delete server-side Google Calendar OAuth tokens if present
+  const secretRef = db.collection('calendarSecrets').doc(uid);
+  const secretSnap = await secretRef.get();
+  if (secretSnap.exists) {
+    const secretData = secretSnap.data() || {};
+    const token = secretData.refreshToken || secretData.accessToken;
+    if (typeof token === 'string' && token) {
+      await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(token)}`, {
+        method: 'POST',
+      }).catch(() => undefined);
+    }
+    ops.push((batch) => batch.delete(secretRef));
+  }
+
+  // 2. Delete strictly personal collections (dailyOverrides, calendarEvents)
+  const [overridesSnap, calEventsSnap, userSnap] = await Promise.all([
+    db.collection('dailyOverrides').where('uid', '==', uid).get(),
+    db.collection('calendarEvents').where('uid', '==', uid).get(),
+    db.collection('users').doc(uid).get(),
+  ]);
+  overridesSnap.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
+  calEventsSnap.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
+
+  const householdId = userSnap.exists ? String(userSnap.data()?.householdId || '') : '';
+
+  // 3. Clean up solo workspace or remove user from shared workspace
+  if (householdId) {
+    const hhRef = db.collection('households').doc(householdId);
+    const hhSnap = await hhRef.get();
+    if (hhSnap.exists) {
+      const hhData = hhSnap.data() || {};
+      const memberUids: string[] = Array.isArray(hhData.memberUids) ? hhData.memberUids : [];
+      const remainingUids = memberUids.filter((id) => id !== uid);
+
+      if (remainingUids.length === 0) {
+        // Solo workspace: delete all workspace collections and invite code
+        const [tasksSnap, listsSnap, notesSnap, tagsSnap] = await Promise.all([
+          db.collection('tasks').where('householdId', '==', householdId).get(),
+          db.collection('lists').where('householdId', '==', householdId).get(),
+          db.collection('notes').where('householdId', '==', householdId).get(),
+          db.collection('tags').where('householdId', '==', householdId).get(),
+        ]);
+        tasksSnap.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
+        listsSnap.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
+        notesSnap.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
+        tagsSnap.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
+
+        if (typeof hhData.inviteCode === 'string' && hhData.inviteCode) {
+          ops.push((batch) => batch.delete(db.collection('invites').doc(hhData.inviteCode)));
+        }
+        ops.push((batch) => batch.delete(hhRef));
+      } else {
+        // Shared workspace: delete private items owned by uid, reassign remaining shared tasks
+        const [ownedTasks, assignedTasks, ownedLists, ownedNotes] = await Promise.all([
+          db.collection('tasks').where('ownerId', '==', uid).where('isPrivate', '==', true).get(),
+          db.collection('tasks').where('assigneeId', '==', uid).where('isPrivate', '==', false).get(),
+          db.collection('lists').where('ownerId', '==', uid).where('isPrivate', '==', true).get(),
+          db.collection('notes').where('ownerId', '==', uid).where('isPrivate', '==', true).get(),
+        ]);
+        ownedTasks.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
+        ownedLists.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
+        ownedNotes.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
+
+        const fallbackUid = remainingUids[0];
+        const nowIso = new Date().toISOString();
+        assignedTasks.docs.forEach((d) => {
+          ops.push((batch) =>
+            batch.update(d.ref, {
+              assigneeId: fallbackUid,
+              updatedAt: nowIso,
+            })
+          );
+        });
+
+        const remainingEmails = Array.isArray(hhData.memberEmails)
+          ? (hhData.memberEmails as string[]).filter((e) => e !== email)
+          : [];
+        ops.push((batch) =>
+          batch.update(hhRef, {
+            memberUids: remainingUids,
+            memberEmails: remainingEmails,
+          })
+        );
+      }
+    }
+  }
+
+  // 4. Delete user profile doc
+  if (userSnap.exists) {
+    ops.push((batch) => batch.delete(userSnap.ref));
+  }
+
+  if (ops.length > 0) {
+    await commitInChunks(ops);
+  }
+
+  // 5. Delete Firebase Auth account
+  await admin.auth().deleteUser(uid);
+
+  return { ok: true };
+});
+
 export {
   startGoogleCalendarOAuth,
   googleCalendarOAuthCallback,

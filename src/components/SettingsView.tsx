@@ -17,6 +17,7 @@ import {
   downloadAndInstallAndroidUpdate,
   getAndroidNativeSettings,
   isNativeAndroid,
+  openExternalUrl,
   setAndroidQuickAddNotification,
   syncAndroidWidget,
 } from '../lib/androidBridge';
@@ -26,6 +27,7 @@ import {
   triggerWebServiceWorkerCheck,
 } from '../lib/updater';
 import { Icon } from './Icon';
+import { ModalDialog } from './ModalDialog';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const AVATAR_COLORS = ['#1a73e8', '#006a6a', '#6750a4', '#b3472a', '#1e6e3e', '#9c3b65', '#8d6000'];
@@ -76,6 +78,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
     importTickTickBackup,
     signInWithGoogle,
     signOutGoogle,
+    deleteMyAccount,
     joinHouseholdByCode,
     calendarConnected,
     calendarSyncing,
@@ -93,6 +96,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
   const [joinCode, setJoinCode] = useState('');
   const [newMemberName, setNewMemberName] = useState('');
   const [newMemberEmail, setNewMemberEmail] = useState('');
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
 
   // Native Android Widget & Persistent Quick-Add Notification controls
   const nativeAndroid = isNativeAndroid();
@@ -1108,6 +1114,159 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
           </form>
         )}
       </section>
+      )}
+
+      {activeSection === 'profile' && (
+      <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <Icon name="policy" size={22} style={{ color: 'var(--md-primary)' }} />
+          <div>
+            <h2 style={{ fontSize: 18 }}>Privacy, Terms &amp; Account Deletion</h2>
+            <div style={{ fontSize: 12.5, color: 'var(--md-on-surface-variant)' }}>
+              Review legal policies or permanently remove your account and data
+            </div>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+          <button
+            type="button"
+            className="btn btn-outlined btn-sm"
+            onClick={() => openExternalUrl('https://bandwidth-tasks-app.web.app/privacy.html')}
+          >
+            <Icon name="privacy_tip" size={16} />
+            Privacy Policy
+          </button>
+          <button
+            type="button"
+            className="btn btn-outlined btn-sm"
+            onClick={() => openExternalUrl('https://bandwidth-tasks-app.web.app/terms.html')}
+          >
+            <Icon name="description" size={16} />
+            Terms of Service
+          </button>
+        </div>
+
+        <div
+          className="m3-card"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 12,
+            borderColor: 'var(--md-error-container)',
+            background: 'color-mix(in srgb, var(--md-error-container) 22%, var(--md-surface-container-lowest))',
+          }}
+        >
+          <div style={{ flex: '1 1 220px' }}>
+            <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--md-error)' }}>
+              Delete Account &amp; Data
+            </div>
+            <div style={{ fontSize: 12.5, color: 'var(--md-on-surface-variant)' }}>
+              Permanently deletes your personal Bandwidth data, private items, Google Calendar link,
+              and profile (plus your workspace if you are the sole member).
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn btn-danger-text btn-sm"
+            onClick={() => {
+              setDeleteConfirmText('');
+              setDeleteDialogOpen(true);
+            }}
+          >
+            <Icon name="delete_forever" size={16} />
+            Delete Account
+          </button>
+        </div>
+      </section>
+      )}
+
+      {deleteDialogOpen && (
+        <ModalDialog
+          onClose={() => {
+            if (!deletingAccount) setDeleteDialogOpen(false);
+          }}
+          ariaLabel="Delete Account and Data"
+        >
+          <div className="dialog-header">
+            <h2 style={{ fontSize: 18, color: 'var(--md-error)' }}>Delete Account &amp; Data?</h2>
+            <button
+              type="button"
+              className="icon-btn"
+              disabled={deletingAccount}
+              onClick={() => setDeleteDialogOpen(false)}
+              aria-label="Close"
+            >
+              <Icon name="close" />
+            </button>
+          </div>
+          <div className="dialog-body">
+            <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.5 }}>
+              This action is <strong>permanent and cannot be undone</strong>. It will delete your
+              personal Bandwidth history, calendar overrides, private tasks/lists/notes, Google
+              Calendar connection, and account login.
+            </p>
+            <p style={{ margin: 0, fontSize: 13, color: 'var(--md-on-surface-variant)', lineHeight: 1.5 }}>
+              {allMembers.length <= 1
+                ? 'Because you are the only member of this workspace, all tasks, notes, lists, and tags in the workspace will also be deleted.'
+                : 'Shared workspace items will remain available for other members, and open shared tasks assigned to you will be reassigned to another member.'}
+            </p>
+            <div className="field-group" style={{ marginTop: 4 }}>
+              <label className="field-label" htmlFor="delete-account-confirm-input">
+                Type <strong>DELETE</strong> to confirm
+              </label>
+              <input
+                id="delete-account-confirm-input"
+                type="text"
+                className="m3-input"
+                placeholder="DELETE"
+                value={deleteConfirmText}
+                onChange={(e) => setDeleteConfirmText(e.target.value)}
+                disabled={deletingAccount}
+                autoComplete="off"
+              />
+            </div>
+          </div>
+          <div className="dialog-footer">
+            <button
+              type="button"
+              className="btn btn-outlined btn-sm"
+              disabled={deletingAccount || exportingCsv}
+              onClick={() => void handleExportCsv()}
+            >
+              <Icon name="file_download" size={16} />
+              Export CSV First
+            </button>
+            <div style={{ display: 'flex', gap: 8, marginLeft: 'auto' }}>
+              <button
+                type="button"
+                className="btn btn-text btn-sm"
+                disabled={deletingAccount}
+                onClick={() => setDeleteDialogOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-filled btn-sm"
+                style={{ background: 'var(--md-error)', color: 'var(--md-on-error)' }}
+                disabled={deletingAccount || deleteConfirmText.trim().toUpperCase() !== 'DELETE'}
+                onClick={async () => {
+                  setDeletingAccount(true);
+                  const res = await deleteMyAccount();
+                  setDeletingAccount(false);
+                  if (res.ok) {
+                    setDeleteDialogOpen(false);
+                  }
+                }}
+              >
+                {deletingAccount ? 'Deleting…' : 'Permanently Delete'}
+              </button>
+            </div>
+          </div>
+        </ModalDialog>
       )}
 
       {/* 7. Alerts & Android Device Controls */}

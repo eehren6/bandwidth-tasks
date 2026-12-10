@@ -39,7 +39,9 @@ service cloud.firestore {
             get(/databases/$(database)/documents/invites/$(resource.data.inviteCode)).data.householdId == householdId
           )
         );
-      allow delete: if false;
+      allow delete: if isSignedIn() &&
+        resource.data.memberUids.size() == 1 &&
+        request.auth.uid in resource.data.memberUids;
     }
 
     // User profile: readable by self or workspace members, writable only by self with immutable uid
@@ -54,7 +56,7 @@ service cloud.firestore {
       allow update: if isSignedIn() &&
         request.auth.uid == uid &&
         request.resource.data.uid == uid;
-      allow delete: if false;
+      allow delete: if isSignedIn() && request.auth.uid == uid;
     }
 
     // Custom Lists: statically provable for (householdId + isPrivate == false) and (ownerId == uid)

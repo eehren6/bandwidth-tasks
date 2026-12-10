@@ -1,5 +1,6 @@
 import React from 'react';
 import { useAppStore } from '../data/store';
+import { openExternalUrl } from '../lib/androidBridge';
 import { Icon } from './Icon';
 
 export const LoginScreen: React.FC = () => {
@@ -86,6 +87,43 @@ export const LoginScreen: React.FC = () => {
         >
           Or try offline Preview Mode
         </button>
+
+        <div
+          style={{
+            fontSize: 12,
+            color: 'var(--md-on-surface-variant)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            marginTop: 2,
+          }}
+        >
+          <a
+            href="/privacy.html"
+            target="_blank"
+            rel="noreferrer"
+            onClick={(e) => {
+              e.preventDefault();
+              openExternalUrl('https://bandwidth-tasks-app.web.app/privacy.html');
+            }}
+            style={{ color: 'var(--md-primary)', textDecoration: 'none', fontWeight: 500 }}
+          >
+            Privacy Policy
+          </a>
+          <span aria-hidden="true">·</span>
+          <a
+            href="/terms.html"
+            target="_blank"
+            rel="noreferrer"
+            onClick={(e) => {
+              e.preventDefault();
+              openExternalUrl('https://bandwidth-tasks-app.web.app/terms.html');
+            }}
+            style={{ color: 'var(--md-primary)', textDecoration: 'none', fontWeight: 500 }}
+          >
+            Terms of Service
+          </a>
+        </div>
       </div>
     </div>
   );
