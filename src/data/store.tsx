@@ -1,9 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  deleteUser,
   GoogleAuthProvider,
-  reauthenticateWithCredential,
-  reauthenticateWithPopup,
   signInWithCredential,
   signInWithPopup,
   signInWithRedirect,
@@ -15,11 +12,9 @@ import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
 import {
   arrayRemove,
   arrayUnion,
-  deleteDoc,
   deleteField,
   doc,
   setDoc,
-  updateDoc,
   writeBatch,
 } from 'firebase/firestore';
 import {
@@ -85,6 +80,11 @@ import {
   STORAGE_KEY,
   stripUndefined,
 } from './storeHelpers';
+import {
+  deleteFirestoreDoc,
+  patchFirestoreDoc,
+  writeFirestoreDoc,
+} from './firestoreRepo';
 import { ToastProvider, useToastActions } from './toastContext';
 import { useFirestoreSubscriptions } from './useFirestoreSubscriptions';
 import { useTaskAlertEffects } from './useTaskAlertEffects';
@@ -185,6 +185,8 @@ export interface AppStoreContextValue {
 }
 
 const AppStoreContext = createContext<AppStoreContextValue | null>(null);
+const AppStateContext = createContext<Partial<AppStoreContextValue> | null>(null);
+const AppActionsContext = createContext<Partial<AppStoreContextValue> | null>(null);
 
 const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { pushToast } = useToastActions();
@@ -351,45 +353,25 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   }, [snapshot.notes, currentUser.uid]);
 
   const syncDoc = useCallback(
-    (colName: string, docId: string, data: unknown) => {
-      if (!isLiveFirebase) return;
-      const db = getFirebaseDb();
-      if (!db) return;
-      const cleanData = stripUndefined(data as Record<string, unknown>);
-      setDoc(doc(db, colName, docId), cleanData, { merge: true }).catch((err) => {
-        console.error(`Firestore sync failed (${colName}/${docId}):`, err);
-        captureAppError(err, { area: 'firestore_syncDoc', colName });
-        pushToast(`Sync error saving to ${colName} — check connection/permissions`);
-      });
+    (colName: string, docId: string, data: unknown): Promise<boolean> => {
+      if (!isLiveFirebase) return Promise.resolve(true);
+      return writeFirestoreDoc(colName, docId, data, { onErrorToast: pushToast });
     },
     [isLiveFirebase, pushToast]
   );
 
   const patchDoc = useCallback(
-    (colName: string, docId: string, patch: Record<string, unknown>) => {
-      if (!isLiveFirebase) return;
-      const db = getFirebaseDb();
-      if (!db) return;
-      const cleanPatch = stripUndefined(patch);
-      if (Object.keys(cleanPatch).length === 0) return;
-      updateDoc(doc(db, colName, docId), cleanPatch).catch((err) => {
-        console.error(`Firestore patch failed (${colName}/${docId}):`, err);
-        captureAppError(err, { area: 'firestore_patchDoc', colName });
-        pushToast(`Sync error saving to ${colName} — check connection/permissions`);
-      });
+    (colName: string, docId: string, patch: Record<string, unknown>): Promise<boolean> => {
+      if (!isLiveFirebase) return Promise.resolve(true);
+      return patchFirestoreDoc(colName, docId, patch, { onErrorToast: pushToast });
     },
     [isLiveFirebase, pushToast]
   );
 
   const removeDoc = useCallback(
-    (colName: string, docId: string) => {
-      if (!isLiveFirebase) return;
-      const db = getFirebaseDb();
-      if (!db) return;
-      deleteDoc(doc(db, colName, docId)).catch((err) => {
-        console.error(`Firestore delete failed (${colName}/${docId}):`, err);
-        captureAppError(err, { area: 'firestore_removeDoc', colName });
-      });
+    (colName: string, docId: string): Promise<boolean> => {
+      if (!isLiveFirebase) return Promise.resolve(true);
+      return deleteFirestoreDoc(colName, docId);
     },
     [isLiveFirebase]
   );
@@ -529,156 +511,40 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       return { ok: true };
     }
 
-    const uid = firebaseUser.uid;
-    const email = firebaseUser.email || '';
-
-    // 1. Prefer Blaze server-side atomic deletion when Cloud Functions are deployed
-    const fns = getFirebaseFunctions();
-    if (fns) {
-      try {
-        const callable = httpsCallable<Record<string, never>, { ok: boolean }>(
-          fns,
-          'deleteUserAccount'
-        );
-        const res = await callable({});
-        if (res.data?.ok) {
-          if (isNativeAndroid()) {
-            await clearAndroidNativeState();
-            await FirebaseAuthentication.signOut().catch(() => undefined);
-          }
-          const auth = getFirebaseAuth();
-          if (auth) await firebaseSignOut(auth).catch(() => undefined);
-          setPreviewOverride(false);
-          setSnapshot(createEmptyLiveSnapshot());
-          pushToast('Your account and data have been permanently deleted');
-          return { ok: true };
-        }
-      } catch (err) {
-        console.warn('Cloud Function deleteUserAccount unavailable, using client cleanup:', err);
-      }
-    }
-
-    // 2. Spark-compatible client deletion flow — always re-authenticate BEFORE deleting any Firestore data
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       const msg = 'You appear to be offline. Reconnect to the internet before deleting your account.';
       pushToast(msg);
       return { ok: false, error: msg };
     }
 
-    const db = getFirebaseDb();
-    const auth = getFirebaseAuth();
-    const currentSnap = snapshotRef.current;
+    const fns = getFirebaseFunctions();
+    if (!fns) {
+      const msg = 'Account deletion service is currently unavailable. Please try again later.';
+      pushToast(msg);
+      return { ok: false, error: msg };
+    }
+
     try {
-      if (auth?.currentUser) {
-        if (isNativeAndroid()) {
-          const nativeRes = await FirebaseAuthentication.signInWithGoogle();
-          const idToken = nativeRes.credential?.idToken;
-          if (!idToken) {
-            throw new Error('Could not verify your Google sign-in. Account was not deleted.');
-          }
-          await reauthenticateWithCredential(
-            auth.currentUser,
-            GoogleAuthProvider.credential(idToken)
-          );
-        } else {
-          await reauthenticateWithPopup(auth.currentUser, getGoogleProvider());
-        }
-      }
-
-      if (db) {
-        const deletePromises: Promise<unknown>[] = [];
-        const isSolo = currentSnap.household.memberUids.filter((id) => id !== uid).length === 0;
-
-        for (const ov of currentSnap.dailyOverrides) {
-          if (ov.uid === uid) {
-            deletePromises.push(deleteDoc(doc(db, 'dailyOverrides', ov.id)));
-          }
-        }
-        for (const ev of currentSnap.calendarEvents) {
-          if (ev.uid === uid) {
-            deletePromises.push(deleteDoc(doc(db, 'calendarEvents', ev.id)));
-          }
-        }
-
-        if (isSolo) {
-          for (const t of currentSnap.tasks) {
-            deletePromises.push(deleteDoc(doc(db, 'tasks', t.id)));
-          }
-          for (const l of currentSnap.lists) {
-            deletePromises.push(deleteDoc(doc(db, 'lists', l.id)));
-          }
-          for (const n of currentSnap.notes) {
-            deletePromises.push(deleteDoc(doc(db, 'notes', n.id)));
-          }
-          for (const tag of currentSnap.tags) {
-            deletePromises.push(deleteDoc(doc(db, 'tags', tag.id)));
-          }
-          if (currentSnap.household.id) {
-            deletePromises.push(deleteDoc(doc(db, 'households', currentSnap.household.id)));
-          }
-        } else {
-          const remainingUids = currentSnap.household.memberUids.filter((id) => id !== uid);
-          const remainingEmails = currentSnap.household.memberEmails.filter((e) => e !== email);
-          const fallbackUid = remainingUids[0];
-          const nowIso = new Date().toISOString();
-
-          for (const t of currentSnap.tasks) {
-            if (t.ownerId === uid && t.isPrivate) {
-              deletePromises.push(deleteDoc(doc(db, 'tasks', t.id)));
-            } else if (!t.isPrivate && t.assigneeId === uid && fallbackUid) {
-              deletePromises.push(
-                updateDoc(doc(db, 'tasks', t.id), {
-                  assigneeId: fallbackUid,
-                  updatedAt: nowIso,
-                })
-              );
-            }
-          }
-          for (const l of currentSnap.lists) {
-            if (l.ownerId === uid && l.isPrivate) {
-              deletePromises.push(deleteDoc(doc(db, 'lists', l.id)));
-            }
-          }
-          for (const n of currentSnap.notes) {
-            if (n.ownerId === uid && n.isPrivate) {
-              deletePromises.push(deleteDoc(doc(db, 'notes', n.id)));
-            }
-          }
-          deletePromises.push(
-            updateDoc(doc(db, 'households', currentSnap.household.id), {
-              memberUids: remainingUids,
-              memberEmails: remainingEmails,
-            })
-          );
-        }
-
-        deletePromises.push(deleteDoc(doc(db, 'users', uid)));
-        const settled = await Promise.allSettled(deletePromises);
-        const failed = settled.filter((r) => r.status === 'rejected');
-        if (failed.length > 0) {
-          console.warn(`Account cleanup had ${failed.length} failed document operations`);
-        }
-      }
-
-      if (auth?.currentUser) {
-        await deleteUser(auth.currentUser);
+      const callable = httpsCallable<Record<string, never>, { ok: boolean }>(
+        fns,
+        'deleteUserAccount'
+      );
+      const res = await callable({});
+      if (!res.data?.ok) {
+        throw new Error('Server did not confirm account deletion.');
       }
       if (isNativeAndroid()) {
         await clearAndroidNativeState();
         await FirebaseAuthentication.signOut().catch(() => undefined);
       }
+      const auth = getFirebaseAuth();
+      if (auth) await firebaseSignOut(auth).catch(() => undefined);
       setPreviewOverride(false);
       setSnapshot(createEmptyLiveSnapshot());
       pushToast('Your account and data have been permanently deleted');
       return { ok: true };
     } catch (err) {
-      const code = (err as { code?: string })?.code || '';
-      if (code === 'auth/requires-recent-login') {
-        const msg =
-          'For security, Google requires a fresh sign-in before deleting your account. Please sign out, sign back in, and try again.';
-        pushToast(msg);
-        return { ok: false, error: msg };
-      }
+      captureAppError(err, { area: 'delete_account' });
       const msg = err instanceof Error ? err.message : 'Could not delete account right now';
       pushToast(msg);
       return { ok: false, error: msg };
@@ -823,14 +689,10 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             syncDoc('tasks', t.id, t);
             return;
           }
-          const fieldPatch = buildChangedFieldsPatch(
-            prevTask,
-            t,
-            new Set(['googleCalendarEventId', 'googleCalendarSyncedAt'])
-          );
-          if (prevTask.sharedAssigneeIds && !t.sharedAssigneeIds) {
-            fieldPatch.sharedAssigneeIds = deleteField();
-          }
+          const fieldPatch = buildChangedFieldsPatch(prevTask, t, {
+            skipKeys: new Set(['googleCalendarEventId', 'googleCalendarSyncedAt']),
+            deletedValue: deleteField(),
+          });
           patchDoc('tasks', t.id, fieldPatch);
         });
         createdTasks.forEach((t) => syncDoc('tasks', t.id, t));
@@ -877,14 +739,10 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         tasks: prev.tasks.map((t) => (t.id === taskId ? updated : t)),
       }));
 
-      const fieldPatch = buildChangedFieldsPatch(
-        existing,
-        updated,
-        new Set(['googleCalendarEventId', 'googleCalendarSyncedAt'])
-      );
-      if (existing.sharedAssigneeIds && !updated.sharedAssigneeIds) {
-        fieldPatch.sharedAssigneeIds = deleteField();
-      }
+      const fieldPatch = buildChangedFieldsPatch(existing, updated, {
+        skipKeys: new Set(['googleCalendarEventId', 'googleCalendarSyncedAt']),
+        deletedValue: deleteField(),
+      });
       patchDoc('tasks', taskId, fieldPatch);
       if (reassignedToOther) {
         const target = snapshotRef.current.users[nextAssignee];
@@ -1044,14 +902,10 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             syncDoc('tasks', t.id, t);
             return;
           }
-          const fieldPatch = buildChangedFieldsPatch(
-            prevTask,
-            t,
-            new Set(['googleCalendarEventId', 'googleCalendarSyncedAt'])
-          );
-          if (prevTask.sharedAssigneeIds && !t.sharedAssigneeIds) {
-            fieldPatch.sharedAssigneeIds = deleteField();
-          }
+          const fieldPatch = buildChangedFieldsPatch(prevTask, t, {
+            skipKeys: new Set(['googleCalendarEventId', 'googleCalendarSyncedAt']),
+            deletedValue: deleteField(),
+          });
           patchDoc('tasks', t.id, fieldPatch);
         });
         createdTasks.forEach((t) => syncDoc('tasks', t.id, t));
@@ -1252,7 +1106,11 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         ...prev,
         notes: prev.notes.map((n) => (n.id === noteId ? updated : n)),
       }));
-      patchDoc('notes', noteId, buildChangedFieldsPatch(existing, updated));
+      patchDoc(
+        'notes',
+        noteId,
+        buildChangedFieldsPatch(existing, updated, { deletedValue: deleteField() })
+      );
     },
     [patchDoc]
   );
@@ -1334,7 +1192,11 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         ...prev,
         lists: prev.lists.map((l) => (l.id === listId ? updated : l)),
       }));
-      patchDoc('lists', listId, buildChangedFieldsPatch(existing, updated));
+      patchDoc(
+        'lists',
+        listId,
+        buildChangedFieldsPatch(existing, updated, { deletedValue: deleteField() })
+      );
     },
     [patchDoc]
   );
@@ -1930,15 +1792,14 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     return false;
   }, [currentUser.uid, currentUser.bandwidth.metricName, isLiveFirebase, updateCurrentUserProfile, pushToast]);
 
-  const value = useMemo<AppStoreContextValue>(
+  const stateValue = useMemo(
     () => ({
-      mode: isLiveFirebase ? 'firebase' : 'demo',
+      mode: (isLiveFirebase ? 'firebase' : 'demo') as 'demo' | 'firebase',
       firebaseReady: isFirebaseConfigured,
       firebaseUser,
       authLoading,
       tasksHydrated,
       needsLogin,
-      enterPreviewMode,
       household: snapshot.household,
       currentUser,
       otherMembers,
@@ -1952,6 +1813,38 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       tags: snapshot.tags,
       calendarEvents: snapshot.calendarEvents,
       dailyOverrides: snapshot.dailyOverrides,
+      calendarConnected,
+      calendarSyncing,
+      lastCalendarSyncAt: effectiveLastCalendarSyncAt,
+    }),
+    [
+      isLiveFirebase,
+      firebaseUser,
+      authLoading,
+      tasksHydrated,
+      needsLogin,
+      snapshot.household,
+      currentUser,
+      otherMembers,
+      visibleOtherMembers,
+      allMembers,
+      visibleLists,
+      visibleTasks,
+      pendingAssignedTasks,
+      declinedAssignedTasks,
+      visibleNotes,
+      snapshot.tags,
+      snapshot.calendarEvents,
+      snapshot.dailyOverrides,
+      calendarConnected,
+      calendarSyncing,
+      effectiveLastCalendarSyncAt,
+    ]
+  );
+
+  const actionsValue = useMemo(
+    () => ({
+      enterPreviewMode,
       pushToast,
       switchDemoUser,
       addDemoMember,
@@ -1984,9 +1877,6 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       createTag,
       deleteTag,
       importTickTickBackup,
-      calendarConnected,
-      calendarSyncing,
-      lastCalendarSyncAt: effectiveLastCalendarSyncAt,
       connectGoogleCalendar,
       disconnectGoogleCalendar,
       syncGoogleCalendarNow,
@@ -2004,25 +1894,7 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       enableNotifications,
     }),
     [
-      isLiveFirebase,
-      firebaseUser,
-      authLoading,
-      tasksHydrated,
-      needsLogin,
       enterPreviewMode,
-      snapshot.household,
-      currentUser,
-      otherMembers,
-      visibleOtherMembers,
-      allMembers,
-      visibleLists,
-      visibleTasks,
-      pendingAssignedTasks,
-      declinedAssignedTasks,
-      visibleNotes,
-      snapshot.tags,
-      snapshot.calendarEvents,
-      snapshot.dailyOverrides,
       pushToast,
       switchDemoUser,
       addDemoMember,
@@ -2055,9 +1927,6 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       createTag,
       deleteTag,
       importTickTickBackup,
-      calendarConnected,
-      calendarSyncing,
-      effectiveLastCalendarSyncAt,
       connectGoogleCalendar,
       disconnectGoogleCalendar,
       syncGoogleCalendarNow,
@@ -2076,7 +1945,18 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     ]
   );
 
-  return <AppStoreContext.Provider value={value}>{children}</AppStoreContext.Provider>;
+  const value = useMemo<AppStoreContextValue>(
+    () => ({ ...stateValue, ...actionsValue }),
+    [stateValue, actionsValue]
+  );
+
+  return (
+    <AppStateContext.Provider value={stateValue}>
+      <AppActionsContext.Provider value={actionsValue}>
+        <AppStoreContext.Provider value={value}>{children}</AppStoreContext.Provider>
+      </AppActionsContext.Provider>
+    </AppStateContext.Provider>
+  );
 };
 
 export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => (
@@ -2084,6 +1964,18 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     <AppStoreInner>{children}</AppStoreInner>
   </ToastProvider>
 );
+
+export function useAppState(): Partial<AppStoreContextValue> {
+  const ctx = useContext(AppStateContext);
+  if (!ctx) throw new Error('useAppState must be used inside AppStoreProvider');
+  return ctx;
+}
+
+export function useAppActions(): Partial<AppStoreContextValue> {
+  const ctx = useContext(AppActionsContext);
+  if (!ctx) throw new Error('useAppActions must be used inside AppStoreProvider');
+  return ctx;
+}
 
 export function useAppStore(): AppStoreContextValue {
   const ctx = useContext(AppStoreContext);

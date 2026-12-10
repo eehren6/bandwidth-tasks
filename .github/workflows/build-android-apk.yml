@@ -49,7 +49,7 @@ jobs:
           npm --prefix functions test
 
       - name: Run Firestore Security Rules tests
-        run: npx --yes firebase-tools emulators:exec --only firestore --project bandwidth-tasks-rules-test "npm run test:rules"
+        run: npx --yes firebase-tools@14 emulators:exec --only firestore --project bandwidth-tasks-rules-test "npm run test:rules"
 
       - name: Run Playwright E2E regression suite (desktop & mobile)
         run: |

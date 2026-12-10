@@ -27,12 +27,14 @@ describe('storeHelpers', () => {
     expect(cleaned.tagIds).toBe(sentinel);
   });
 
-  it('buildChangedFieldsPatch returns only modified fields and skips protected keys', () => {
+  it('buildChangedFieldsPatch returns only modified fields, skips protected keys, and emits deletedValue for cleared fields', () => {
+    const DELETE_SENTINEL = { __sentinel: 'deleteField' };
     const before = {
       id: 't-1',
       title: 'Old',
       notes: 'Same',
       tagIds: ['a'],
+      sharedAssigneeIds: ['u1', 'u2'] as string[] | undefined,
       googleCalendarEventId: 'ev-1',
     };
     const after = {
@@ -40,10 +42,17 @@ describe('storeHelpers', () => {
       title: 'New',
       notes: 'Same',
       tagIds: ['a'],
+      sharedAssigneeIds: undefined as string[] | undefined,
       googleCalendarEventId: 'ev-2',
     };
-    const patch = buildChangedFieldsPatch(before, after, new Set(['googleCalendarEventId']));
-    expect(patch).toEqual({ title: 'New' });
+    const patch = buildChangedFieldsPatch(before, after, {
+      skipKeys: new Set(['googleCalendarEventId']),
+      deletedValue: DELETE_SENTINEL,
+    });
+    expect(patch).toEqual({
+      title: 'New',
+      sharedAssigneeIds: DELETE_SENTINEL,
+    });
   });
 
   it('mergeReminderSentState preserves sent: true for unchanged reminders', () => {

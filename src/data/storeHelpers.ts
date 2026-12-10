@@ -40,6 +40,15 @@ export function stripUndefined<T>(value: T): T {
   return value;
 }
 
+export interface BuildChangedFieldsOptions {
+  skipKeys?: ReadonlySet<string>;
+  /**
+   * Sentinel value emitted when a key was defined in `before` and cleared to `undefined` in `after`
+   * (e.g. Firestore's `deleteField()`), so cleared optional fields are actually deleted server-side.
+   */
+  deletedValue?: unknown;
+}
+
 /**
  * Computes a minimal top-level field patch containing only fields whose value
  * changed between `before` and `after`, preventing concurrent edits or server-managed
@@ -48,8 +57,20 @@ export function stripUndefined<T>(value: T): T {
 export function buildChangedFieldsPatch<T extends object>(
   before: T,
   after: T,
-  skipKeys: ReadonlySet<string> = new Set()
+  skipOrOptions?: ReadonlySet<string> | BuildChangedFieldsOptions
 ): Record<string, unknown> {
+  const skipKeys =
+    skipOrOptions instanceof Set
+      ? skipOrOptions
+      : (skipOrOptions as BuildChangedFieldsOptions | undefined)?.skipKeys ?? new Set<string>();
+  const hasDeletedValue =
+    !(skipOrOptions instanceof Set) &&
+    skipOrOptions !== undefined &&
+    'deletedValue' in skipOrOptions;
+  const deletedValue = hasDeletedValue
+    ? (skipOrOptions as BuildChangedFieldsOptions).deletedValue
+    : undefined;
+
   const beforeRec = before as Record<string, unknown>;
   const afterRec = after as Record<string, unknown>;
   const patch: Record<string, unknown> = {};
@@ -68,6 +89,8 @@ export function buildChangedFieldsPatch<T extends object>(
     }
     if (nextVal !== undefined) {
       patch[key] = nextVal;
+    } else if (prevVal !== undefined && hasDeletedValue) {
+      patch[key] = deletedValue;
     }
   }
   return patch;
