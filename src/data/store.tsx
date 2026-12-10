@@ -2,6 +2,8 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import {
   deleteUser,
   GoogleAuthProvider,
+  reauthenticateWithCredential,
+  reauthenticateWithPopup,
   signInWithCredential,
   signInWithPopup,
   signInWithRedirect,
@@ -10,7 +12,17 @@ import {
 } from 'firebase/auth';
 import { httpsCallable } from 'firebase/functions';
 import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
-import { arrayUnion, deleteDoc, doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
+import {
+  arrayRemove,
+  arrayUnion,
+  deleteDoc,
+  deleteField,
+  doc,
+  runTransaction,
+  setDoc,
+  updateDoc,
+  writeBatch,
+} from 'firebase/firestore';
 import {
   BandwidthSettings,
   CalendarEventItem,
@@ -37,8 +49,10 @@ import {
   applyTaskUpdate,
   buildAcceptedTaskPatch,
   buildDeclinedTaskPatch,
+  buildRecurringOccurrenceId,
   completeOrReopenTask,
 } from '../lib/taskTransitions';
+import { getNextOccurrenceDate } from '../lib/recurrence';
 import { getTodayString, getTomorrowString } from '../lib/dateUtils';
 import { TickTickImportPreview } from '../lib/ticktickImport';
 import {
@@ -48,7 +62,7 @@ import {
   getGoogleProvider,
   isFirebaseConfigured,
 } from '../lib/firebase';
-import { isNativeAndroid, openExternalUrl } from '../lib/androidBridge';
+import { clearAndroidNativeState, isNativeAndroid, openExternalUrl } from '../lib/androidBridge';
 import { registerPushToken, showLocalBrowserNotification } from '../lib/notifications';
 import {
   clearStoredCalendarToken,
@@ -63,11 +77,14 @@ import {
 } from '../lib/googleCalendar';
 import {
   ACTIVE_USER_KEY,
+  buildChangedFieldsPatch,
   createDefaultUserProfile,
   createEmptyLiveSnapshot,
+  flattenNestedPatch,
   loadDemoSnapshot,
   makeId,
   MEMBER_COLORS,
+  mergeReminderSentState,
   STORAGE_KEY,
   stripUndefined,
 } from './storeHelpers';
@@ -140,12 +157,12 @@ export interface AppStoreContextValue {
   deleteTag: (tagId: string) => void;
 
   // TickTick Import
-  importTickTickBackup: (preview: TickTickImportPreview) => {
+  importTickTickBackup: (preview: TickTickImportPreview) => Promise<{
     listsCreated: number;
     tagsCreated: number;
     tasksImported: number;
     notesImported: number;
-  };
+  }>;
 
   // Calendar events & Daily capacity overrides
   calendarConnected: boolean;
@@ -350,6 +367,21 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     [isLiveFirebase, pushToast]
   );
 
+  const patchDoc = useCallback(
+    (colName: string, docId: string, patch: Record<string, unknown>) => {
+      if (!isLiveFirebase) return;
+      const db = getFirebaseDb();
+      if (!db) return;
+      const cleanPatch = stripUndefined(patch);
+      if (Object.keys(cleanPatch).length === 0) return;
+      updateDoc(doc(db, colName, docId), cleanPatch).catch((err) => {
+        console.error(`Firestore patch failed (${colName}/${docId}):`, err);
+        pushToast(`Sync error saving to ${colName} — check connection/permissions`);
+      });
+    },
+    [isLiveFirebase, pushToast]
+  );
+
   const removeDoc = useCallback(
     (colName: string, docId: string) => {
       if (!isLiveFirebase) return;
@@ -474,6 +506,7 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     clearStoredCalendarToken();
     setCalendarTokenVersion((v) => v + 1);
     if (isNativeAndroid()) {
+      await clearAndroidNativeState();
       await FirebaseAuthentication.signOut().catch(() => {
         // Ignore if not signed in natively
       });
@@ -510,6 +543,7 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         const res = await callable({});
         if (res.data?.ok) {
           if (isNativeAndroid()) {
+            await clearAndroidNativeState();
             await FirebaseAuthentication.signOut().catch(() => undefined);
           }
           const auth = getFirebaseAuth();
@@ -524,42 +558,64 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       }
     }
 
-    // 2. Spark-compatible client deletion flow
+    // 2. Spark-compatible client deletion flow — always re-authenticate BEFORE deleting any Firestore data
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      const msg = 'You appear to be offline. Reconnect to the internet before deleting your account.';
+      pushToast(msg);
+      return { ok: false, error: msg };
+    }
+
     const db = getFirebaseDb();
     const auth = getFirebaseAuth();
     const currentSnap = snapshotRef.current;
     try {
+      if (auth?.currentUser) {
+        if (isNativeAndroid()) {
+          const nativeRes = await FirebaseAuthentication.signInWithGoogle();
+          const idToken = nativeRes.credential?.idToken;
+          if (!idToken) {
+            throw new Error('Could not verify your Google sign-in. Account was not deleted.');
+          }
+          await reauthenticateWithCredential(
+            auth.currentUser,
+            GoogleAuthProvider.credential(idToken)
+          );
+        } else {
+          await reauthenticateWithPopup(auth.currentUser, getGoogleProvider());
+        }
+      }
+
       if (db) {
         const deletePromises: Promise<unknown>[] = [];
         const isSolo = currentSnap.household.memberUids.filter((id) => id !== uid).length === 0;
 
         for (const ov of currentSnap.dailyOverrides) {
           if (ov.uid === uid) {
-            deletePromises.push(deleteDoc(doc(db, 'dailyOverrides', ov.id)).catch(() => undefined));
+            deletePromises.push(deleteDoc(doc(db, 'dailyOverrides', ov.id)));
           }
         }
         for (const ev of currentSnap.calendarEvents) {
           if (ev.uid === uid) {
-            deletePromises.push(deleteDoc(doc(db, 'calendarEvents', ev.id)).catch(() => undefined));
+            deletePromises.push(deleteDoc(doc(db, 'calendarEvents', ev.id)));
           }
         }
 
         if (isSolo) {
           for (const t of currentSnap.tasks) {
-            deletePromises.push(deleteDoc(doc(db, 'tasks', t.id)).catch(() => undefined));
+            deletePromises.push(deleteDoc(doc(db, 'tasks', t.id)));
           }
           for (const l of currentSnap.lists) {
-            deletePromises.push(deleteDoc(doc(db, 'lists', l.id)).catch(() => undefined));
+            deletePromises.push(deleteDoc(doc(db, 'lists', l.id)));
           }
           for (const n of currentSnap.notes) {
-            deletePromises.push(deleteDoc(doc(db, 'notes', n.id)).catch(() => undefined));
+            deletePromises.push(deleteDoc(doc(db, 'notes', n.id)));
           }
           for (const tag of currentSnap.tags) {
-            deletePromises.push(deleteDoc(doc(db, 'tags', tag.id)).catch(() => undefined));
+            deletePromises.push(deleteDoc(doc(db, 'tags', tag.id)));
           }
-          deletePromises.push(
-            deleteDoc(doc(db, 'households', currentSnap.household.id)).catch(() => undefined)
-          );
+          if (currentSnap.household.id) {
+            deletePromises.push(deleteDoc(doc(db, 'households', currentSnap.household.id)));
+          }
         } else {
           const remainingUids = currentSnap.household.memberUids.filter((id) => id !== uid);
           const remainingEmails = currentSnap.household.memberEmails.filter((e) => e !== email);
@@ -568,42 +624,47 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
           for (const t of currentSnap.tasks) {
             if (t.ownerId === uid && t.isPrivate) {
-              deletePromises.push(deleteDoc(doc(db, 'tasks', t.id)).catch(() => undefined));
+              deletePromises.push(deleteDoc(doc(db, 'tasks', t.id)));
             } else if (!t.isPrivate && t.assigneeId === uid && fallbackUid) {
               deletePromises.push(
                 updateDoc(doc(db, 'tasks', t.id), {
                   assigneeId: fallbackUid,
                   updatedAt: nowIso,
-                }).catch(() => undefined)
+                })
               );
             }
           }
           for (const l of currentSnap.lists) {
             if (l.ownerId === uid && l.isPrivate) {
-              deletePromises.push(deleteDoc(doc(db, 'lists', l.id)).catch(() => undefined));
+              deletePromises.push(deleteDoc(doc(db, 'lists', l.id)));
             }
           }
           for (const n of currentSnap.notes) {
             if (n.ownerId === uid && n.isPrivate) {
-              deletePromises.push(deleteDoc(doc(db, 'notes', n.id)).catch(() => undefined));
+              deletePromises.push(deleteDoc(doc(db, 'notes', n.id)));
             }
           }
           deletePromises.push(
             updateDoc(doc(db, 'households', currentSnap.household.id), {
               memberUids: remainingUids,
               memberEmails: remainingEmails,
-            }).catch(() => undefined)
+            })
           );
         }
 
-        deletePromises.push(deleteDoc(doc(db, 'users', uid)).catch(() => undefined));
-        await Promise.all(deletePromises);
+        deletePromises.push(deleteDoc(doc(db, 'users', uid)));
+        const settled = await Promise.allSettled(deletePromises);
+        const failed = settled.filter((r) => r.status === 'rejected');
+        if (failed.length > 0) {
+          console.warn(`Account cleanup had ${failed.length} failed document operations`);
+        }
       }
 
       if (auth?.currentUser) {
         await deleteUser(auth.currentUser);
       }
       if (isNativeAndroid()) {
+        await clearAndroidNativeState();
         await FirebaseAuthentication.signOut().catch(() => undefined);
       }
       setPreviewOverride(false);
@@ -632,40 +693,18 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         pushToast(`Preview mode is active — add up to ${MAX_WORKSPACE_MEMBERS} members below!`);
         return true;
       }
-      const db = getFirebaseDb();
-      if (!db) return false;
+      const functions = getFirebaseFunctions();
+      if (!functions) {
+        pushToast('Workspace service unavailable — please check your connection');
+        return false;
+      }
       try {
-        const inviteSnap = await getDoc(doc(db, 'invites', trimmed));
-        if (!inviteSnap.exists()) {
-          pushToast(`No workspace found with invite code "${trimmed}"`);
-          return false;
-        }
-        const inviteData = inviteSnap.data() as {
-          householdId: string;
-          name?: string;
-        };
-        const targetHhId = inviteData.householdId;
-        if (!targetHhId) {
-          pushToast(`Invalid invite code "${trimmed}"`);
-          return false;
-        }
-
-        if (currentUser.householdId !== targetHhId) {
-          try {
-            await updateDoc(doc(db, 'households', targetHhId), {
-              memberUids: arrayUnion(firebaseUser.uid),
-              ...(firebaseUser.email ? { memberEmails: arrayUnion(firebaseUser.email) } : {}),
-            });
-          } catch {
-            pushToast(`Workspace is full (maximum ${MAX_WORKSPACE_MEMBERS} members) or unavailable`);
-            return false;
-          }
-        }
-
-        await updateDoc(doc(db, 'users', firebaseUser.uid), {
-          householdId: targetHhId,
-        });
-        pushToast(`Joined "${inviteData.name || 'workspace'}"!`);
+        const joinFn = httpsCallable<
+          { inviteCode: string },
+          { ok: boolean; householdId: string; workspaceName?: string }
+        >(functions, 'joinWorkspaceByCode');
+        const res = await joinFn({ inviteCode: trimmed });
+        pushToast(`Joined "${res.data?.workspaceName || 'workspace'}"!`);
         return true;
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Could not join workspace with that code';
@@ -673,7 +712,7 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         return false;
       }
     },
-    [isLiveFirebase, firebaseUser, currentUser.householdId, pushToast]
+    [isLiveFirebase, firebaseUser, pushToast]
   );
 
   const resetDemoData = useCallback(() => {
@@ -777,7 +816,23 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           tasks: [...createdTasks, ...prev.tasks.map((t) => updatedById.get(t.id) ?? t)],
         }));
 
-        updatedTasks.forEach((t) => syncDoc('tasks', t.id, t));
+        const existingById = new Map(allTasks.map((t) => [t.id, t]));
+        updatedTasks.forEach((t) => {
+          const prevTask = existingById.get(t.id);
+          if (!prevTask) {
+            syncDoc('tasks', t.id, t);
+            return;
+          }
+          const fieldPatch = buildChangedFieldsPatch(
+            prevTask,
+            t,
+            new Set(['googleCalendarEventId', 'googleCalendarSyncedAt'])
+          );
+          if (prevTask.sharedAssigneeIds && !t.sharedAssigneeIds) {
+            fieldPatch.sharedAssigneeIds = deleteField();
+          }
+          patchDoc('tasks', t.id, fieldPatch);
+        });
         createdTasks.forEach((t) => syncDoc('tasks', t.id, t));
 
         if (reassignedToOther) {
@@ -795,10 +850,20 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         return;
       }
 
-      const effectivePatch: Partial<Task> =
-        !existing.recurrence && patch.recurrence && !existing.recurrenceSeriesId && !patch.recurrenceSeriesId
-          ? { ...patch, recurrenceSeriesId: makeId('series') }
-          : patch;
+      const mergedRemindersPatch =
+        patch.reminders !== undefined
+          ? { reminders: mergeReminderSentState(existing.reminders || [], patch.reminders) }
+          : {};
+      const effectivePatch: Partial<Task> = {
+        ...patch,
+        ...mergedRemindersPatch,
+        ...(!existing.recurrence &&
+        patch.recurrence &&
+        !existing.recurrenceSeriesId &&
+        !patch.recurrenceSeriesId
+          ? { recurrenceSeriesId: makeId('series') }
+          : {}),
+      };
 
       const { updated, reassignedToOther, nextAssignee } = applyTaskUpdate(
         existing,
@@ -812,13 +877,21 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         tasks: prev.tasks.map((t) => (t.id === taskId ? updated : t)),
       }));
 
-      syncDoc('tasks', taskId, updated);
+      const fieldPatch = buildChangedFieldsPatch(
+        existing,
+        updated,
+        new Set(['googleCalendarEventId', 'googleCalendarSyncedAt'])
+      );
+      if (existing.sharedAssigneeIds && !updated.sharedAssigneeIds) {
+        fieldPatch.sharedAssigneeIds = deleteField();
+      }
+      patchDoc('tasks', taskId, fieldPatch);
       if (reassignedToOther) {
         const target = snapshotRef.current.users[nextAssignee];
         pushToast(`Assigned "${updated.title}" to ${target?.displayName || 'member'}`);
       }
     },
-    [currentUser.uid, syncDoc, pushToast]
+    [currentUser.uid, syncDoc, patchDoc, pushToast]
   );
 
   const acceptAssignedTask = useCallback(
@@ -897,30 +970,31 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           idSet.has(t.id) ? { ...t, clearedFromTodayAt: now, updatedAt: now } : t
         ),
       }));
-      updatedTasks.forEach((u) => syncDoc('tasks', u.id, u));
+      updatedTasks.forEach((u) =>
+        patchDoc('tasks', u.id, { clearedFromTodayAt: now, updatedAt: now })
+      );
 
       pushToast(
         `Cleared ${taskIds.length} completed ${taskIds.length === 1 ? 'task' : 'tasks'} from Today`,
         'Undo',
         () => {
           const restoreAt = new Date().toISOString();
-          const restoredTasks: Task[] = [];
-          for (const t of snapshotRef.current.tasks) {
-            if (idSet.has(t.id)) {
-              restoredTasks.push({ ...t, clearedFromTodayAt: null, updatedAt: restoreAt });
-            }
-          }
+          const restoredIds = snapshotRef.current.tasks
+            .filter((t) => idSet.has(t.id))
+            .map((t) => t.id);
           setSnapshot((prev) => ({
             ...prev,
             tasks: prev.tasks.map((t) =>
               idSet.has(t.id) ? { ...t, clearedFromTodayAt: null, updatedAt: restoreAt } : t
             ),
           }));
-          restoredTasks.forEach((r) => syncDoc('tasks', r.id, r));
+          restoredIds.forEach((id) =>
+            patchDoc('tasks', id, { clearedFromTodayAt: null, updatedAt: restoreAt })
+          );
         }
       );
     },
-    [syncDoc, pushToast]
+    [patchDoc, pushToast]
   );
 
   const deleteTask = useCallback(
@@ -963,7 +1037,23 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         }));
 
         deletedTasks.forEach((t) => removeDoc('tasks', t.id));
-        updatedTasks.forEach((t) => syncDoc('tasks', t.id, t));
+        const existingById = new Map(allTasks.map((t) => [t.id, t]));
+        updatedTasks.forEach((t) => {
+          const prevTask = existingById.get(t.id);
+          if (!prevTask) {
+            syncDoc('tasks', t.id, t);
+            return;
+          }
+          const fieldPatch = buildChangedFieldsPatch(
+            prevTask,
+            t,
+            new Set(['googleCalendarEventId', 'googleCalendarSyncedAt'])
+          );
+          if (prevTask.sharedAssigneeIds && !t.sharedAssigneeIds) {
+            fieldPatch.sharedAssigneeIds = deleteField();
+          }
+          patchDoc('tasks', t.id, fieldPatch);
+        });
         createdTasks.forEach((t) => syncDoc('tasks', t.id, t));
 
         const toastMessage =
@@ -1018,20 +1108,64 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
       if (reopenPatch) {
         updateTask(taskId, reopenPatch);
+        // If reopening a recurring task, remove the untouched spawned next occurrence if present
+        if (target.recurrence) {
+          const seriesId = target.recurrenceSeriesId || target.id;
+          const completedDay = target.completedAt ? target.completedAt.slice(0, 10) : todayStr;
+          const spawnedDate = getNextOccurrenceDate(target.scheduledDate, completedDay, target.recurrence);
+          if (spawnedDate) {
+            const spawnedId = buildRecurringOccurrenceId(seriesId, spawnedDate);
+            const spawned = snapshotRef.current.tasks.find((t) => t.id === spawnedId);
+            if (spawned && spawned.status === 'todo' && spawned.createdAt === spawned.updatedAt) {
+              setSnapshot((prev) => ({
+                ...prev,
+                tasks: prev.tasks.filter((t) => t.id !== spawnedId),
+              }));
+              removeDoc('tasks', spawnedId);
+            }
+          }
+        }
         return;
       }
       if (!completedTask) return;
 
+      const alreadyHasNext = Boolean(
+        nextRecurringTask && snapshotRef.current.tasks.some((t) => t.id === nextRecurringTask.id)
+      );
+
       setSnapshot((prev) => ({
         ...prev,
         tasks: [
-          ...(nextRecurringTask ? [nextRecurringTask] : []),
+          ...(nextRecurringTask && !alreadyHasNext ? [nextRecurringTask] : []),
           ...prev.tasks.map((t) => (t.id === taskId ? completedTask : t)),
         ],
       }));
-      syncDoc('tasks', completedTask.id, completedTask);
+      patchDoc(
+        'tasks',
+        completedTask.id,
+        buildChangedFieldsPatch(
+          target,
+          completedTask,
+          new Set(['googleCalendarEventId', 'googleCalendarSyncedAt'])
+        )
+      );
       if (nextRecurringTask) {
-        syncDoc('tasks', nextRecurringTask.id, nextRecurringTask);
+        if (isLiveFirebase) {
+          const db = getFirebaseDb();
+          if (db) {
+            const nextRef = doc(db, 'tasks', nextRecurringTask.id);
+            const cleanNext = stripUndefined(nextRecurringTask as unknown as Record<string, unknown>);
+            runTransaction(db, async (tx) => {
+              const existingSnap = await tx.get(nextRef);
+              if (!existingSnap.exists()) {
+                tx.set(nextRef, cleanNext);
+              }
+            }).catch((err) => {
+              console.error('Failed creating next recurring occurrence:', err);
+              syncDoc('tasks', nextRecurringTask.id, nextRecurringTask);
+            });
+          }
+        }
         pushToast(`Completed! Next occurrence scheduled for ${nextRecurringTask.scheduledDate}`);
       } else {
         pushToast(`Completed "${target.title}"`, 'Undo', () => {
@@ -1044,7 +1178,7 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         });
       }
     },
-    [syncDoc, pushToast, updateTask]
+    [isLiveFirebase, syncDoc, patchDoc, removeDoc, pushToast, updateTask]
   );
 
   const pushTaskToTomorrow = useCallback(
@@ -1128,9 +1262,9 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         ...prev,
         notes: prev.notes.map((n) => (n.id === noteId ? updated : n)),
       }));
-      syncDoc('notes', noteId, updated);
+      patchDoc('notes', noteId, buildChangedFieldsPatch(existing, updated));
     },
-    [syncDoc]
+    [patchDoc]
   );
 
   const deleteNote = useCallback(
@@ -1209,18 +1343,21 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         ...prev,
         lists: prev.lists.map((l) => (l.id === listId ? updated : l)),
       }));
-      syncDoc('lists', listId, updated);
+      patchDoc('lists', listId, buildChangedFieldsPatch(existing, updated));
     },
-    [syncDoc]
+    [patchDoc]
   );
 
   const deleteList = useCallback(
     (listId: string) => {
-      const fallbackId = visibleLists.find((l) => l.id !== listId)?.id || '';
+      const fallbackId =
+        visibleLists.find((l) => l.id !== listId && !l.isPrivate)?.id ||
+        visibleLists.find((l) => l.id !== listId)?.id ||
+        '';
       const now = new Date().toISOString();
-      const affectedTasks = snapshotRef.current.tasks
+      const affectedTaskIds = snapshotRef.current.tasks
         .filter((t) => t.listId === listId)
-        .map((t) => ({ ...t, listId: fallbackId, updatedAt: now }));
+        .map((t) => t.id);
       setSnapshot((prev) => ({
         ...prev,
         lists: prev.lists.filter((l) => l.id !== listId),
@@ -1228,10 +1365,12 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
           t.listId === listId ? { ...t, listId: fallbackId, updatedAt: now } : t
         ),
       }));
-      affectedTasks.forEach((t) => syncDoc('tasks', t.id, t));
+      affectedTaskIds.forEach((id) =>
+        patchDoc('tasks', id, { listId: fallbackId, updatedAt: now })
+      );
       removeDoc('lists', listId);
     },
-    [visibleLists, syncDoc, removeDoc]
+    [visibleLists, patchDoc, removeDoc]
   );
 
   const createTag = useCallback(
@@ -1252,12 +1391,12 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   const deleteTag = useCallback(
     (tagId: string) => {
       const now = new Date().toISOString();
-      const affectedTasks = snapshotRef.current.tasks
+      const affectedTaskIds = snapshotRef.current.tasks
         .filter((t) => t.tagIds.includes(tagId))
-        .map((t) => ({ ...t, tagIds: t.tagIds.filter((id) => id !== tagId), updatedAt: now }));
-      const affectedNotes = snapshotRef.current.notes
+        .map((t) => t.id);
+      const affectedNoteIds = snapshotRef.current.notes
         .filter((n) => n.tagIds.includes(tagId))
-        .map((n) => ({ ...n, tagIds: n.tagIds.filter((id) => id !== tagId), updatedAt: now }));
+        .map((n) => n.id);
 
       setSnapshot((prev) => ({
         ...prev,
@@ -1273,15 +1412,19 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             : n
         ),
       }));
-      affectedTasks.forEach((t) => syncDoc('tasks', t.id, t));
-      affectedNotes.forEach((n) => syncDoc('notes', n.id, n));
+      affectedTaskIds.forEach((id) =>
+        patchDoc('tasks', id, { tagIds: arrayRemove(tagId), updatedAt: now })
+      );
+      affectedNoteIds.forEach((id) =>
+        patchDoc('notes', id, { tagIds: arrayRemove(tagId), updatedAt: now })
+      );
       removeDoc('tags', tagId);
     },
-    [syncDoc, removeDoc]
+    [patchDoc, removeDoc]
   );
 
   const importTickTickBackup = useCallback(
-    (preview: TickTickImportPreview) => {
+    async (preview: TickTickImportPreview) => {
       const built = buildTickTickImportRecords({
         preview,
         existingLists: snapshotRef.current.lists,
@@ -1292,18 +1435,36 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         nowIso: new Date().toISOString(),
       });
 
+      const newTaskIds = new Set(built.newTasks.map((t) => t.id));
+      const newNoteIds = new Set(built.newNotes.map((n) => n.id));
+
       setSnapshot((prev) => ({
         ...prev,
         lists: [...prev.lists, ...built.newLists],
         tags: [...prev.tags, ...built.newTags],
-        tasks: [...built.newTasks, ...prev.tasks],
-        notes: [...built.newNotes, ...prev.notes],
+        tasks: [...built.newTasks, ...prev.tasks.filter((t) => !newTaskIds.has(t.id))],
+        notes: [...built.newNotes, ...prev.notes.filter((n) => !newNoteIds.has(n.id))],
       }));
 
-      built.newLists.forEach((l) => syncDoc('lists', l.id, l));
-      built.newTags.forEach((t) => syncDoc('tags', t.id, t));
-      built.newTasks.forEach((t) => syncDoc('tasks', t.id, t));
-      built.newNotes.forEach((n) => syncDoc('notes', n.id, n));
+      if (isLiveFirebase) {
+        const db = getFirebaseDb();
+        if (db) {
+          const writes: Array<{ col: string; id: string; data: Record<string, unknown> }> = [
+            ...built.newLists.map((l) => ({ col: 'lists', id: l.id, data: l as unknown as Record<string, unknown> })),
+            ...built.newTags.map((t) => ({ col: 'tags', id: t.id, data: t as unknown as Record<string, unknown> })),
+            ...built.newTasks.map((t) => ({ col: 'tasks', id: t.id, data: t as unknown as Record<string, unknown> })),
+            ...built.newNotes.map((n) => ({ col: 'notes', id: n.id, data: n as unknown as Record<string, unknown> })),
+          ];
+          const CHUNK_SIZE = 450;
+          for (let i = 0; i < writes.length; i += CHUNK_SIZE) {
+            const batch = writeBatch(db);
+            for (const item of writes.slice(i, i + CHUNK_SIZE)) {
+              batch.set(doc(db, item.col, item.id), stripUndefined(item.data), { merge: true });
+            }
+            await batch.commit();
+          }
+        }
+      }
 
       pushToast(
         `Imported ${built.newTasks.length} tasks, ${built.newNotes.length} notes, and ${built.newLists.length} new lists from TickTick!`
@@ -1311,7 +1472,7 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
       return built.stats;
     },
-    [activeHouseholdId, currentUser.uid, visibleLists, syncDoc, pushToast]
+    [activeHouseholdId, currentUser.uid, visibleLists, isLiveFirebase, pushToast]
   );
 
   const calendarConnected = useMemo(() => {
@@ -1466,7 +1627,27 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     try {
       // Preferred path: Server-side offline OAuth (never expires, 24/7 background + real-time push)
       try {
-        const authUrl = await startServerGoogleCalendarOAuth(getBrowserTimeZone());
+        let bindHash: string | undefined;
+        if (
+          !isNativeAndroid() &&
+          typeof window !== 'undefined' &&
+          typeof document !== 'undefined' &&
+          window.crypto?.getRandomValues &&
+          window.crypto?.subtle
+        ) {
+          const bytes = new Uint8Array(16);
+          window.crypto.getRandomValues(bytes);
+          const bindToken = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+          const digest = await window.crypto.subtle.digest(
+            'SHA-256',
+            new TextEncoder().encode(bindToken)
+          );
+          bindHash = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+          const secureFlag = window.location.protocol === 'https:' ? '; Secure' : '';
+          document.cookie = `bw_gcal_oauth=${bindToken}; Path=/api/gcal-oauth-callback; Max-Age=600; SameSite=Lax${secureFlag}`;
+        }
+
+        const authUrl = await startServerGoogleCalendarOAuth(getBrowserTimeZone(), bindHash);
         if (isNativeAndroid()) {
           await openExternalUrl(authUrl);
           pushToast('Finish connecting in your browser, then return to Bandwidth');
@@ -1493,6 +1674,7 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             resolve();
           };
           const onMsg = (ev: MessageEvent) => {
+            if (ev.origin !== window.location.origin) return;
             if (ev.data && typeof ev.data === 'object' && ev.data.type === 'BANDWIDTH_GCAL_OAUTH_DONE') {
               if (ev.data.success) {
                 pushToast('Google Calendar connected with automatic 2-way sync!');
@@ -1527,7 +1709,7 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         ...prev,
         users: { ...prev.users, [currentUser.uid]: updatedProfile },
       }));
-      syncDoc('users', currentUser.uid, updatedProfile);
+      patchDoc('users', currentUser.uid, { calendarSyncEnabled: true });
       await syncGoogleCalendarNow(true);
       return true;
     } catch (err) {
@@ -1537,7 +1719,7 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     } finally {
       setCalendarSyncing(false);
     }
-  }, [isLiveFirebase, firebaseUser, currentUser, syncDoc, syncGoogleCalendarNow, pushToast]);
+  }, [isLiveFirebase, firebaseUser, currentUser, patchDoc, syncGoogleCalendarNow, pushToast]);
 
   const disconnectGoogleCalendar = useCallback(() => {
     clearStoredCalendarToken();
@@ -1552,12 +1734,15 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       ...prev,
       users: { ...prev.users, [currentUser.uid]: updatedProfile },
     }));
-    syncDoc('users', currentUser.uid, updatedProfile);
+    patchDoc('users', currentUser.uid, {
+      calendarSyncEnabled: false,
+      calendarBackendConnected: false,
+    });
     if (isLiveFirebase) {
       void disconnectServerGoogleCalendar().catch(() => undefined);
     }
     pushToast('Disconnected Google Calendar');
-  }, [isLiveFirebase, currentUser, syncDoc, pushToast]);
+  }, [isLiveFirebase, currentUser, patchDoc, pushToast]);
 
   const updateSelectedCalendars = useCallback(
     async (calendarIds: string[]) => {
@@ -1572,7 +1757,7 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         ...prev,
         users: { ...prev.users, [currentUser.uid]: updatedProfile },
       }));
-      syncDoc('users', currentUser.uid, updatedProfile);
+      patchDoc('users', currentUser.uid, { selectedCalendarIds: nextIds });
       if (isLiveFirebase && existingProfile.calendarBackendConnected) {
         setCalendarSyncing(true);
         try {
@@ -1589,7 +1774,7 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         }
       }
     },
-    [currentUser, isLiveFirebase, syncDoc, pushToast]
+    [currentUser, isLiveFirebase, patchDoc, pushToast]
   );
 
   const updateTaskCalendarId = useCallback(
@@ -1604,7 +1789,7 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         ...prev,
         users: { ...prev.users, [currentUser.uid]: updatedProfile },
       }));
-      syncDoc('users', currentUser.uid, updatedProfile);
+      patchDoc('users', currentUser.uid, { taskCalendarId: nextCalId });
       if (isLiveFirebase && existingProfile.calendarBackendConnected) {
         setCalendarSyncing(true);
         try {
@@ -1699,14 +1884,15 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     (eventId: string) => {
       const existing = snapshotRef.current.calendarEvents.find((ev) => ev.id === eventId);
       if (!existing) return;
-      const updated = { ...existing, excludeFromBandwidth: !existing.excludeFromBandwidth };
+      const nextExcluded = !existing.excludeFromBandwidth;
+      const updated = { ...existing, excludeFromBandwidth: nextExcluded };
       setSnapshot((prev) => ({
         ...prev,
         calendarEvents: prev.calendarEvents.map((ev) => (ev.id === eventId ? updated : ev)),
       }));
-      syncDoc('calendarEvents', eventId, updated);
+      patchDoc('calendarEvents', eventId, { excludeFromBandwidth: nextExcluded });
     },
-    [syncDoc]
+    [patchDoc]
   );
 
   const updateCalendarEventComplexity = useCallback(
@@ -1718,9 +1904,9 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         ...prev,
         calendarEvents: prev.calendarEvents.map((ev) => (ev.id === eventId ? updated : ev)),
       }));
-      syncDoc('calendarEvents', eventId, updated);
+      patchDoc('calendarEvents', eventId, { complexity });
     },
-    [syncDoc]
+    [patchDoc]
   );
 
   const setDailyCapacityOverride = useCallback(
@@ -1756,40 +1942,60 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   );
 
   const updateCurrentUserProfile = useCallback(
-    (patch: Partial<UserProfile>) => {
+    (patch: Partial<UserProfile>, firestorePatchOverride?: Record<string, unknown>) => {
+      // Guard against overwriting real Firestore settings before the profile snapshot arrives
+      if (isLiveFirebase && !snapshotRef.current.users[currentUser.uid]) return;
       const existing = snapshotRef.current.users[currentUser.uid] || currentUser;
       const nextName = patch.displayName ?? existing.displayName;
+      const nextInitials = patch.displayName
+        ? deriveInitials(nextName)
+        : patch.initials ?? existing.initials;
       const updated: UserProfile = {
         ...existing,
         ...patch,
-        initials: patch.displayName ? deriveInitials(nextName) : patch.initials ?? existing.initials,
+        initials: nextInitials,
       };
       setSnapshot((prev) => ({
         ...prev,
         users: { ...prev.users, [currentUser.uid]: updated },
       }));
-      syncDoc('users', currentUser.uid, updated);
+      const serverPatch: Record<string, unknown> = firestorePatchOverride
+        ? { ...firestorePatchOverride }
+        : { ...(patch as Record<string, unknown>) };
+      if (patch.displayName !== undefined) {
+        serverPatch.initials = nextInitials;
+      }
+      patchDoc('users', currentUser.uid, serverPatch);
     },
-    [currentUser, syncDoc]
+    [isLiveFirebase, currentUser, patchDoc]
   );
 
   const updateThemeSettings = useCallback(
     (patch: Partial<ThemeSettings>) => {
-      updateCurrentUserProfile({ theme: { ...currentUser.theme, ...patch } });
+      updateCurrentUserProfile(
+        { theme: { ...currentUser.theme, ...patch } },
+        flattenNestedPatch('theme', patch as Record<string, unknown>)
+      );
     },
     [currentUser.theme, updateCurrentUserProfile]
   );
 
   const updateDashboardSettings = useCallback(
     (patch: Partial<DashboardSettings>) => {
-      updateCurrentUserProfile({ dashboard: { ...currentUser.dashboard, ...patch } });
+      updateCurrentUserProfile(
+        { dashboard: { ...currentUser.dashboard, ...patch } },
+        flattenNestedPatch('dashboard', patch as Record<string, unknown>)
+      );
     },
     [currentUser.dashboard, updateCurrentUserProfile]
   );
 
   const updateBandwidthSettings = useCallback(
     (patch: Partial<BandwidthSettings>) => {
-      updateCurrentUserProfile({ bandwidth: { ...currentUser.bandwidth, ...patch } });
+      updateCurrentUserProfile(
+        { bandwidth: { ...currentUser.bandwidth, ...patch } },
+        flattenNestedPatch('bandwidth', patch as Record<string, unknown>)
+      );
     },
     [currentUser.bandwidth, updateCurrentUserProfile]
   );
@@ -1806,13 +2012,19 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         (typeof Intl !== 'undefined'
           ? Intl.DateTimeFormat().resolvedOptions().timeZone
           : 'UTC');
-      updateCurrentUserProfile({
-        morningBriefing: {
-          ...base,
-          ...patch,
-          timezone,
+      const nextPatch: Partial<MorningBriefingSettings> = {
+        ...patch,
+        timezone,
+      };
+      updateCurrentUserProfile(
+        {
+          morningBriefing: {
+            ...base,
+            ...nextPatch,
+          },
         },
-      });
+        flattenNestedPatch('morningBriefing', nextPatch as Record<string, unknown>)
+      );
     },
     [currentUser.morningBriefing, updateCurrentUserProfile]
   );

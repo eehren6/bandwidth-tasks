@@ -1,4 +1,4 @@
-import { UserProfile } from '../types/models';
+import { TaskReminder, UserProfile } from '../types/models';
 import { DEFAULT_BANDWIDTH_SETTINGS } from '../lib/bandwidth';
 import { DEFAULT_THEME_SETTINGS } from '../lib/theme';
 import { createSeedData, deriveInitials, HouseholdStateSnapshot } from './seedData';
@@ -13,17 +13,24 @@ export function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
 /**
  * Recursively strips `undefined` values because Cloud Firestore throws
  * "Unsupported field value: undefined" and aborts the write otherwise.
+ * Preserves Firestore FieldValue sentinels (arrayUnion, arrayRemove, deleteField).
  */
 export function stripUndefined<T>(value: T): T {
   if (Array.isArray(value)) {
     return value.map((item) => stripUndefined(item)) as unknown as T;
   }
-  if (value !== null && typeof value === 'object') {
+  if (isPlainObject(value)) {
     const cleaned: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    for (const [k, v] of Object.entries(value)) {
       if (v !== undefined) {
         cleaned[k] = stripUndefined(v);
       }
@@ -31,6 +38,81 @@ export function stripUndefined<T>(value: T): T {
     return cleaned as T;
   }
   return value;
+}
+
+/**
+ * Computes a minimal top-level field patch containing only fields whose value
+ * changed between `before` and `after`, preventing concurrent edits or server-managed
+ * metadata from being clobbered.
+ */
+export function buildChangedFieldsPatch<T extends object>(
+  before: T,
+  after: T,
+  skipKeys: ReadonlySet<string> = new Set()
+): Record<string, unknown> {
+  const beforeRec = before as Record<string, unknown>;
+  const afterRec = after as Record<string, unknown>;
+  const patch: Record<string, unknown> = {};
+  const keys = new Set([...Object.keys(beforeRec), ...Object.keys(afterRec)]);
+  for (const key of keys) {
+    if (skipKeys.has(key)) continue;
+    const prevVal = beforeRec[key];
+    const nextVal = afterRec[key];
+    if (prevVal === nextVal) continue;
+    if (
+      prevVal !== undefined &&
+      nextVal !== undefined &&
+      JSON.stringify(prevVal) === JSON.stringify(nextVal)
+    ) {
+      continue;
+    }
+    if (nextVal !== undefined) {
+      patch[key] = nextVal;
+    }
+  }
+  return patch;
+}
+
+/**
+ * Preserves server-written `sent: true` flags on reminders when a client editor
+ * saves back a snapshot that was opened before the reminder fired.
+ */
+export function mergeReminderSentState(
+  existingReminders: TaskReminder[],
+  incomingReminders: TaskReminder[]
+): TaskReminder[] {
+  const existingById = new Map(existingReminders.map((r) => [r.id, r]));
+  return incomingReminders.map((rem) => {
+    const prev = existingById.get(rem.id);
+    if (
+      prev &&
+      prev.sent &&
+      !rem.sent &&
+      prev.triggerAt === rem.triggerAt &&
+      prev.targetUid === rem.targetUid
+    ) {
+      return { ...rem, sent: true };
+    }
+    return rem;
+  });
+}
+
+/**
+ * Converts a nested settings patch into Firestore dot-notation paths so
+ * updating one subfield (e.g. `morningBriefing.time`) never clobbers sibling
+ * server-managed subfields (e.g. `morningBriefing.lastSentDate`).
+ */
+export function flattenNestedPatch(
+  prefix: string,
+  patch: Record<string, unknown>
+): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (value !== undefined) {
+      result[`${prefix}.${key}`] = value;
+    }
+  }
+  return result;
 }
 
 export function loadDemoSnapshot(): HouseholdStateSnapshot {

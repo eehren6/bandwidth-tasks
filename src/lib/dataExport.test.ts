@@ -5,11 +5,15 @@ import { Note, Tag, Task, TaskList, UserProfile } from '../types/models';
 import { normalizeNote, normalizeTask, normalizeUserProfile } from './normalize';
 
 describe('dataExport', () => {
-  it('escapes commas, quotes, and newlines per RFC 4180', () => {
+  it('escapes commas, quotes, newlines, and neutralizes CSV formula prefixes', () => {
     expect(escapeCsvCell('plain')).toBe('plain');
     expect(escapeCsvCell('hello, world')).toBe('"hello, world"');
     expect(escapeCsvCell('say "hi"')).toBe('"say ""hi"""');
     expect(escapeCsvCell('line1\nline2')).toBe('"line1\nline2"');
+    expect(escapeCsvCell('=CMD("calc")')).toBe('"\'=CMD(""calc"")"');
+    expect(escapeCsvCell('+1+1')).toBe("'+1+1");
+    expect(escapeCsvCell('-2+3')).toBe("'-2+3");
+    expect(escapeCsvCell('@SUM(A1)')).toBe("'@SUM(A1)");
   });
 
   it('exports tasks and notes with resolved lists, tags, assignees, and custom fields', () => {

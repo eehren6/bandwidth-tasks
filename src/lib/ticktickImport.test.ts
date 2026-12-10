@@ -32,7 +32,8 @@ describe('TickTick CSV Importer', () => {
     const task = result.tasks[0];
     expect(task.title).toBe('Clean garage');
     expect(task.scheduledDate).toBe('2026-11-29');
-    expect(task.scheduledTime).toBe('10:30');
+    // 2026-11-29T10:30:00+0000 converted to America/New_York (EST = UTC-5) is 05:30
+    expect(task.scheduledTime).toBe('05:30');
     expect(task.complexity).toBe('high');
     expect(task.recurrence).toEqual({
       mode: 'fixed',
@@ -70,5 +71,20 @@ describe('TickTick CSV Importer', () => {
       weekdays: undefined,
       endDate: null,
     });
+  });
+
+  it('converts UTC offsets to row Timezone and preserves midnight timed tasks', () => {
+    const csv = `"List Name","Title","Kind","Tags","Content","Is Check list","Start Date","Due Date","Reminder","Repeat","Priority","Status","Created Time","Completed Time","Order","Timezone","Is All Day","taskId","parentId"
+"Work","Tokyo All-Day","TEXT","","","N","","2026-11-28T15:00:00+0000","","","0","0","","","","Asia/Tokyo","true","tt-tokyo",""
+"Work","Midnight Deploy","TEXT","","","N","","2026-11-29T00:00:00+0000","","","0","0","","","","UTC","false","tt-mid",""
+`;
+    const result = parseTickTickCsv(csv);
+    expect(result.tasks).toHaveLength(2);
+    // 2026-11-28T15:00:00Z in Asia/Tokyo (UTC+9) is 2026-11-29
+    expect(result.tasks[0].scheduledDate).toBe('2026-11-29');
+    expect(result.tasks[0].scheduledTime).toBeNull();
+    // 00:00 UTC timed task must keep '00:00' instead of dropping its time
+    expect(result.tasks[1].scheduledDate).toBe('2026-11-29');
+    expect(result.tasks[1].scheduledTime).toBe('00:00');
   });
 });

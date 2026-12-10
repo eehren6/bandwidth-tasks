@@ -87,7 +87,7 @@ test('unauthenticated requests are denied across collections', async () => {
   await assertFails(getDoc(doc(anonDb, 'calendarSecrets', 'alice')));
 });
 
-test('households are readable only by members and invites cannot be listed', async () => {
+test('households and invites are readable only by workspace members and invites are create-only', async () => {
   await seedWorkspace();
   const aliceDb = testEnv.authenticatedContext('alice').firestore();
   const eveDb = testEnv.authenticatedContext('eve').firestore();
@@ -95,54 +95,76 @@ test('households are readable only by members and invites cannot be listed', asy
   await assertSucceeds(getDoc(doc(aliceDb, 'households', 'hh-1')));
   await assertFails(getDoc(doc(eveDb, 'households', 'hh-1')));
 
-  // Exact invite get works for signed-in user; collection list is forbidden
-  await assertSucceeds(getDoc(doc(eveDb, 'invites', 'ALPHA1')));
+  // Only members of the workspace can read its invite doc; outsiders cannot read or list
+  await assertSucceeds(getDoc(doc(aliceDb, 'invites', 'ALPHA1')));
+  await assertFails(getDoc(doc(eveDb, 'invites', 'ALPHA1')));
   await assertFails(getDocs(collection(eveDb, 'invites')));
-});
 
-test('invite join allows up to 5 members and blocks 6th member or field tampering', async () => {
-  await seedWorkspace();
-  const charlieDb = testEnv.authenticatedContext('charlie').firestore();
-
-  // Tampering with household name during join must fail
-  await assertFails(
-    updateDoc(doc(charlieDb, 'households', 'hh-1'), {
-      name: 'Hijacked',
-      memberUids: ['alice', 'bob', 'charlie'],
-      memberEmails: ['alice@example.com', 'bob@example.com', 'charlie@example.com'],
-    })
-  );
-
-  // Valid join with matching invite code succeeds
-  await assertSucceeds(
-    updateDoc(doc(charlieDb, 'households', 'hh-1'), {
-      memberUids: ['alice', 'bob', 'charlie'],
-      memberEmails: ['alice@example.com', 'bob@example.com', 'charlie@example.com'],
-    })
-  );
-
-  // Seed a full 5-member household and verify 6th user is blocked
+  // Invites are create-only: neither members nor outsiders may overwrite an existing invite
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
-    const db = ctx.firestore();
-    await setDoc(doc(db, 'households', 'hh-full'), {
-      id: 'hh-full',
-      name: 'Full Team',
-      inviteCode: 'FULL05',
-      memberUids: ['u1', 'u2', 'u3', 'u4', 'u5'],
-      memberEmails: ['1@x.com', '2@x.com', '3@x.com', '4@x.com', '5@x.com'],
-    });
-    await setDoc(doc(db, 'invites', 'FULL05'), {
-      code: 'FULL05',
-      householdId: 'hh-full',
-      name: 'Full Team',
+    await setDoc(doc(ctx.firestore(), 'households', 'hh-other'), {
+      id: 'hh-other',
+      name: 'Eve Home',
+      inviteCode: 'EVECODE1234',
+      memberUids: ['eve'],
+      memberEmails: ['eve@example.com'],
     });
   });
-
-  const u6Db = testEnv.authenticatedContext('u6').firestore();
   await assertFails(
-    updateDoc(doc(u6Db, 'households', 'hh-full'), {
-      memberUids: ['u1', 'u2', 'u3', 'u4', 'u5', 'u6'],
-      memberEmails: ['1@x.com', '2@x.com', '3@x.com', '4@x.com', '5@x.com', '6@x.com'],
+    setDoc(doc(eveDb, 'invites', 'ALPHA1'), {
+      code: 'ALPHA1',
+      householdId: 'hh-other',
+      name: 'Hijacked',
+    })
+  );
+  await assertFails(
+    updateDoc(doc(aliceDb, 'invites', 'ALPHA1'), {
+      name: 'Renamed',
+    })
+  );
+});
+
+test('non-members cannot join households directly and members can only remove themselves', async () => {
+  await seedWorkspace();
+  const aliceDb = testEnv.authenticatedContext('alice').firestore();
+  const bobDb = testEnv.authenticatedContext('bob').firestore();
+  const charlieDb = testEnv.authenticatedContext('charlie').firestore();
+
+  // Non-member cannot add themselves directly to a household (must use joinWorkspaceByCode callable)
+  await assertFails(
+    updateDoc(doc(charlieDb, 'households', 'hh-1'), {
+      memberUids: ['alice', 'bob', 'charlie'],
+      memberEmails: ['alice@example.com', 'bob@example.com', 'charlie@example.com'],
+    })
+  );
+
+  // Member cannot kick out another member
+  await assertFails(
+    updateDoc(doc(bobDb, 'households', 'hh-1'), {
+      memberUids: ['bob'],
+      memberEmails: ['bob@example.com'],
+    })
+  );
+
+  // Member cannot add an arbitrary user directly
+  await assertFails(
+    updateDoc(doc(aliceDb, 'households', 'hh-1'), {
+      memberUids: ['alice', 'bob', 'charlie'],
+    })
+  );
+
+  // Member can rename the workspace without changing memberUids
+  await assertSucceeds(
+    updateDoc(doc(aliceDb, 'households', 'hh-1'), {
+      name: 'Alpha Updated',
+    })
+  );
+
+  // Member can remove ONLY themselves from memberUids
+  await assertSucceeds(
+    updateDoc(doc(bobDb, 'households', 'hh-1'), {
+      memberUids: ['alice'],
+      memberEmails: ['alice@example.com'],
     })
   );
 });
@@ -185,6 +207,55 @@ test('tasks enforce private owner-only isolation, assignee access, and immutable
   // Immutability: even owner cannot mutate householdId or ownerId on update
   await assertFails(updateDoc(doc(aliceDb, 'tasks', 't-shared'), { householdId: 'hh-other' }));
   await assertFails(updateDoc(doc(aliceDb, 'tasks', 't-shared'), { ownerId: 'bob' }));
+
+  // Foreign assignee and googleCalendarEventId tampering are blocked
+  await assertFails(
+    setDoc(doc(aliceDb, 'tasks', 't-foreign-assignee'), {
+      householdId: 'hh-1',
+      ownerId: 'alice',
+      assigneeId: 'eve',
+      assignmentStatus: 'pending',
+      isPrivate: false,
+      title: 'Assigned to outsider',
+    })
+  );
+  await assertFails(
+    setDoc(doc(aliceDb, 'tasks', 't-forged-gcal'), {
+      householdId: 'hh-1',
+      ownerId: 'alice',
+      assigneeId: 'alice',
+      googleCalendarEventId: 'victim-event-123',
+      isPrivate: false,
+      title: 'Forged event ID',
+    })
+  );
+  await assertFails(
+    setDoc(doc(aliceDb, 'tasks', 't-auto-accept-other'), {
+      householdId: 'hh-1',
+      ownerId: 'alice',
+      assigneeId: 'bob',
+      assignmentStatus: 'accepted',
+      isPrivate: false,
+      title: 'Skip approval',
+    })
+  );
+  await assertSucceeds(
+    setDoc(doc(aliceDb, 'tasks', 't-valid-assign-other'), {
+      householdId: 'hh-1',
+      ownerId: 'alice',
+      assigneeId: 'bob',
+      assignmentStatus: 'pending',
+      googleCalendarEventId: null,
+      isPrivate: false,
+      title: 'Valid household assignment',
+    })
+  );
+  await assertFails(
+    updateDoc(doc(aliceDb, 'tasks', 't-shared'), { assigneeId: 'eve' })
+  );
+  await assertFails(
+    updateDoc(doc(aliceDb, 'tasks', 't-shared'), { googleCalendarEventId: 'spoofed-ev' })
+  );
 });
 
 test('lists and notes enforce private isolation and immutable ownership', async () => {
@@ -261,12 +332,19 @@ test('dailyOverrides and calendarEvents are strictly personal and cannot be hija
   );
 });
 
-test('calendarSecrets is completely inaccessible from client SDKs', async () => {
+test('calendarSecrets, oauthStates, and joinRateLimits are completely inaccessible from client SDKs', async () => {
   await seedWorkspace();
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     await setDoc(doc(ctx.firestore(), 'calendarSecrets', 'alice'), {
       uid: 'alice',
       refreshToken: 'secret-token',
+    });
+    await setDoc(doc(ctx.firestore(), 'oauthStates', 'nonce-1'), {
+      uid: 'alice',
+      expiresAt: Date.now() + 60_000,
+    });
+    await setDoc(doc(ctx.firestore(), 'joinRateLimits', 'alice'), {
+      attempts: [Date.now()],
     });
   });
 
@@ -278,6 +356,10 @@ test('calendarSecrets is completely inaccessible from client SDKs', async () => 
       refreshToken: 'overwrite',
     })
   );
+  await assertFails(getDoc(doc(aliceDb, 'oauthStates', 'nonce-1')));
+  await assertFails(setDoc(doc(aliceDb, 'oauthStates', 'nonce-2'), { uid: 'alice' }));
+  await assertFails(getDoc(doc(aliceDb, 'joinRateLimits', 'alice')));
+  await assertFails(setDoc(doc(aliceDb, 'joinRateLimits', 'alice'), { attempts: [] }));
 });
 
 test('account deletion rules allow self user delete and solo household delete only', async () => {

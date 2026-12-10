@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Note,
   NoteAttachment,
@@ -57,7 +57,19 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
   prefill,
   onClose,
 }) => {
-  const { household, currentUser, allMembers, tags, createNote, updateNote, deleteNote, convertNoteToTask, pushToast } = useAppStore();
+  const {
+    household,
+    currentUser,
+    allMembers,
+    visibleTasks: allTasks,
+    visibleNotes: allNotes,
+    tags,
+    createNote,
+    updateNote,
+    deleteNote,
+    convertNoteToTask,
+    pushToast,
+  } = useAppStore();
 
   const [title, setTitle] = useState(existingNote?.title ?? prefill?.title ?? '');
   const [content, setContent] = useState(existingNote?.content ?? prefill?.content ?? '');
@@ -213,12 +225,45 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
       createNote(payload);
     }
     pendingDeletions.forEach((p) => {
-      void deleteNoteImageFromStorage(p);
+      const stillReferencedByNote = allNotes.some(
+        (n) => n.id !== existingNote?.id && (n.attachments || []).some((a) => a.storagePath === p)
+      );
+      const stillReferencedByTask = allTasks.some((t) =>
+        (t.attachments || []).some((a) => a.storagePath === p)
+      );
+      if (!stillReferencedByNote && !stillReferencedByTask) {
+        void deleteNoteImageFromStorage(p);
+      }
     });
     onClose();
   };
 
+  const currentSignature = JSON.stringify({
+    title: title.trim(),
+    content,
+    color,
+    pinned,
+    isPrivate,
+    assignedUserIds,
+    tagIds,
+    checklist,
+    attachments: attachments.map((a) => a.id),
+    customFields,
+  });
+  const initialSignatureRef = useRef<string | null>(null);
+  if (initialSignatureRef.current === null) {
+    initialSignatureRef.current = currentSignature;
+  }
+  const isDirty = currentSignature !== initialSignatureRef.current || unsavedUploads.length > 0;
+
   const handleCancel = () => {
+    if (uploading) {
+      pushToast('Please wait for image upload to finish');
+      return;
+    }
+    if (isDirty && !window.confirm('Discard unsaved note changes?')) {
+      return;
+    }
     unsavedUploads.forEach((p) => {
       void deleteNoteImageFromStorage(p);
     });
@@ -670,7 +715,32 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
                   type="button"
                   className="btn btn-outlined btn-sm"
                   style={{ whiteSpace: 'nowrap' }}
+                  disabled={uploading}
                   onClick={() => {
+                    if (isDirty) {
+                      const finalChecklist = newCheckItem.trim()
+                        ? [
+                            ...checklist,
+                            {
+                              id: `chk-${Date.now()}`,
+                              text: newCheckItem.trim(),
+                              done: false,
+                            },
+                          ]
+                        : checklist;
+                      updateNote(existingNote.id, {
+                        title: title.trim() || 'Untitled Note',
+                        content,
+                        color,
+                        pinned,
+                        isPrivate,
+                        assignedUserIds: isPrivate ? [currentUser.uid] : assignedUserIds,
+                        tagIds,
+                        checklist: finalChecklist,
+                        attachments,
+                        customFields,
+                      });
+                    }
                     convertNoteToTask(existingNote.id);
                     onClose();
                   }}
@@ -682,11 +752,21 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
             )}
           </div>
           <div style={{ display: 'flex', gap: 8, marginLeft: 'auto', flexShrink: 0 }}>
-            <button type="button" className="btn btn-text btn-sm" onClick={handleCancel}>
+            <button
+              type="button"
+              className="btn btn-text btn-sm"
+              onClick={handleCancel}
+              disabled={uploading}
+            >
               Cancel
             </button>
-            <button type="submit" className="btn btn-filled btn-sm" style={{ whiteSpace: 'nowrap' }}>
-              {existingNote ? 'Save Note' : 'Create Note'}
+            <button
+              type="submit"
+              className="btn btn-filled btn-sm"
+              style={{ whiteSpace: 'nowrap' }}
+              disabled={uploading}
+            >
+              {uploading ? 'Uploading…' : existingNote ? 'Save Note' : 'Create Note'}
             </button>
           </div>
         </div>

@@ -11,32 +11,38 @@ service cloud.firestore {
         request.auth.uid in get(/databases/$(database)/documents/households/$(householdId)).data.memberUids;
     }
 
-    // Invite code lookup: exact single-code `get` only (no `list` enumeration)
-    match /invites/{inviteCode} {
-      allow get: if isSignedIn();
-      allow list: if false;
-      allow create, update: if isSignedIn() &&
-        request.resource.data.householdId is string &&
-        isWorkspaceMember(request.resource.data.householdId);
-      allow delete: if false;
+    function isUidInHousehold(householdId, uid) {
+      return exists(/databases/$(database)/documents/households/$(householdId)) &&
+        uid in get(/databases/$(database)/documents/households/$(householdId)).data.memberUids;
     }
 
-    // Workspace document: strictly readable only by members; non-member join requires valid invite & <=5 cap
+    // Invite codes: create-only by workspace members; joins go exclusively through joinWorkspaceByCode callable
+    match /invites/{inviteCode} {
+      allow get: if isSignedIn() && isWorkspaceMember(resource.data.householdId);
+      allow list: if false;
+      allow create: if isSignedIn() &&
+        request.resource.data.householdId is string &&
+        isWorkspaceMember(request.resource.data.householdId);
+      allow update, delete: if false;
+    }
+
+    // Workspace document: strictly readable only by members; joins go through joinWorkspaceByCode callable.
+    // Members may update metadata (e.g. name) or remove ONLY themselves from memberUids.
     match /households/{householdId} {
       allow read: if isSignedIn() && request.auth.uid in resource.data.memberUids;
       allow create: if isSignedIn() &&
-        request.auth.uid in request.resource.data.memberUids &&
-        request.resource.data.memberUids.size() <= 5;
+        request.resource.data.memberUids == [request.auth.uid];
       allow update: if isSignedIn() &&
+        request.auth.uid in resource.data.memberUids &&
+        request.resource.data.id == resource.data.id &&
         request.resource.data.memberUids.size() <= 5 && (
-          request.auth.uid in resource.data.memberUids ||
+          // Metadata-only update: membership list unchanged
+          request.resource.data.memberUids == resource.data.memberUids ||
+          // Self-removal only: member removes themselves and nobody else
           (
-            request.auth.uid in request.resource.data.memberUids &&
-            request.resource.data.memberUids.hasAll(resource.data.memberUids) &&
-            request.resource.data.memberUids.size() == resource.data.memberUids.size() + 1 &&
-            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberUids', 'memberEmails']) &&
-            exists(/databases/$(database)/documents/invites/$(resource.data.inviteCode)) &&
-            get(/databases/$(database)/documents/invites/$(resource.data.inviteCode)).data.householdId == householdId
+            resource.data.memberUids.hasAll(request.resource.data.memberUids) &&
+            request.resource.data.memberUids.size() == resource.data.memberUids.size() - 1 &&
+            !(request.auth.uid in request.resource.data.memberUids)
           )
         );
       allow delete: if isSignedIn() &&
@@ -98,10 +104,26 @@ service cloud.firestore {
       );
       allow create: if isSignedIn() &&
         isWorkspaceMember(request.resource.data.householdId) &&
-        request.resource.data.ownerId == request.auth.uid;
+        request.resource.data.ownerId == request.auth.uid &&
+        (!('googleCalendarEventId' in request.resource.data) || request.resource.data.googleCalendarEventId == null) &&
+        (
+          !('assigneeId' in request.resource.data) ||
+          request.resource.data.assigneeId == null ||
+          request.resource.data.assigneeId == request.auth.uid ||
+          (
+            isUidInHousehold(request.resource.data.householdId, request.resource.data.assigneeId) &&
+            request.resource.data.get('assignmentStatus', 'pending') == 'pending'
+          )
+        );
       allow update: if isSignedIn() &&
         request.resource.data.householdId == resource.data.householdId &&
-        request.resource.data.ownerId == resource.data.ownerId && (
+        request.resource.data.ownerId == resource.data.ownerId &&
+        request.resource.data.get('googleCalendarEventId', null) == resource.data.get('googleCalendarEventId', null) &&
+        (
+          !('assigneeId' in request.resource.data) ||
+          request.resource.data.assigneeId == null ||
+          isUidInHousehold(resource.data.householdId, request.resource.data.assigneeId)
+        ) && (
           resource.data.ownerId == request.auth.uid ||
           resource.data.assigneeId == request.auth.uid ||
           (isWorkspaceMember(resource.data.householdId) && resource.data.isPrivate == false)
@@ -151,8 +173,16 @@ service cloud.firestore {
         request.resource.data.uid == request.auth.uid;
     }
 
-    // Server-only Google Calendar OAuth refresh/access tokens (Admin SDK only)
+    // Server-only Google Calendar OAuth refresh/access tokens & single-use OAuth states (Admin SDK only)
     match /calendarSecrets/{uid} {
+      allow read, write: if false;
+    }
+
+    match /oauthStates/{nonce} {
+      allow read, write: if false;
+    }
+
+    match /joinRateLimits/{uid} {
       allow read, write: if false;
     }
   }

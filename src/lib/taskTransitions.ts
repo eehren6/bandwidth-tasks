@@ -1,5 +1,51 @@
-import { RecurrenceEditScope, Task } from '../types/models';
+import { RecurrenceEditScope, RecurrenceRule, Task, TaskReminder } from '../types/models';
 import { getNextOccurrenceDate } from './recurrence';
+
+/**
+ * Deterministic ID for a spawned recurring occurrence so complete -> reopen -> complete
+ * and concurrent multi-device completions converge on the same document instead of duplicating.
+ */
+export function buildRecurringOccurrenceId(seriesId: string, nextDate: string): string {
+  const safeSeries = seriesId.replace(/[^a-zA-Z0-9_-]/g, '');
+  return `task-${safeSeries}_${nextDate}`;
+}
+
+/**
+ * Shifts task reminders forward by the day delta between `fromDateStr` and `toDateStr`,
+ * resetting `sent` to `false` and assigning fresh IDs for the next occurrence.
+ */
+export function shiftRemindersForNextOccurrence(
+  reminders: TaskReminder[] | undefined,
+  fromDateStr: string,
+  toDateStr: string
+): TaskReminder[] {
+  if (!Array.isArray(reminders) || reminders.length === 0) return [];
+  const fromMs = Date.parse(`${fromDateStr}T00:00:00Z`);
+  const toMs = Date.parse(`${toDateStr}T00:00:00Z`);
+  const deltaMs = !Number.isNaN(fromMs) && !Number.isNaN(toMs) ? toMs - fromMs : 0;
+
+  return reminders.map((rem, idx) => {
+    const baseTriggerMs = Date.parse(rem.triggerAt);
+    const shiftedTriggerAt =
+      !Number.isNaN(baseTriggerMs) && deltaMs !== 0
+        ? new Date(baseTriggerMs + deltaMs).toISOString()
+        : rem.triggerAt;
+    return {
+      ...rem,
+      id: `rem-${toDateStr}-${idx}-${rem.id.slice(-6)}`,
+      triggerAt: shiftedTriggerAt,
+      sent: false,
+    };
+  });
+}
+
+function withAnchorDay(rule: RecurrenceRule, baseDateStr: string): RecurrenceRule {
+  if (rule.unit !== 'months' && rule.unit !== 'years') return rule;
+  if (rule.anchorDay !== undefined) return rule;
+  const parsedDay = Number(baseDateStr.slice(8, 10));
+  if (!Number.isFinite(parsedDay) || parsedDay < 1 || parsedDay > 31) return rule;
+  return { ...rule, anchorDay: parsedDay };
+}
 
 /**
  * Pure state-transition helpers for Task updates, assignment accept/decline/undo,
@@ -143,16 +189,21 @@ export function completeOrReopenTask(
 
   let nextRecurringTask: Task | null = null;
   if (target.recurrence) {
-    const nextDate = getNextOccurrenceDate(target.scheduledDate, todayStr, target.recurrence);
+    const baseDateStr = target.scheduledDate || todayStr;
+    const anchoredRule = withAnchorDay(target.recurrence, baseDateStr);
+    const nextDate = getNextOccurrenceDate(target.scheduledDate, todayStr, anchoredRule);
     if (nextDate) {
+      const occurrenceId = seriesId ? buildRecurringOccurrenceId(seriesId, nextDate) : makeNextId();
       nextRecurringTask = {
         ...target,
-        id: makeNextId(),
+        id: occurrenceId,
+        recurrence: anchoredRule,
         recurrenceSeriesId: seriesId,
         status: 'todo',
         assignmentStatus: 'accepted',
         scheduledDate: nextDate,
         subtasks: target.subtasks.map((st) => ({ ...st, done: false })),
+        reminders: shiftRemindersForNextOccurrence(target.reminders, baseDateStr, nextDate),
         actualBandwidthPct: null,
         completedAt: null,
         clearedFromTodayAt: null,

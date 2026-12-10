@@ -34,6 +34,9 @@ async function commitInChunks(
  * authenticated user's UID to household.memberUids, syncs /invites/{code},
  * and updates users/{uid}.householdId inside a Firestore transaction.
  */
+const JOIN_RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
+const JOIN_RATE_LIMIT_MAX_ATTEMPTS = 10;
+
 export const joinWorkspaceByCode = onCall(async (request) => {
   if (!request.auth) {
     throw new HttpsError('unauthenticated', 'You must be signed in with Google to join a workspace.');
@@ -48,6 +51,24 @@ export const joinWorkspaceByCode = onCall(async (request) => {
   if (!code) {
     throw new HttpsError('invalid-argument', 'Please provide an invite code.');
   }
+
+  // Per-user rate limit to prevent invite-code brute forcing
+  const rateRef = db.collection('joinRateLimits').doc(uid);
+  const nowMs = Date.now();
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(rateRef);
+    const rawAttempts: unknown[] = Array.isArray(snap.data()?.attempts) ? snap.data()!.attempts : [];
+    const recent = rawAttempts.filter(
+      (ts): ts is number => typeof ts === 'number' && nowMs - ts < JOIN_RATE_LIMIT_WINDOW_MS
+    );
+    if (recent.length >= JOIN_RATE_LIMIT_MAX_ATTEMPTS) {
+      throw new HttpsError(
+        'resource-exhausted',
+        'Too many workspace join attempts. Please wait a few minutes and try again.'
+      );
+    }
+    tx.set(rateRef, { attempts: [...recent, nowMs], updatedAt: new Date(nowMs).toISOString() });
+  });
 
   let targetHouseholdId: string | null = null;
   const inviteSnap = await db.collection('invites').doc(code).get();
@@ -75,7 +96,13 @@ export const joinWorkspaceByCode = onCall(async (request) => {
   const userRef = db.collection('users').doc(uid);
 
   const result = await db.runTransaction(async (tx) => {
-    const hhSnap = await tx.get(hhRef);
+    // Firestore transactions require all reads before any writes
+    const [hhSnap, userSnap, existingInviteSnap] = await Promise.all([
+      tx.get(hhRef),
+      tx.get(userRef),
+      tx.get(inviteRef),
+    ]);
+
     if (!hhSnap.exists) {
       throw new HttpsError('not-found', `No workspace found with invite code "${code}".`);
     }
@@ -83,6 +110,15 @@ export const joinWorkspaceByCode = onCall(async (request) => {
     const hhData = hhSnap.data() || {};
     const memberUids: string[] = Array.isArray(hhData.memberUids) ? hhData.memberUids : [];
     const workspaceName: string = hhData.name || 'Shared Workspace';
+    const prevHouseholdId =
+      typeof userSnap.data()?.householdId === 'string' ? userSnap.data()!.householdId : null;
+
+    let prevHhRef: FirebaseFirestore.DocumentReference | null = null;
+    let prevHhSnap: FirebaseFirestore.DocumentSnapshot | null = null;
+    if (prevHouseholdId && prevHouseholdId !== hhRef.id) {
+      prevHhRef = db.collection('households').doc(prevHouseholdId);
+      prevHhSnap = await tx.get(prevHhRef);
+    }
 
     if (!memberUids.includes(uid)) {
       if (memberUids.length >= MAX_WORKSPACE_MEMBERS) {
@@ -98,15 +134,30 @@ export const joinWorkspaceByCode = onCall(async (request) => {
       });
     }
 
-    tx.set(
-      inviteRef,
-      {
+    // Atomically leave the previous workspace so member counts and read access stay accurate
+    if (prevHhRef && prevHhSnap?.exists) {
+      const prevData = prevHhSnap.data() || {};
+      const prevMembers: string[] = Array.isArray(prevData.memberUids) ? prevData.memberUids : [];
+      if (prevMembers.includes(uid)) {
+        const remainingMembers = prevMembers.filter((id) => id !== uid);
+        if (remainingMembers.length === 0) {
+          tx.delete(prevHhRef);
+        } else {
+          tx.update(prevHhRef, {
+            memberUids: admin.firestore.FieldValue.arrayRemove(uid),
+            ...(email ? { memberEmails: admin.firestore.FieldValue.arrayRemove(email) } : {}),
+          });
+        }
+      }
+    }
+
+    if (!existingInviteSnap.exists) {
+      tx.set(inviteRef, {
         code,
         householdId: hhRef.id,
         name: workspaceName,
-      },
-      { merge: true }
-    );
+      });
+    }
 
     tx.set(
       userRef,
@@ -136,6 +187,18 @@ export const dispatchScheduledReminders = onSchedule('every 5 minutes', async ()
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
   const tasksSnap = await db.collection('tasks').where('status', '==', 'todo').get();
+  const householdMembersCache = new Map<string, Set<string>>();
+
+  const getHouseholdMembers = async (householdId: string | undefined): Promise<Set<string>> => {
+    if (!householdId) return new Set();
+    const cached = householdMembersCache.get(householdId);
+    if (cached) return cached;
+    const hhSnap = await db.collection('households').doc(householdId).get();
+    const rawMembers = hhSnap.exists ? hhSnap.data()?.memberUids : [];
+    const set = new Set<string>(Array.isArray(rawMembers) ? rawMembers : []);
+    householdMembersCache.set(householdId, set);
+    return set;
+  };
 
   for (const docSnap of tasksSnap.docs) {
     try {
@@ -150,10 +213,22 @@ export const dispatchScheduledReminders = onSchedule('every 5 minutes', async ()
 
       let changed = false;
       const updatedReminders = [];
+      let members: Set<string> | null = null;
 
       for (const rem of reminders) {
         const triggerMs = rem.triggerAt ? Date.parse(rem.triggerAt) : NaN;
         if (!rem.sent && !Number.isNaN(triggerMs) && triggerMs <= nowMs) {
+          if (members === null) {
+            members = await getHouseholdMembers(task.householdId);
+          }
+          if (!rem.targetUid || !members.has(rem.targetUid)) {
+            console.warn(
+              `Skipping reminder ${rem.id} on task ${docSnap.id}: targetUid ${rem.targetUid} is not a member of household ${task.householdId}`
+            );
+            updatedReminders.push({ ...rem, sent: true });
+            changed = true;
+            continue;
+          }
           try {
             const userRef = db.collection('users').doc(rem.targetUid);
             const userSnap = await userRef.get();
@@ -316,6 +391,7 @@ export const bridgeApi = onRequest({ secrets: [BRIDGE_SECRET], cors: false }, as
       scheduledDate: string;
       scheduledTime: string | null;
       durationMinutes: number;
+      lastUpdatedAt?: string | null;
       deleted?: boolean;
     }> = Array.isArray(safePayload.taskUpdatesFromCalendar)
       ? safePayload.taskUpdatesFromCalendar
@@ -328,9 +404,16 @@ export const bridgeApi = onRequest({ secrets: [BRIDGE_SECRET], cors: false }, as
       if (!existingSnap.exists || existingSnap.data()?.householdId !== householdId) {
         continue;
       }
+      const existingTask = existingSnap.data() || {};
       if (upd.deleted) {
         ops.push((batch) => batch.update(ref, { googleCalendarEventId: null, updatedAt: nowIso }));
       } else {
+        // Only apply Calendar schedule edits if Calendar was modified AFTER the task's last app update
+        const calUpdatedMs = upd.lastUpdatedAt ? Date.parse(upd.lastUpdatedAt) : NaN;
+        const taskUpdatedMs = existingTask.updatedAt ? Date.parse(String(existingTask.updatedAt)) : 0;
+        if (Number.isNaN(calUpdatedMs) || calUpdatedMs <= taskUpdatedMs + 5000) {
+          continue;
+        }
         ops.push((batch) =>
           batch.update(ref, {
             googleCalendarEventId: upd.googleCalendarEventId,
@@ -390,9 +473,23 @@ export const bridgeApi = onRequest({ secrets: [BRIDGE_SECRET], cors: false }, as
       .where('status', '==', 'todo')
       .get();
 
+    const windowStartDate =
+      typeof safePayload.windowStartDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(safePayload.windowStartDate)
+        ? safePayload.windowStartDate
+        : nowIso.slice(0, 10);
+    const windowEndDate =
+      typeof safePayload.windowEndDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(safePayload.windowEndDate)
+        ? safePayload.windowEndDate
+        : shiftDateString(windowStartDate, 14);
+
     const tasksForCalendar = tasksSnap.docs
       .map((d) => d.data())
-      .filter((t) => Boolean(t.scheduledDate));
+      .filter(
+        (t) =>
+          typeof t.scheduledDate === 'string' &&
+          t.scheduledDate >= windowStartDate &&
+          t.scheduledDate <= windowEndDate
+      );
 
     res.status(200).json({ ok: true, tasksForCalendar });
     return;

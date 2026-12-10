@@ -25,8 +25,8 @@ import java.util.Calendar;
 public class MorningBriefingHelper {
 
     public static final String CHANNEL_ID = "bandwidth_morning_briefing_channel";
-    public static final int NOTIFICATION_ID = 4301;
-    private static final int ALARM_REQUEST_CODE = 4302;
+    public static final int NOTIFICATION_ID = 20000;
+    private static final int ALARM_REQUEST_CODE = 20001;
 
     private static final String KEY_ENABLED = "morning_briefing_enabled";
     private static final String KEY_TIME = "morning_briefing_time";

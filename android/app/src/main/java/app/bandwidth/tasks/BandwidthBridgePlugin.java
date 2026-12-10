@@ -47,7 +47,7 @@ import com.getcapacitor.annotation.PermissionCallback;
 public class BandwidthBridgePlugin extends Plugin {
 
     private static WeakReference<BandwidthBridgePlugin> activeInstanceRef = new WeakReference<>(null);
-    private static final AtomicInteger ALERT_NOTIFICATION_ID = new AtomicInteger(5000);
+    private static final AtomicInteger ALERT_NOTIFICATION_ID = new AtomicInteger(50000);
     private static final AtomicBoolean IS_DOWNLOADING_APK = new AtomicBoolean(false);
     private static final long MAX_APK_BYTES = 100L * 1024L * 1024L; // 100 MB safety cap
 
@@ -180,14 +180,61 @@ public class BandwidthBridgePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void clearNativeState(PluginCall call) {
+        Context ctx = getContext();
+        SharedPreferences prefs = ctx.getSharedPreferences(
+            BandwidthWidgetProvider.PREFS_NAME,
+            Context.MODE_PRIVATE
+        );
+        prefs.edit()
+            .remove(BandwidthWidgetProvider.KEY_TASKS_JSON)
+            .remove(NoteWidgetProvider.KEY_NOTES_JSON)
+            .remove(BandwidthWidgetProvider.KEY_USED_PERCENT)
+            .remove(BandwidthWidgetProvider.KEY_CAPACITY_PERCENT)
+            .apply();
+
+        MorningBriefingHelper.syncSchedule(ctx, false, "09:00", "", "");
+        QuickAddNotificationHelper.setEnabled(ctx, false);
+        NotificationManager mgr = ctx.getSystemService(NotificationManager.class);
+        if (mgr != null) {
+            mgr.cancel(MorningBriefingHelper.NOTIFICATION_ID);
+        }
+
+        BandwidthWidgetProvider.updateAllWidgets(ctx);
+        NoteWidgetProvider.updateAllWidgets(ctx);
+
+        JSObject res = new JSObject();
+        res.put("ok", true);
+        call.resolve(res);
+    }
+
+    @PluginMethod
     public void syncMorningBriefing(PluginCall call) {
         boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", false));
+        if (enabled && Build.VERSION.SDK_INT >= 33) {
+            if (getPermissionState("notifications") != PermissionState.GRANTED) {
+                requestPermissionForAlias("notifications", call, "morningBriefingPermsCallback");
+                return;
+            }
+        }
         String time = call.getString("time", "09:00");
         String title = call.getString("title", "Good morning!");
         String body = call.getString("body", "Tap to view your daily briefing.");
         MorningBriefingHelper.syncSchedule(getContext(), enabled, time, title, body);
         JSObject res = new JSObject();
         res.put("ok", true);
+        call.resolve(res);
+    }
+
+    @PermissionCallback
+    private void morningBriefingPermsCallback(PluginCall call) {
+        boolean granted = getPermissionState("notifications") == PermissionState.GRANTED;
+        String time = call.getString("time", "09:00");
+        String title = call.getString("title", "Good morning!");
+        String body = call.getString("body", "Tap to view your daily briefing.");
+        MorningBriefingHelper.syncSchedule(getContext(), granted, time, title, body);
+        JSObject res = new JSObject();
+        res.put("ok", granted);
         call.resolve(res);
     }
 

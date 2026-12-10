@@ -38,6 +38,9 @@ interface TaskEditorDialogProps {
     assigneeIds?: string[];
     listId?: string;
     scheduledDate?: string | null;
+    scheduledTime?: string | null;
+    tagIds?: string[];
+    bandwidthOverridePct?: number | null;
     isSomeday?: boolean;
   };
   onClose: () => void;
@@ -66,6 +69,8 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
     currentUser,
     allMembers,
     visibleLists,
+    visibleTasks: tasks,
+    visibleNotes: allNotes,
     tags,
     createTask,
     updateTask,
@@ -116,7 +121,9 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
           ''
   );
   const [scheduledTime, setScheduledTime] = useState(
-    existingTask?.isSomeday || prefill?.isSomeday ? '' : existingTask?.scheduledTime ?? ''
+    existingTask?.isSomeday || prefill?.isSomeday
+      ? ''
+      : existingTask?.scheduledTime ?? prefill?.scheduledTime ?? ''
   );
   const [durationMinutes, setDurationMinutes] = useState<number | null>(
     existingTask?.durationMinutes ?? prefill?.durationMinutes ?? null
@@ -128,9 +135,11 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
     existingTask ? getTaskPriority(existingTask) : prefill?.priority ?? 'none'
   );
   const [bandwidthOverride, setBandwidthOverride] = useState<number | null>(
-    existingTask?.bandwidthOverridePct ?? null
+    existingTask?.bandwidthOverridePct ?? prefill?.bandwidthOverridePct ?? null
   );
-  const [tagIds, setTagIds] = useState<string[]>(existingTask?.tagIds ?? []);
+  const [tagIds, setTagIds] = useState<string[]>(
+    existingTask?.tagIds ?? prefill?.tagIds ?? []
+  );
   const [tagPopupOpen, setTagPopupOpen] = useState(false);
   const [newTagName, setNewTagName] = useState('');
   const [newTagColor, setNewTagColor] = useState('#1a73e8');
@@ -305,14 +314,22 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
       }
     }
     pendingDeletions.forEach((p) => {
-      void deleteNoteImageFromStorage(p);
+      const stillReferencedByTask = tasks.some(
+        (t) => t.id !== existingTask?.id && (t.attachments || []).some((a) => a.storagePath === p)
+      );
+      const stillReferencedByNote = allNotes.some((n) =>
+        (n.attachments || []).some((a) => a.storagePath === p)
+      );
+      if (!stillReferencedByTask && !stillReferencedByNote) {
+        void deleteNoteImageFromStorage(p);
+      }
     });
     onClose();
   };
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
+    if (uploadingImage || !title.trim()) return;
 
     const effectiveAssignees = isPrivate
       ? [currentUser.uid]
@@ -385,7 +402,44 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
     }
   };
 
+  const currentSignature = JSON.stringify({
+    title: title.trim(),
+    notes,
+    listId,
+    isPrivate,
+    assigneeIds,
+    isSomeday,
+    scheduledDate,
+    scheduledTime,
+    durationMinutes,
+    complexity,
+    priority,
+    bandwidthOverride,
+    tagIds,
+    subtasks,
+    attachments: attachments.map((a) => a.id),
+    reminders,
+    hasRecurrence,
+    recMode,
+    recInterval,
+    recUnit,
+    recWeekdays,
+    recEndDate,
+  });
+  const initialSignatureRef = useRef<string | null>(null);
+  if (initialSignatureRef.current === null) {
+    initialSignatureRef.current = currentSignature;
+  }
+  const isDirty = currentSignature !== initialSignatureRef.current || unsavedUploads.length > 0;
+
   const handleCancel = () => {
+    if (uploadingImage) {
+      pushToast('Please wait for image upload to finish');
+      return;
+    }
+    if (isDirty && !window.confirm('Discard unsaved task changes?')) {
+      return;
+    }
     unsavedUploads.forEach((p) => {
       void deleteNoteImageFromStorage(p);
     });
@@ -1075,6 +1129,12 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
                 placeholder="Optional reminder note (e.g., Pharmacy closes at 6!)"
                 value={remNote}
                 onChange={(e) => setRemNote(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addReminder();
+                  }
+                }}
               />
               <button type="button" className="btn btn-tonal" onClick={addReminder}>
                 Add Reminder
@@ -1211,11 +1271,16 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
             )}
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="btn btn-text" onClick={handleCancel}>
+            <button
+              type="button"
+              className="btn btn-text"
+              onClick={handleCancel}
+              disabled={uploadingImage}
+            >
               Cancel
             </button>
-            <button type="submit" className="btn btn-filled">
-              {existingTask ? 'Save Changes' : 'Create Task'}
+            <button type="submit" className="btn btn-filled" disabled={uploadingImage}>
+              {uploadingImage ? 'Uploading…' : existingTask ? 'Save Changes' : 'Create Task'}
             </button>
           </div>
         </div>

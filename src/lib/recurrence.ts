@@ -1,10 +1,32 @@
-import { addDays, addMonths, addWeeks, addYears } from 'date-fns';
+import { addDays, addWeeks } from 'date-fns';
 import { RecurrenceRule } from '../types/models';
 import { parseLocalDate, toLocalDateString } from './dateUtils';
 
 const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-function addInterval(baseDate: Date, interval: number, unit: RecurrenceRule['unit']): Date {
+function addMonthsWithAnchor(baseDate: Date, months: number, anchorDay?: number): Date {
+  const targetDay = Math.max(1, Math.min(31, anchorDay ?? baseDate.getDate()));
+  const rawMonth = baseDate.getMonth() + months;
+  const targetYear = baseDate.getFullYear() + Math.floor(rawMonth / 12);
+  const targetMonth = ((rawMonth % 12) + 12) % 12;
+  const lastDayOfMonth = new Date(targetYear, targetMonth + 1, 0).getDate();
+  return new Date(targetYear, targetMonth, Math.min(targetDay, lastDayOfMonth));
+}
+
+function addYearsWithAnchor(baseDate: Date, years: number, anchorDay?: number): Date {
+  const targetDay = Math.max(1, Math.min(31, anchorDay ?? baseDate.getDate()));
+  const targetYear = baseDate.getFullYear() + years;
+  const targetMonth = baseDate.getMonth();
+  const lastDayOfMonth = new Date(targetYear, targetMonth + 1, 0).getDate();
+  return new Date(targetYear, targetMonth, Math.min(targetDay, lastDayOfMonth));
+}
+
+function addInterval(
+  baseDate: Date,
+  interval: number,
+  unit: RecurrenceRule['unit'],
+  anchorDay?: number
+): Date {
   const safeInterval = Math.max(1, Math.floor(interval || 1));
   switch (unit) {
     case 'days':
@@ -12,9 +34,9 @@ function addInterval(baseDate: Date, interval: number, unit: RecurrenceRule['uni
     case 'weeks':
       return addWeeks(baseDate, safeInterval);
     case 'months':
-      return addMonths(baseDate, safeInterval);
+      return addMonthsWithAnchor(baseDate, safeInterval, anchorDay);
     case 'years':
-      return addYears(baseDate, safeInterval);
+      return addYearsWithAnchor(baseDate, safeInterval, anchorDay);
   }
 }
 
@@ -34,7 +56,7 @@ export function getNextOccurrenceDate(
   let nextDate: Date;
 
   if (rule.mode === 'after_completion') {
-    nextDate = addInterval(parseLocalDate(completedDate), safeInterval, rule.unit);
+    nextDate = addInterval(parseLocalDate(completedDate), safeInterval, rule.unit, rule.anchorDay);
   } else {
     const anchor = parseLocalDate(currentScheduledDate || completedDate);
 
@@ -52,7 +74,7 @@ export function getNextOccurrenceDate(
         nextDate = addDays(targetWeekStart, sortedDays[0]);
       }
     } else {
-      nextDate = addInterval(anchor, safeInterval, rule.unit);
+      nextDate = addInterval(anchor, safeInterval, rule.unit, rule.anchorDay);
     }
   }
 

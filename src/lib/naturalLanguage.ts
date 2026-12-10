@@ -311,33 +311,53 @@ export function parseNaturalTaskInput(
       const monthIdx = MONTH_MAP[monthDay[1].toLowerCase()];
       const dayNum = Number(monthDay[2]);
       if (monthIdx !== undefined && dayNum >= 1 && dayNum <= 31) {
-        let year = baseDate.getFullYear();
+        const year = baseDate.getFullYear();
         let candidate = new Date(year, monthIdx, dayNum, 12, 0, 0);
-        if (toLocalDateString(candidate) < todayStr) {
-          candidate = new Date(year + 1, monthIdx, dayNum, 12, 0, 0);
-        }
-        const target = toLocalDateString(candidate);
-        const start = monthDay.index + (monthDay[0].startsWith(' ') ? 1 : 0);
-        const end = monthDay.index + monthDay[0].length;
-        if (claim({ kind: 'date', raw: monthDay[0].trim(), label: monthDay[0].trim(), start, end })) {
-          scheduledDate = target;
+        // Reject rolled-over invalid dates like "feb 30" -> March 2
+        if (candidate.getMonth() === monthIdx && candidate.getDate() === dayNum) {
+          if (toLocalDateString(candidate) < todayStr) {
+            const nextYearCandidate = new Date(year + 1, monthIdx, dayNum, 12, 0, 0);
+            if (
+              nextYearCandidate.getMonth() === monthIdx &&
+              nextYearCandidate.getDate() === dayNum
+            ) {
+              candidate = nextYearCandidate;
+            }
+          }
+          const target = toLocalDateString(candidate);
+          const start = monthDay.index + (monthDay[0].startsWith(' ') ? 1 : 0);
+          const end = monthDay.index + monthDay[0].length;
+          if (claim({ kind: 'date', raw: monthDay[0].trim(), label: monthDay[0].trim(), start, end })) {
+            scheduledDate = target;
+          }
         }
       }
     } else if (slashDate) {
       const month = Number(slashDate[1]);
       const day = Number(slashDate[2]);
-      if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      const afterSlice = input.slice(slashDate.index + slashDate[0].length);
+      const looksLikeFraction = !slashDate[3] && /^\s+of\b/i.test(afterSlice);
+      if (!looksLikeFraction && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
         let year = slashDate[3] ? Number(slashDate[3]) : baseDate.getFullYear();
         if (year < 100) year += 2000;
         let candidate = new Date(year, month - 1, day, 12, 0, 0);
-        if (!slashDate[3] && toLocalDateString(candidate) < todayStr) {
-          candidate = new Date(year + 1, month - 1, day, 12, 0, 0);
-        }
-        const target = toLocalDateString(candidate);
-        const start = slashDate.index + (slashDate[0].startsWith(' ') ? 1 : 0);
-        const end = slashDate.index + slashDate[0].length;
-        if (claim({ kind: 'date', raw: slashDate[0].trim(), label: target, start, end })) {
-          scheduledDate = target;
+        // Reject rolled-over invalid dates like "2/30" -> March 2
+        if (candidate.getMonth() === month - 1 && candidate.getDate() === day) {
+          if (!slashDate[3] && toLocalDateString(candidate) < todayStr) {
+            const nextYearCandidate = new Date(year + 1, month - 1, day, 12, 0, 0);
+            if (
+              nextYearCandidate.getMonth() === month - 1 &&
+              nextYearCandidate.getDate() === day
+            ) {
+              candidate = nextYearCandidate;
+            }
+          }
+          const target = toLocalDateString(candidate);
+          const start = slashDate.index + (slashDate[0].startsWith(' ') ? 1 : 0);
+          const end = slashDate.index + slashDate[0].length;
+          if (claim({ kind: 'date', raw: slashDate[0].trim(), label: target, start, end })) {
+            scheduledDate = target;
+          }
         }
       }
     } else {

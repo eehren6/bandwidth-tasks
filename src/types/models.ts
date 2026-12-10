@@ -11,6 +11,8 @@ export interface RecurrenceRule {
   unit: RecurrenceUnit;
   /** 0 = Sunday ... 6 = Saturday. Used when mode === 'fixed' and unit === 'weeks'. */
   weekdays?: number[];
+  /** Original day-of-month (1-31) for monthly/yearly rules so 31st/Feb 29 never drift permanently. */
+  anchorDay?: number;
   endDate?: string | null;
 }
 

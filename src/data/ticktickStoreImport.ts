@@ -15,6 +15,11 @@ export interface BuiltTickTickImport {
   };
 }
 
+function deterministicImportId(prefix: 'task' | 'note', tickTickId: string, fallback: () => string): string {
+  const clean = tickTickId.trim().replace(/[^a-zA-Z0-9_-]/g, '');
+  return clean ? `${prefix}-tt-${clean}` : fallback();
+}
+
 export function buildTickTickImportRecords(params: {
   preview: TickTickImportPreview;
   existingLists: TaskList[];
@@ -85,7 +90,7 @@ export function buildTickTickImportRecords(params: {
       .map((tn) => existingTagsByName.get(tn.toLowerCase())?.id)
       .filter((id): id is string => Boolean(id));
     return {
-      id: makeId('task'),
+      id: deterministicImportId('task', pt.tickTickId, () => makeId('task')),
       householdId: activeHouseholdId,
       listId: list?.id || fallbackListId,
       isPrivate: false,
@@ -121,7 +126,7 @@ export function buildTickTickImportRecords(params: {
       .map((tn) => existingTagsByName.get(tn.toLowerCase())?.id)
       .filter((id): id is string => Boolean(id));
     return {
-      id: makeId('note'),
+      id: deterministicImportId('note', pn.tickTickId, () => makeId('note')),
       householdId: activeHouseholdId,
       ownerId: currentUserUid,
       isPrivate: false,

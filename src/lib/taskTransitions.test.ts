@@ -105,24 +105,40 @@ describe('taskTransitions', () => {
     expect(res.updated.declineReason).toBeNull();
   });
 
-  it('spawns next recurring occurrence with reset subtasks and cleared metadata on completion', () => {
+  it('spawns next recurring occurrence with deterministic ID, shifted reminders, and reset subtasks', () => {
     const recurring = makeSampleTask({
+      id: 'task-daily-1',
       assigneeId: 'user-eli',
       assignmentStatus: 'accepted',
+      scheduledDate: '2026-11-30',
       recurrence: { mode: 'fixed', interval: 1, unit: 'days' },
+      reminders: [
+        {
+          id: 'rem-1',
+          triggerAt: '2026-11-30T09:00:00.000Z',
+          targetUid: 'user-eli',
+          sent: true,
+        },
+      ],
     });
     const res = completeOrReopenTask(
       recurring,
       '2026-11-30',
       '2026-11-30T14:00:00.000Z',
-      () => 'task-next'
+      () => 'fallback-unused'
     );
     expect(res.completedTask?.status).toBe('done');
-    expect(res.nextRecurringTask?.id).toBe('task-next');
+    // Deterministic ID prevents duplicates on complete -> reopen -> complete or multi-device races
+    expect(res.nextRecurringTask?.id).toBe('task-task-daily-1_2026-12-01');
     expect(res.nextRecurringTask?.scheduledDate).toBe('2026-12-01');
     expect(res.nextRecurringTask?.subtasks[0].done).toBe(false);
     expect(res.nextRecurringTask?.actualBandwidthPct).toBeNull();
     expect(res.nextRecurringTask?.googleCalendarEventId).toBeNull();
+    // Reminders shifted forward by 1 day with sent reset to false and fresh ID
+    expect(res.nextRecurringTask?.reminders).toHaveLength(1);
+    expect(res.nextRecurringTask?.reminders[0].triggerAt).toBe('2026-12-01T09:00:00.000Z');
+    expect(res.nextRecurringTask?.reminders[0].sent).toBe(false);
+    expect(res.nextRecurringTask?.reminders[0].id).not.toBe('rem-1');
   });
 
   it('clears completedAt, clearedFromTodayAt, and actualBandwidthPct when reopening a done task', () => {

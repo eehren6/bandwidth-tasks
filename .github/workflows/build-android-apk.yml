@@ -94,42 +94,65 @@ jobs:
       - name: Sync Capacitor Android project
         run: npx cap sync android
 
-      - name: Restore Firebase google-services.json and Android debug keystore
+      - name: Restore Firebase google-services.json and Android keystore
+        id: keystore
         env:
           ANDROID_GOOGLE_SERVICES_JSON_B64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_B64 }}
           ANDROID_DEBUG_KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
+          ANDROID_RELEASE_KEYSTORE_B64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_B64 }}
         run: |
-          if [ -z "$ANDROID_GOOGLE_SERVICES_JSON_B64" ] || [ -z "$ANDROID_DEBUG_KEYSTORE_B64" ]; then
-            echo "Error: Required Android Firebase/signing secrets are missing." >&2
+          if [ -z "$ANDROID_GOOGLE_SERVICES_JSON_B64" ]; then
+            echo "Error: Required ANDROID_GOOGLE_SERVICES_JSON_B64 secret is missing." >&2
             exit 1
           fi
           echo "$ANDROID_GOOGLE_SERVICES_JSON_B64" | base64 --decode > android/app/google-services.json
-          echo "$ANDROID_DEBUG_KEYSTORE_B64" | base64 --decode > android/app/debug.p12
-          ALIAS=$(keytool -list -keystore android/app/debug.p12 -storetype PKCS12 -storepass android | awk -F',' '/PrivateKeyEntry/ {print $1; exit}')
-          if [ -n "$ALIAS" ] && [ "$ALIAS" != "androiddebugkey" ]; then
-            keytool -changealias -keystore android/app/debug.p12 -storetype PKCS12 -storepass android -alias "$ALIAS" -destalias androiddebugkey
+
+          if [ -n "$ANDROID_RELEASE_KEYSTORE_B64" ]; then
+            echo "$ANDROID_RELEASE_KEYSTORE_B64" | base64 --decode > android/app/release.jks
+            echo "build_mode=release" >> "$GITHUB_OUTPUT"
+            echo "apk_path=android/app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_OUTPUT"
+          elif [ -n "$ANDROID_DEBUG_KEYSTORE_B64" ]; then
+            echo "$ANDROID_DEBUG_KEYSTORE_B64" | base64 --decode > android/app/debug.p12
+            ALIAS=$(keytool -list -keystore android/app/debug.p12 -storetype PKCS12 -storepass android | awk -F',' '/PrivateKeyEntry/ {print $1; exit}')
+            if [ -n "$ALIAS" ] && [ "$ALIAS" != "androiddebugkey" ]; then
+              keytool -changealias -keystore android/app/debug.p12 -storetype PKCS12 -storepass android -alias "$ALIAS" -destalias androiddebugkey
+            fi
+            echo "build_mode=debug" >> "$GITHUB_OUTPUT"
+            echo "apk_path=android/app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_OUTPUT"
+          else
+            echo "Error: Neither ANDROID_RELEASE_KEYSTORE_B64 nor ANDROID_DEBUG_KEYSTORE_B64 secret is configured." >&2
+            exit 1
           fi
 
-      - name: Lint & Build Debug APK
+      - name: Lint & Build APK (${{ steps.keystore.outputs.build_mode }})
         working-directory: android
+        env:
+          RELEASE_STORE_FILE: release.jks
+          RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew lintDebug assembleDebug
+          if [ "${{ steps.keystore.outputs.build_mode }}" = "release" ]; then
+            ./gradlew lintRelease assembleRelease
+          else
+            ./gradlew lintDebug assembleDebug
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7
         with:
-          name: bandwidth-android-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: bandwidth-android-${{ steps.keystore.outputs.build_mode }}-apk
+          path: ${{ steps.keystore.outputs.apk_path }}
 
       - name: Publish rolling android-latest pre-release APK
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk bandwidth-latest-debug.apk
+          cp "${{ steps.keystore.outputs.apk_path }}" bandwidth-latest-debug.apk
           COMMIT_MSG=$(git log -1 --pretty=%s)
           RECENT_CHANGES=$(git log -n 5 --pretty=format:"- %s (%h)")
-          NOTES=$(printf "Auto-built from commit %s: %s\n\n### Recent Changes\n%s" "${GITHUB_SHA::7}" "$COMMIT_MSG" "$RECENT_CHANGES")
+          NOTES=$(printf "Auto-built (%s) from commit %s: %s\n\n### Recent Changes\n%s" "${{ steps.keystore.outputs.build_mode }}" "${GITHUB_SHA::7}" "$COMMIT_MSG" "$RECENT_CHANGES")
           if gh release view android-latest >/dev/null 2>&1; then
             gh release upload android-latest bandwidth-latest-debug.apk --clobber
             gh release edit android-latest --notes "$NOTES"

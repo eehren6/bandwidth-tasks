@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildOAuthResultCsp,
   getRedirectUri,
+  hashesEqual,
+  parseCookieValue,
   renderOAuthResultHtml,
+  sha256Hex,
   signState,
   verifyState,
 } from '../lib/calendarOAuth.js';
@@ -53,13 +57,46 @@ test('getRedirectUri uses env override or default project hosting rewrite', () =
   }
 });
 
-test('renderOAuthResultHtml renders success and error states', () => {
-  const okHtml = renderOAuthResultHtml('Connected', 'Sync is active.', true);
+test('renderOAuthResultHtml renders success/error states, escapes XSS, and binds CSP nonce + origin', () => {
+  const nonce = 'testNonce123';
+  const okHtml = renderOAuthResultHtml('Connected', 'Sync is active.', true, nonce);
   assert.match(okHtml, /#1a73e8/);
   assert.match(okHtml, /BANDWIDTH_GCAL_OAUTH_DONE/);
   assert.match(okHtml, /success: true/);
+  assert.match(okHtml, /<script nonce="testNonce123">/);
+  assert.match(okHtml, /<style nonce="testNonce123">/);
+  assert.doesNotMatch(okHtml, /onclick=/);
+  assert.doesNotMatch(okHtml, /postMessage\([^)]*'\*'/);
+  assert.match(okHtml, /"https:\/\/bandwidth-tasks-app\.web\.app"/);
 
-  const errHtml = renderOAuthResultHtml('Failed', 'Could not connect.', false);
+  const errHtml = renderOAuthResultHtml(
+    'Failed <script>alert(1)</script>',
+    'Google returned: "><img src=x onerror=alert(2)>',
+    false,
+    nonce
+  );
   assert.match(errHtml, /#b3261e/);
   assert.match(errHtml, /success: false/);
+  assert.doesNotMatch(errHtml, /<script>alert\(1\)<\/script>/);
+  assert.doesNotMatch(errHtml, /<img src=x/);
+  assert.match(errHtml, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.match(errHtml, /&quot;&gt;&lt;img src=x onerror=alert\(2\)&gt;/);
+});
+
+test('buildOAuthResultCsp, parseCookieValue, and hash comparisons enforce session binding', () => {
+  const csp = buildOAuthResultCsp('abc123');
+  assert.match(csp, /default-src 'none'/);
+  assert.match(csp, /script-src 'nonce-abc123'/);
+  assert.match(csp, /frame-ancestors 'none'/);
+
+  assert.equal(parseCookieValue('foo=bar; bw_gcal_oauth=tok_42; other=1', 'bw_gcal_oauth'), 'tok_42');
+  assert.equal(parseCookieValue('foo=bar', 'bw_gcal_oauth'), null);
+  assert.equal(parseCookieValue(undefined, 'bw_gcal_oauth'), null);
+
+  const h1 = sha256Hex('secret-browser-token');
+  const h2 = sha256Hex('secret-browser-token');
+  const h3 = sha256Hex('other-token');
+  assert.equal(hashesEqual(h1, h2), true);
+  assert.equal(hashesEqual(h1, h3), false);
+  assert.equal(hashesEqual('', h1), false);
 });

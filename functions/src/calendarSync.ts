@@ -1,3 +1,4 @@
+import * as crypto from 'crypto';
 import * as admin from 'firebase-admin';
 import { onRequest, onCall, HttpsError } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
@@ -34,11 +35,15 @@ import {
   taskSyncFieldsUnchanged,
 } from './calendarMapping';
 import {
+  buildOAuthResultCsp,
   calendarApiFetch,
   fetchUserCalendarList,
   getRedirectUri,
   getValidAccessTokenForUser,
+  hashesEqual,
+  parseCookieValue,
   renderOAuthResultHtml,
+  sha256Hex,
   signState,
   verifyState,
 } from './calendarOAuth';
@@ -140,11 +145,23 @@ export async function syncUserGoogleCalendar(
 
     let items: GoogleCalendarApiEvent[] = [];
     try {
-      const resp = await calendarApiFetch<{ items?: GoogleCalendarApiEvent[] }>(
-        accessToken,
-        `/calendars/${encodeURIComponent(calId)}/events?${query.toString()}`
-      );
-      items = Array.isArray(resp.items) ? resp.items : [];
+      let pageToken: string | undefined;
+      for (let page = 0; page < 20; page++) {
+        const pageQuery = new URLSearchParams(query);
+        if (pageToken) pageQuery.set('pageToken', pageToken);
+        const resp = await calendarApiFetch<{
+          items?: GoogleCalendarApiEvent[];
+          nextPageToken?: string;
+        }>(
+          accessToken,
+          `/calendars/${encodeURIComponent(calId)}/events?${pageQuery.toString()}`
+        );
+        if (Array.isArray(resp.items)) {
+          items.push(...resp.items);
+        }
+        if (!resp.nextPageToken) break;
+        pageToken = resp.nextPageToken;
+      }
     } catch (err) {
       console.error(`Failed fetching calendar ${calId} for user ${uid}:`, err);
       if (calId === taskCalendarId) throw err;
@@ -373,11 +390,30 @@ export const startGoogleCalendarOAuth = onCall(
     }
 
     const tz = typeof request.data?.timezone === 'string' ? request.data.timezone.trim() : '';
+    const rawBindHash =
+      typeof request.data?.bindHash === 'string' ? request.data.bindHash.trim().toLowerCase() : '';
+    const bindHash = /^[a-f0-9]{64}$/.test(rawBindHash) ? rawBindHash : '';
+    const nonce = crypto.randomBytes(24).toString('base64url');
+    const expiresAt = Date.now() + 10 * 60 * 1000;
+
+    await admin
+      .firestore()
+      .collection('oauthStates')
+      .doc(nonce)
+      .set({
+        uid: request.auth.uid,
+        tz,
+        ...(bindHash ? { bindHash } : {}),
+        createdAt: new Date().toISOString(),
+        expiresAt,
+      });
+
     const state = signState(
       {
         uid: request.auth.uid,
         tz,
-        exp: Date.now() + 10 * 60 * 1000,
+        nonce,
+        exp: expiresAt,
       },
       clientSecret
     );
@@ -407,40 +443,102 @@ export const googleCalendarOAuthCallback = onRequest(
   async (req, res) => {
     const clientId = GOOGLE_OAUTH_CLIENT_ID.value().trim();
     const clientSecret = GOOGLE_OAUTH_CLIENT_SECRET.value().trim();
+    const cspNonce = crypto.randomBytes(16).toString('base64');
+
+    const sendOAuthHtml = (status: number, title: string, message: string, success: boolean) => {
+      res.setHeader('Content-Security-Policy', buildOAuthResultCsp(cspNonce));
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Referrer-Policy', 'no-referrer');
+      res.setHeader(
+        'Set-Cookie',
+        'bw_gcal_oauth=; Path=/api/gcal-oauth-callback; Max-Age=0; SameSite=Lax; Secure'
+      );
+      res.status(status).type('text/html; charset=utf-8').send(
+        renderOAuthResultHtml(title, message, success, cspNonce)
+      );
+    };
 
     const errorParam = typeof req.query.error === 'string' ? req.query.error : '';
     if (errorParam) {
-      res
-        .status(400)
-        .send(renderOAuthResultHtml('Connection Cancelled', `Google returned: ${errorParam}`, false));
+      const safeReason =
+        errorParam === 'access_denied'
+          ? 'You declined the Google Calendar permission request. You can reconnect anytime in Settings.'
+          : 'Google Calendar authorization could not be completed. Please try connecting again.';
+      sendOAuthHtml(400, 'Connection Cancelled', safeReason, false);
       return;
     }
 
     const code = typeof req.query.code === 'string' ? req.query.code : '';
     const stateRaw = typeof req.query.state === 'string' ? req.query.state : '';
     if (!code || !stateRaw) {
-      res
-        .status(400)
-        .send(renderOAuthResultHtml('Invalid Request', 'Missing authorization code or state.', false));
+      sendOAuthHtml(400, 'Invalid Request', 'Missing authorization code or state.', false);
       return;
     }
 
     const state = verifyState(stateRaw, clientSecret);
-    if (!state || typeof state.uid !== 'string') {
-      res
-        .status(400)
-        .send(
-          renderOAuthResultHtml(
-            'Session Expired',
-            'Your authorization link expired. Please tap Connect Google Calendar again in Bandwidth.',
-            false
-          )
-        );
+    const stateNonce = typeof state?.nonce === 'string' ? state.nonce : '';
+    if (!state || typeof state.uid !== 'string' || stateNonce.length < 16) {
+      sendOAuthHtml(
+        400,
+        'Session Expired',
+        'Your authorization link expired. Please tap Connect Google Calendar again in Bandwidth.',
+        false
+      );
       return;
     }
 
     const uid = state.uid;
     const tz = typeof state.tz === 'string' ? state.tz : '';
+    const db = admin.firestore();
+
+    // Consume single-use OAuth state nonce atomically and verify browser-session cookie when bound
+    const cookieToken = parseCookieValue(req.headers.cookie, 'bw_gcal_oauth');
+    const stateCheck = await db.runTransaction(async (tx) => {
+      const stateRef = db.collection('oauthStates').doc(stateNonce);
+      const snap = await tx.get(stateRef);
+      if (!snap.exists) {
+        return { ok: false as const, reason: 'expired' as const };
+      }
+      const data = snap.data() as {
+        uid?: string;
+        expiresAt?: number;
+        bindHash?: string;
+      };
+      tx.delete(stateRef);
+      if (
+        data.uid !== uid ||
+        typeof data.expiresAt !== 'number' ||
+        Date.now() > data.expiresAt
+      ) {
+        return { ok: false as const, reason: 'expired' as const };
+      }
+      if (data.bindHash) {
+        if (!cookieToken || !hashesEqual(sha256Hex(cookieToken), data.bindHash)) {
+          return { ok: false as const, reason: 'session_mismatch' as const };
+        }
+      }
+      return { ok: true as const };
+    });
+
+    if (!stateCheck.ok) {
+      if (stateCheck.reason === 'session_mismatch') {
+        sendOAuthHtml(
+          403,
+          'Browser Session Mismatch',
+          'Please start Google Calendar connection again from Bandwidth in this browser.',
+          false
+        );
+      } else {
+        sendOAuthHtml(
+          400,
+          'Session Expired',
+          'Your authorization link expired or was already used. Please tap Connect Google Calendar again in Bandwidth.',
+          false
+        );
+      }
+      return;
+    }
 
     try {
       const tokenBody = new URLSearchParams({
@@ -460,15 +558,12 @@ export const googleCalendarOAuthCallback = onRequest(
       if (!tokenResp.ok) {
         const errText = await tokenResp.text().catch(() => '');
         console.error('OAuth code exchange failed:', tokenResp.status, errText);
-        res
-          .status(400)
-          .send(
-            renderOAuthResultHtml(
-              'Connection Failed',
-              'Could not exchange Google authorization code. Please try connecting again.',
-              false
-            )
-          );
+        sendOAuthHtml(
+          400,
+          'Connection Failed',
+          'Could not exchange Google authorization code. Please try connecting again.',
+          false
+        );
         return;
       }
 
@@ -478,22 +573,18 @@ export const googleCalendarOAuthCallback = onRequest(
         expires_in?: number;
       };
 
-      const db = admin.firestore();
       const secretRef = db.collection('calendarSecrets').doc(uid);
       const existingSecret = await secretRef.get();
       const refreshToken =
         tokenData.refresh_token || (existingSecret.data()?.refreshToken as string | undefined) || '';
 
       if (!tokenData.access_token || !refreshToken) {
-        res
-          .status(400)
-          .send(
-            renderOAuthResultHtml(
-              'Missing Refresh Token',
-              'Google did not return offline access. Please remove Bandwidth from your Google Account permissions and reconnect.',
-              false
-            )
-          );
+        sendOAuthHtml(
+          400,
+          'Missing Refresh Token',
+          'Google did not return offline access. Please remove Bandwidth from your Google Account permissions and reconnect.',
+          false
+        );
         return;
       }
 
@@ -518,26 +609,20 @@ export const googleCalendarOAuthCallback = onRequest(
       // Run initial 2-way sync right away
       await syncUserGoogleCalendar(uid, clientId, clientSecret, tz || undefined);
 
-      res
-        .status(200)
-        .send(
-          renderOAuthResultHtml(
-            'Google Calendar Connected!',
-            'Your 2-way sync is active and will stay synced automatically in the background. You can return to Bandwidth now.',
-            true
-          )
-        );
+      sendOAuthHtml(
+        200,
+        'Google Calendar Connected!',
+        'Your 2-way sync is active and will stay synced automatically in the background. You can return to Bandwidth now.',
+        true
+      );
     } catch (err) {
       console.error('OAuth callback error:', err);
-      res
-        .status(500)
-        .send(
-          renderOAuthResultHtml(
-            'Sync Error',
-            'Connected, but an error occurred during the initial sync. Return to Bandwidth and tap Sync Now.',
-            false
-          )
-        );
+      sendOAuthHtml(
+        500,
+        'Sync Error',
+        'Connected, but an error occurred during the initial sync. Return to Bandwidth and tap Sync Now.',
+        false
+      );
     }
   }
 );
@@ -671,13 +756,62 @@ export const onTaskWrittenCalendarSync = onDocumentWritten(
 
     const db = admin.firestore();
 
-    // Helper to delete a Google Calendar event on a specific user's configured task calendar
-    const deleteEventForUser = async (uid: string, googleEventId: string) => {
+    // Verify a UID belongs to the task's household before touching their Google Calendar
+    const isHouseholdMember = async (householdId: string | undefined, uid: string | undefined) => {
+      if (!householdId || !uid) return false;
+      const hhSnap = await db.collection('households').doc(householdId).get();
+      if (!hhSnap.exists) return false;
+      const memberUids = hhSnap.data()?.memberUids;
+      return Array.isArray(memberUids) && memberUids.includes(uid);
+    };
+
+    // Confirm a Google Calendar event actually belongs to this Bandwidth task before PATCH or DELETE
+    const verifyEventOwnership = async (
+      token: string,
+      calId: string,
+      googleEventId: string,
+      expectedTaskId: string
+    ): Promise<'owned' | 'missing' | 'mismatch'> => {
       try {
+        const existing = await calendarApiFetch<GoogleCalendarApiEvent>(
+          token,
+          `/calendars/${encodeURIComponent(calId)}/events/${encodeURIComponent(googleEventId)}`
+        );
+        if (existing.status === 'cancelled') return 'missing';
+        const linkedTaskId = existing.extendedProperties?.private?.bandwidthTaskId;
+        return linkedTaskId === expectedTaskId ? 'owned' : 'mismatch';
+      } catch (err) {
+        const status = (err as { status?: number })?.status;
+        if (status === 404 || status === 410) return 'missing';
+        throw err;
+      }
+    };
+
+    // Helper to delete a Google Calendar event on a specific user's configured task calendar
+    const deleteEventForUser = async (
+      uid: string,
+      googleEventId: string,
+      expectedTaskId: string,
+      householdId: string | undefined
+    ) => {
+      try {
+        if (!(await isHouseholdMember(householdId, uid))) {
+          console.warn(`Refusing to delete calendar event for non-member ${uid} on task ${expectedTaskId}`);
+          return;
+        }
         const token = await getValidAccessTokenForUser(db, uid, clientId, clientSecret);
         if (!token) return;
         const uSnap = await db.collection('users').doc(uid).get();
         const calId = getUserTaskCalendarId(uSnap.data() || {});
+        const ownership = await verifyEventOwnership(token, calId, googleEventId, expectedTaskId);
+        if (ownership !== 'owned') {
+          if (ownership === 'mismatch') {
+            console.warn(
+              `Refusing to delete Google event ${googleEventId}: bandwidthTaskId does not match ${expectedTaskId}`
+            );
+          }
+          return;
+        }
         await calendarApiFetch(
           token,
           `/calendars/${encodeURIComponent(calId)}/events/${encodeURIComponent(googleEventId)}`,
@@ -694,7 +828,7 @@ export const onTaskWrittenCalendarSync = onDocumentWritten(
     // Case 1: Task deleted -> delete its calendar event
     if (before && !after) {
       if (before.googleCalendarEventId && before.assigneeId) {
-        await deleteEventForUser(before.assigneeId, before.googleCalendarEventId);
+        await deleteEventForUser(before.assigneeId, before.googleCalendarEventId, before.id, before.householdId);
       }
       return;
     }
@@ -704,8 +838,13 @@ export const onTaskWrittenCalendarSync = onDocumentWritten(
     // Case 2: Task was reassigned to a different user -> delete event from old assignee's calendar
     let currentEventId = after.googleCalendarEventId || null;
     if (before && before.assigneeId !== after.assigneeId && before.googleCalendarEventId) {
-      await deleteEventForUser(before.assigneeId, before.googleCalendarEventId);
+      await deleteEventForUser(before.assigneeId, before.googleCalendarEventId, before.id, before.householdId);
       currentEventId = null;
+    }
+
+    // Verify assignee belongs to the task's household before pushing or modifying their calendar
+    if (!after.assigneeId || !(await isHouseholdMember(after.householdId, after.assigneeId))) {
+      return;
     }
 
     // Check if current assignee has server-side calendar sync enabled
@@ -725,7 +864,7 @@ export const onTaskWrittenCalendarSync = onDocumentWritten(
     // Case 3: Unscheduled or pending/declined -> delete existing event and clear link
     if (!shouldHaveEvent) {
       if (currentEventId) {
-        await deleteEventForUser(after.assigneeId, currentEventId);
+        await deleteEventForUser(after.assigneeId, currentEventId, after.id, after.householdId);
         await afterSnap!.ref.update({
           googleCalendarEventId: null,
           googleCalendarSyncedAt: nowIso,
@@ -736,41 +875,60 @@ export const onTaskWrittenCalendarSync = onDocumentWritten(
 
     const body = buildGoogleEventBodyFromTask(after, timeZone);
 
-    // Case 4: Existing linked event -> PATCH (updates title with ✓ on done, notes, date/time/duration)
+    // Case 4: Existing linked event -> verify ownership, then PATCH
     if (currentEventId) {
       try {
-        await calendarApiFetch<GoogleCalendarApiEvent>(
-          accessToken,
-          `/calendars/${encodeURIComponent(taskCalId)}/events/${encodeURIComponent(currentEventId)}`,
-          {
-            method: 'PATCH',
-            body: JSON.stringify(body),
-          }
-        );
-        await afterSnap!.ref.update({
-          googleCalendarSyncedAt: nowIso,
-        });
-        return;
+        const ownership = await verifyEventOwnership(accessToken, taskCalId, currentEventId, after.id);
+        if (ownership === 'mismatch') {
+          console.warn(
+            `Refusing to patch Google event ${currentEventId}: bandwidthTaskId does not match ${after.id}`
+          );
+          await afterSnap!.ref.update({
+            googleCalendarEventId: null,
+            googleCalendarSyncedAt: nowIso,
+          });
+          return;
+        }
+        if (ownership === 'owned') {
+          await calendarApiFetch<GoogleCalendarApiEvent>(
+            accessToken,
+            `/calendars/${encodeURIComponent(taskCalId)}/events/${encodeURIComponent(currentEventId)}`,
+            {
+              method: 'PATCH',
+              body: JSON.stringify(body),
+            }
+          );
+          await afterSnap!.ref.update({
+            googleCalendarSyncedAt: nowIso,
+          });
+          return;
+        }
+        // ownership === 'missing': event was deleted externally; fall through to recreate if still open
+        currentEventId = null;
       } catch (err) {
         const status = (err as { status?: number })?.status;
         if (status !== 404 && status !== 410) {
           console.error(`Failed patching calendar event ${currentEventId}:`, err);
           return;
         }
-        // Event was deleted externally; fall through to recreate only if task is still open
         currentEventId = null;
       }
     }
 
-    // Case 5: No event yet -> create one for open scheduled tasks only when auto-push mode is enabled
+    // Case 5: No event yet -> create one with a deterministic base32hex ID (prevents race duplicates)
     if (after.status === 'todo' && isAutoPushTasksEnabled(user)) {
+      const deterministicEventId = `bw${crypto
+        .createHash('sha256')
+        .update(after.id)
+        .digest('hex')
+        .slice(0, 32)}`;
       try {
         const created = await calendarApiFetch<GoogleCalendarApiEvent>(
           accessToken,
           `/calendars/${encodeURIComponent(taskCalId)}/events`,
           {
             method: 'POST',
-            body: JSON.stringify(body),
+            body: JSON.stringify({ ...body, id: deterministicEventId }),
           }
         );
         if (created.id) {
@@ -780,7 +938,16 @@ export const onTaskWrittenCalendarSync = onDocumentWritten(
           });
         }
       } catch (err) {
-        console.error(`Failed creating calendar event for task ${after.id}:`, err);
+        const status = (err as { status?: number })?.status;
+        if (status === 409) {
+          // Concurrent trigger already created this deterministic event; link it cleanly
+          await afterSnap!.ref.update({
+            googleCalendarEventId: deterministicEventId,
+            googleCalendarSyncedAt: nowIso,
+          });
+        } else {
+          console.error(`Failed creating calendar event for task ${after.id}:`, err);
+        }
       }
     }
   }

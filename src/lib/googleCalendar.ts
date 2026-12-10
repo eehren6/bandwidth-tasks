@@ -383,11 +383,21 @@ export async function runTwoWayGoogleCalendarSync(params: {
     maxResults: '250',
   });
 
-  const listResp = await calendarFetch<{ items?: GoogleCalendarApiEvent[] }>(
-    accessToken,
-    `/calendars/primary/events?${queryParams.toString()}`
-  );
-  const allEvents = Array.isArray(listResp.items) ? listResp.items : [];
+  const allEvents: GoogleCalendarApiEvent[] = [];
+  let pageToken: string | undefined;
+  for (let page = 0; page < 20; page++) {
+    const pageParams = new URLSearchParams(queryParams);
+    if (pageToken) pageParams.set('pageToken', pageToken);
+    const listResp = await calendarFetch<{
+      items?: GoogleCalendarApiEvent[];
+      nextPageToken?: string;
+    }>(accessToken, `/calendars/primary/events?${pageParams.toString()}`);
+    if (Array.isArray(listResp.items)) {
+      allEvents.push(...listResp.items);
+    }
+    if (!listResp.nextPageToken) break;
+    pageToken = listResp.nextPageToken;
+  }
 
   const externalEvents = mapGoogleEventsToCalendarItems({
     events: allEvents,
@@ -492,16 +502,22 @@ export interface ServerCalendarSyncResponse {
   availableCalendars: AvailableCalendarInfo[];
 }
 
-export async function startServerGoogleCalendarOAuth(timezone?: string): Promise<string> {
+export async function startServerGoogleCalendarOAuth(
+  timezone?: string,
+  bindHash?: string
+): Promise<string> {
   const functions = getFirebaseFunctions();
   if (!functions) {
     throw new Error('Firebase Functions is not configured');
   }
-  const fn = httpsCallable<{ timezone?: string }, { authUrl: string }>(
+  const fn = httpsCallable<{ timezone?: string; bindHash?: string }, { authUrl: string }>(
     functions,
     'startGoogleCalendarOAuth'
   );
-  const res = await fn({ timezone: timezone || getBrowserTimeZone() });
+  const res = await fn({
+    timezone: timezone || getBrowserTimeZone(),
+    ...(bindHash ? { bindHash } : {}),
+  });
   if (!res.data?.authUrl) {
     throw new Error('Server did not return a Google OAuth URL');
   }

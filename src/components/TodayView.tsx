@@ -12,7 +12,8 @@ import {
   sortTasks,
   SORT_MODE_OPTIONS,
 } from '../lib/taskSorting';
-import { formatTime12h, getTodayString } from '../lib/dateUtils';
+import { formatTime12h } from '../lib/dateUtils';
+import { useTodayDate } from '../lib/useTodayDate';
 import { openExternalUrl } from '../lib/androidBridge';
 import { getCalendarEventOpenUrl } from '../lib/googleCalendar';
 import { BandwidthHero } from './BandwidthHero';
@@ -63,7 +64,7 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
   const draggedTaskIdRef = useRef<string | null>(null);
   const dragOverTaskIdRef = useRef<string | null>(null);
   const todayListContainerRef = useRef<HTMLDivElement | null>(null);
-  const today = getTodayString();
+  const today = useTodayDate();
   const sortMode: ListSortMode = currentUser.dashboard.defaultTaskSort ?? 'time_asc';
   const groupByList = Boolean(currentUser.dashboard.groupTasksByList);
   const manualTodaySort = Boolean(currentUser.dashboard.manualTodaySortEnabled);

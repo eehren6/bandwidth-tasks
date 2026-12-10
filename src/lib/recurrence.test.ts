@@ -52,4 +52,24 @@ describe('Recurrence Engine', () => {
       formatRecurrenceSummary({ mode: 'after_completion', interval: 10, unit: 'days' })
     ).toBe('10 days after completion');
   });
+
+  it('preserves month-end anchorDay (31st -> Feb 28 -> Mar 31 -> Apr 30 -> May 31)', () => {
+    const rule = { mode: 'fixed' as const, interval: 1, unit: 'months' as const, anchorDay: 31 };
+    const feb = getNextOccurrenceDate('2026-01-31', '2026-01-31', rule);
+    expect(feb).toBe('2026-02-28');
+    const mar = getNextOccurrenceDate(feb, feb!, rule);
+    expect(mar).toBe('2026-03-31');
+    const apr = getNextOccurrenceDate(mar, mar!, rule);
+    expect(apr).toBe('2026-04-30');
+    const may = getNextOccurrenceDate(apr, apr!, rule);
+    expect(may).toBe('2026-05-31');
+  });
+
+  it('preserves leap-day anchorDay (Feb 29 -> Feb 28 -> ... -> Feb 29)', () => {
+    const rule = { mode: 'fixed' as const, interval: 1, unit: 'years' as const, anchorDay: 29 };
+    const y2025 = getNextOccurrenceDate('2024-02-29', '2024-02-29', rule);
+    expect(y2025).toBe('2025-02-28');
+    const y2028 = getNextOccurrenceDate('2027-02-28', '2027-02-28', rule);
+    expect(y2028).toBe('2028-02-29');
+  });
 });

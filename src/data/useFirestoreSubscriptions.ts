@@ -20,6 +20,24 @@ import {
   stripUndefined,
 } from './storeHelpers';
 
+function generateSecureInviteCode(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const length = 10;
+  const bytes = new Uint8Array(length);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < length; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  let code = '';
+  for (let i = 0; i < length; i++) {
+    code += alphabet[bytes[i] % alphabet.length];
+  }
+  return `BW-${code}`;
+}
+
 interface UseFirestoreSubscriptionsArgs {
   isLiveFirebase: boolean;
   firebaseUser: FirebaseUser | null;
@@ -85,8 +103,19 @@ export function useFirestoreSubscriptions({
           const userRef = doc(db, 'users', user.uid);
           const userSnap = await getDoc(userRef);
           if (!userSnap.exists()) {
-            const hhId = `ws-${user.uid.slice(0, 8)}`;
-            const inviteCode = `BW-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+            const defaultHhId = `ws-${user.uid.slice(0, 8)}`;
+            // Never overwrite an existing household (e.g., if another member remained after account reset)
+            let hhId = defaultHhId;
+            try {
+              const existingHhSnap = await getDoc(doc(db, 'households', defaultHhId));
+              if (existingHhSnap.exists()) {
+                hhId = `ws-${user.uid.slice(0, 8)}-${Date.now().toString(36)}`;
+              }
+            } catch {
+              // Permission denied means the household exists and belongs to other members — allocate a fresh ID
+              hhId = `ws-${user.uid.slice(0, 8)}-${Date.now().toString(36)}`;
+            }
+            const inviteCode = generateSecureInviteCode();
             const displayName = user.displayName || user.email?.split('@')[0] || 'User';
             const newProfile = createDefaultUserProfile({
               uid: user.uid,
@@ -152,7 +181,6 @@ export function useFirestoreSubscriptions({
     if (!db) return;
 
     let subscribedHouseholdId: string | null = null;
-    let backfilledInviteCode: string | null = null;
     const householdCleanups: Array<() => void> = [];
     const runHouseholdCleanups = () => {
       while (householdCleanups.length) {
@@ -200,16 +228,6 @@ export function useFirestoreSubscriptions({
           if (hhSnap.exists()) {
             const hhData = hhSnap.data() as Household;
             setSnapshot((prev) => ({ ...prev, household: hhData }));
-            if (hhData.inviteCode && hhData.inviteCode !== backfilledInviteCode) {
-              backfilledInviteCode = hhData.inviteCode;
-              setDoc(
-                doc(db, 'invites', hhData.inviteCode),
-                { code: hhData.inviteCode, householdId: hhData.id, name: hhData.name },
-                { merge: true }
-              ).catch(() => {
-                // Ignore if offline
-              });
-            }
           }
         })
       );

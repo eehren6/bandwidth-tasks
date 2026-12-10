@@ -154,13 +154,62 @@ export function parseTickTickRecurrence(raw: string): RecurrenceRule | null {
   };
 }
 
-function parseTickTickDate(raw: string, isAllDay: boolean): { date: string | null; time: string | null } {
+function parseTickTickDate(
+  raw: string,
+  isAllDay: boolean,
+  timezone?: string
+): { date: string | null; time: string | null } {
   if (!raw || !raw.trim()) return { date: null, time: null };
-  // TickTick uses ISO strings like "2026-11-28T14:30:00+0000" or "2026-11-28 09:00:00"
-  const match = raw.trim().match(/^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}))?/);
+  const trimmed = raw.trim();
+
+  // If the string has an explicit timezone offset (e.g. "+0000", "+05:30", "Z"), parse as an instant
+  // and format in the row's IANA Timezone column (falling back to local timezone if omitted/invalid).
+  const offsetMatch = trimmed.match(
+    /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::(\d{2}))?(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})$/i
+  );
+  if (offsetMatch) {
+    const normalizedOffset = offsetMatch[4].toUpperCase() === 'Z'
+      ? 'Z'
+      : offsetMatch[4].includes(':')
+        ? offsetMatch[4]
+        : `${offsetMatch[4].slice(0, 3)}:${offsetMatch[4].slice(3)}`;
+    const iso = `${offsetMatch[1]}T${offsetMatch[2]}:${offsetMatch[3] || '00'}${normalizedOffset}`;
+    const instant = new Date(iso);
+    if (!Number.isNaN(instant.getTime())) {
+      const tz = timezone?.trim() || undefined;
+      try {
+        const parts = new Intl.DateTimeFormat('en-CA', {
+          ...(tz ? { timeZone: tz } : {}),
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+          hourCycle: 'h23',
+        }).formatToParts(instant);
+        const get = (type: string) => parts.find((p) => p.type === type)?.value || '';
+        const y = get('year');
+        const m = get('month');
+        const d = get('day');
+        const hh = get('hour') === '24' ? '00' : get('hour');
+        const mm = get('minute');
+        if (y && m && d) {
+          return {
+            date: `${y}-${m}-${d}`,
+            time: isAllDay ? null : `${hh}:${mm}`,
+          };
+        }
+      } catch {
+        // Invalid IANA timezone string; fall back to UTC date/time below
+      }
+    }
+  }
+
+  // Fallback for floating/offset-less dates like "2026-11-28 09:00:00" or "2026-11-28"
+  const match = trimmed.match(/^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}))?/);
   if (!match) return { date: null, time: null };
   const date = match[1];
-  const time = !isAllDay && match[2] && match[2] !== '00:00' ? match[2] : null;
+  const time = !isAllDay && match[2] ? match[2] : null;
   return { date, time };
 }
 
@@ -285,7 +334,12 @@ export function parseTickTickCsv(
     listSet.add(listName);
 
     const isAllDay = col(row, 'is all day').toLowerCase() === 'true';
-    const dueParsed = parseTickTickDate(col(row, 'due date') || col(row, 'start date'), isAllDay);
+    const rowTimeZone = col(row, 'timezone');
+    const dueParsed = parseTickTickDate(
+      col(row, 'due date') || col(row, 'start date'),
+      isAllDay,
+      rowTimeZone
+    );
     const parsedCheck = isChecklist ? parseChecklistContent(content) : { plainNotes: content, items: [] };
     const subtasks: Subtask[] = parsedCheck.items.map((it, idx) => ({
       id: `tt-st-${i}-${idx}`,

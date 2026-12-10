@@ -116,4 +116,17 @@ describe('Natural Language Task Parser', () => {
     expect(res.durationMinutes).toBe(120);
     expect(res.complexity).toBe('low');
   });
+
+  it('rejects rolled-over invalid dates and does not treat prose fractions as dates', () => {
+    const feb30 = parseNaturalTaskInput('Dentist feb 30', { todayStr: '2026-11-28' });
+    expect(feb30.scheduledDate).toBeNull();
+    expect(feb30.cleanTitle).toBe('Dentist feb 30');
+
+    const slashInvalid = parseNaturalTaskInput('Check 2/30 invoice', { todayStr: '2026-11-28' });
+    expect(slashInvalid.scheduledDate).toBeNull();
+
+    const fraction = parseNaturalTaskInput('Read 1/2 of chapter', { todayStr: '2026-11-28' });
+    expect(fraction.scheduledDate).toBeNull();
+    expect(fraction.cleanTitle).toBe('Read 1/2 of chapter');
+  });
 });

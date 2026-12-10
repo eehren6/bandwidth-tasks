@@ -53,6 +53,71 @@ const SETTINGS_SECTIONS: Array<{
   { id: 'data', label: 'Import & Data', icon: 'upload_file' },
 ];
 
+interface NumericDraftInputProps {
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  className?: string;
+  style?: React.CSSProperties;
+  onCommit: (next: number) => void;
+}
+
+const NumericDraftInput: React.FC<NumericDraftInputProps> = ({
+  value,
+  min,
+  max,
+  step = 1,
+  className = 'm3-input',
+  style,
+  onCommit,
+}) => {
+  const [draft, setDraft] = useState(String(value));
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!focused) {
+      setDraft(String(value));
+    }
+  }, [value, focused]);
+
+  const commit = () => {
+    const parsed = Number(draft);
+    if (!Number.isFinite(parsed) || draft.trim() === '') {
+      setDraft(String(value));
+      return;
+    }
+    const clamped = Math.max(min, Math.min(max, parsed));
+    setDraft(String(clamped));
+    if (clamped !== value) {
+      onCommit(clamped);
+    }
+  };
+
+  return (
+    <input
+      type="number"
+      min={min}
+      max={max}
+      step={step}
+      className={className}
+      style={style}
+      value={draft}
+      onFocus={() => setFocused(true)}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => {
+        setFocused(false);
+        commit();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.currentTarget.blur();
+        }
+      }}
+    />
+  );
+};
+
 interface SettingsViewProps {
   onPreviewMorningBriefing?: () => void;
 }
@@ -225,14 +290,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
     e.target.value = '';
   };
 
-  const runTickTickImport = () => {
+  const runTickTickImport = async () => {
     if (!tickTickPreview || tickTickPreview.warnings.length > 0) return;
-    const stats = importTickTickBackup(tickTickPreview);
-    setImportSummaryMsg(
-      `Imported ${stats.tasksImported} tasks, ${stats.notesImported} notes, ${stats.listsCreated} lists, and ${stats.tagsCreated} tags.`
-    );
-    setTickTickCsvText('');
-    setTickTickFileName('');
+    try {
+      const stats = await importTickTickBackup(tickTickPreview);
+      setImportSummaryMsg(
+        `Imported ${stats.tasksImported} tasks, ${stats.notesImported} notes, ${stats.listsCreated} lists, and ${stats.tagsCreated} tags.`
+      );
+      setTickTickCsvText('');
+      setTickTickFileName('');
+    } catch (err) {
+      setImportSummaryMsg(
+        err instanceof Error ? `Import failed: ${err.message}` : 'Import failed — please try again.'
+      );
+    }
   };
 
   const handleWeekdayCapChange = (dayIdx: number, val: number) => {
@@ -853,29 +924,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
           </div>
           <div className="field-group">
             <label className="field-label">Active Hours = 100% Day</label>
-            <input
-              type="number"
+            <NumericDraftInput
               min={2}
               max={16}
               step={0.5}
-              className="m3-input"
               value={currentUser.bandwidth.dailyActiveHours}
-              onChange={(e) =>
-                updateBandwidthSettings({ dailyActiveHours: Math.max(2, Number(e.target.value) || 8) })
-              }
+              onCommit={(val) => updateBandwidthSettings({ dailyActiveHours: val })}
             />
           </div>
           <div className="field-group">
             <label className="field-label">Amber Warning Threshold (%)</label>
-            <input
-              type="number"
+            <NumericDraftInput
               min={50}
               max={100}
-              className="m3-input"
+              step={1}
               value={currentUser.bandwidth.warningThresholdPct}
-              onChange={(e) =>
-                updateBandwidthSettings({ warningThresholdPct: Number(e.target.value) || 85 })
-              }
+              onCommit={(val) => updateBandwidthSettings({ warningThresholdPct: Math.round(val) })}
             />
           </div>
         </div>
@@ -886,15 +950,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
             {WEEKDAYS.map((day, idx) => (
               <div key={day} className="m3-card" style={{ padding: 8, textAlign: 'center' }}>
                 <div style={{ fontSize: 11.5, fontWeight: 700, marginBottom: 4 }}>{day}</div>
-                <input
-                  type="number"
+                <NumericDraftInput
                   min={10}
                   max={200}
                   step={5}
-                  className="m3-input"
                   style={{ padding: '4px 6px', textAlign: 'center', fontSize: 13 }}
                   value={currentUser.bandwidth.weekdayCapacity[idx]}
-                  onChange={(e) => handleWeekdayCapChange(idx, Number(e.target.value))}
+                  onCommit={(val) => handleWeekdayCapChange(idx, Math.round(val))}
                 />
               </div>
             ))}
@@ -909,15 +971,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
                 <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>
                   {COMPLEXITY_META[lvl].label}
                 </div>
-                <input
-                  type="number"
+                <NumericDraftInput
                   step={0.05}
                   min={0.25}
                   max={4}
-                  className="m3-input"
                   style={{ padding: '5px 8px' }}
                   value={currentUser.bandwidth.complexityMultipliers[lvl]}
-                  onChange={(e) => handleMultiplierChange(lvl, Number(e.target.value))}
+                  onCommit={(val) => handleMultiplierChange(lvl, val)}
                 />
               </div>
             ))}
@@ -1095,8 +1155,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
           <form
             onSubmit={async (e) => {
               e.preventDefault();
-              await joinHouseholdByCode(joinCode);
-              setJoinCode('');
+              const joined = await joinHouseholdByCode(joinCode);
+              if (joined) {
+                setJoinCode('');
+              }
             }}
             style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}
           >

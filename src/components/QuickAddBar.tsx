@@ -3,7 +3,7 @@ import { useAppStore } from '../data/store';
 import { calculateDefaultBandwidth, COMPLEXITY_META } from '../lib/bandwidth';
 import { PRIORITY_META, PRIORITY_ORDER } from '../lib/taskSorting';
 import { ComplexityLevel, TaskPriority } from '../types/models';
-import { getTodayString } from '../lib/dateUtils';
+import { useTodayDate } from '../lib/useTodayDate';
 import { ParsedTokenKind, parseNaturalTaskInput } from '../lib/naturalLanguage';
 import { MemberPickerChips } from './MemberPickerChips';
 import { Icon } from './Icon';
@@ -22,6 +22,9 @@ interface QuickAddBarProps {
     assigneeIds?: string[];
     listId?: string;
     scheduledDate?: string | null;
+    scheduledTime?: string | null;
+    tagIds?: string[];
+    bandwidthOverridePct?: number | null;
     isSomeday?: boolean;
   }) => void;
 }
@@ -31,12 +34,14 @@ const COMPLEXITIES: ComplexityLevel[] = ['low', 'medium', 'high', 'draining'];
 
 export const QuickAddBar: React.FC<QuickAddBarProps> = ({
   defaultListId,
-  defaultDate = getTodayString(),
+  defaultDate,
   defaultSomeday = false,
   placeholder,
   onOpenFullEditor,
 }) => {
   const { currentUser, allMembers, tags, createTask } = useAppStore();
+  const liveToday = useTodayDate();
+  const resolvedDefaultDate = defaultDate === undefined ? liveToday : defaultDate;
   const [rawText, setRawText] = useState('');
   const [expanded, setExpanded] = useState(false);
   const [manualDuration, setManualDuration] = useState<number | null>(null);
@@ -52,12 +57,12 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
   const parsed = useMemo(
     () =>
       parseNaturalTaskInput(rawText, {
-        todayStr: getTodayString(),
+        todayStr: liveToday,
         members: allMembers,
         tags,
         ignoredKinds,
       }),
-    [rawText, allMembers, tags, ignoredKinds]
+    [rawText, liveToday, allMembers, tags, ignoredKinds]
   );
 
   const effectiveDuration = manualDuration ?? parsed.durationMinutes;
@@ -69,7 +74,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
       : [parsed.assigneeId ?? currentUser.uid];
   const effectiveSomeday =
     parsed.scheduledDate !== null ? false : parsed.isSomeday || defaultSomeday;
-  const effectiveDate = effectiveSomeday ? null : parsed.scheduledDate ?? defaultDate;
+  const effectiveDate = effectiveSomeday ? null : parsed.scheduledDate ?? resolvedDefaultDate;
 
   const previewPct =
     parsed.bandwidthOverridePct ??
@@ -307,6 +312,9 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
                 assigneeIds: effectiveAssignees,
                 listId: defaultListId,
                 scheduledDate: effectiveDate,
+                scheduledTime: parsed.scheduledTime,
+                tagIds: parsed.tagIds,
+                bandwidthOverridePct: parsed.bandwidthOverridePct,
                 isSomeday: effectiveSomeday,
               };
               resetQuickAdd();

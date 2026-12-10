@@ -1,5 +1,6 @@
 import * as crypto from 'crypto';
 import type * as admin from 'firebase-admin';
+import { escapeHtml } from './helpers';
 import {
   CALENDAR_API_BASE,
   GOOGLE_TOKEN_URL,
@@ -7,6 +8,43 @@ import {
   type CalendarSecretDoc,
   type GoogleCalendarListItem,
 } from './calendarTypes';
+
+export function sha256Hex(value: string): string {
+  return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
+export function hashesEqual(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+export function parseCookieValue(cookieHeader: string | undefined, name: string): string | null {
+  if (!cookieHeader || !name) return null;
+  const parts = cookieHeader.split(';');
+  for (const part of parts) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    if (key === name) {
+      return decodeURIComponent(part.slice(idx + 1).trim());
+    }
+  }
+  return null;
+}
+
+export function buildOAuthResultCsp(nonce: string): string {
+  return [
+    "default-src 'none'",
+    `style-src 'nonce-${nonce}'`,
+    `script-src 'nonce-${nonce}'`,
+    "base-uri 'none'",
+    "form-action 'none'",
+    "frame-ancestors 'none'",
+  ].join('; ');
+}
 
 export function getRedirectUri(): string {
   if (process.env.GOOGLE_OAUTH_REDIRECT_URI) {
@@ -173,16 +211,25 @@ export async function fetchUserCalendarList(accessToken: string): Promise<Availa
     });
 }
 
-export function renderOAuthResultHtml(title: string, message: string, success: boolean): string {
+export function renderOAuthResultHtml(
+  title: string,
+  message: string,
+  success: boolean,
+  cspNonce?: string
+): string {
   const accent = success ? '#1a73e8' : '#b3261e';
   const appUrl = `https://${process.env.GCLOUD_PROJECT || 'bandwidth-tasks-app'}.web.app/`;
+  const appOrigin = new URL(appUrl).origin;
+  const safeTitle = escapeHtml(title);
+  const safeMessage = escapeHtml(message);
+  const nonceAttr = cspNonce ? ` nonce="${escapeHtml(cspNonce)}"` : '';
   return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>${title}</title>
-  <style>
+  <title>${safeTitle}</title>
+  <style${nonceAttr}>
     body { font-family: system-ui, -apple-system, sans-serif; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; background: #f8f9fa; color: #1f1f1f; padding: 20px; }
     .card { background: #fff; border-radius: 16px; padding: 28px 24px; max-width: 420px; width: 100%; box-shadow: 0 4px 20px rgba(0,0,0,0.08); text-align: center; }
     h1 { font-size: 20px; margin: 0 0 10px; color: ${accent}; }
@@ -192,19 +239,30 @@ export function renderOAuthResultHtml(title: string, message: string, success: b
 </head>
 <body>
   <div class="card">
-    <h1>${title}</h1>
-    <p>${message}</p>
-    <a class="btn" href="${appUrl}" onclick="if (window.opener) { window.close(); return false; }">Return to Bandwidth</a>
+    <h1>${safeTitle}</h1>
+    <p>${safeMessage}</p>
+    <a id="return-btn" class="btn" href="${escapeHtml(appUrl)}">Return to Bandwidth</a>
   </div>
-  <script>
-    try {
-      if (window.opener) {
-        window.opener.postMessage({ type: 'BANDWIDTH_GCAL_OAUTH_DONE', success: ${success ? 'true' : 'false'} }, '*');
-        ${success ? 'setTimeout(function() { try { window.close(); } catch (e) {} }, 1200);' : ''}
-      } else if (${success ? 'true' : 'false'}) {
-        setTimeout(function() { window.location.replace(${JSON.stringify(appUrl)}); }, 1500);
+  <script${nonceAttr}>
+    (function() {
+      var btn = document.getElementById('return-btn');
+      if (btn) {
+        btn.addEventListener('click', function(ev) {
+          if (window.opener) {
+            ev.preventDefault();
+            window.close();
+          }
+        });
       }
-    } catch (e) {}
+      try {
+        if (window.opener) {
+          window.opener.postMessage({ type: 'BANDWIDTH_GCAL_OAUTH_DONE', success: ${success ? 'true' : 'false'} }, ${JSON.stringify(appOrigin)});
+          ${success ? 'setTimeout(function() { try { window.close(); } catch (e) {} }, 1200);' : ''}
+        } else if (${success ? 'true' : 'false'}) {
+          setTimeout(function() { window.location.replace(${JSON.stringify(appUrl)}); }, 1500);
+        }
+      } catch (e) {}
+    })();
   </script>
 </body>
 </html>`;

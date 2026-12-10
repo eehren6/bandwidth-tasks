@@ -16,6 +16,18 @@
 # debugging stack traces.
 #-keepattributes SourceFile,LineNumberTable
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Keep Bandwidth native app classes, widgets, receivers, and Capacitor plugin methods
+-keep class app.bandwidth.tasks.** { *; }
+
+# Keep Capacitor core & plugin annotations invoked via reflection
+-keepattributes *Annotation*
+-keep @com.getcapacitor.annotation.CapacitorPlugin class * { *; }
+-keepclassmembers class * {
+    @com.getcapacitor.PluginMethod <methods>;
+    @com.getcapacitor.annotation.PermissionCallback <methods>;
+    @com.getcapacitor.annotation.ActivityCallback <methods>;
+}
+
+# Keep Capacitor Firebase Authentication plugin
+-keep class io.capawesome.capacitorjs.plugins.firebase.** { *; }
+-dontwarn com.google.firebase.**

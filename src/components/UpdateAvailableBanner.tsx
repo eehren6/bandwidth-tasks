@@ -18,6 +18,25 @@ export const UpdateAvailableBanner: React.FC<UpdateAvailableBannerProps> = ({
 
   const handleInstall = async () => {
     if (update.platform === 'web') {
+      if ('serviceWorker' in navigator) {
+        try {
+          const reg = await navigator.serviceWorker.getRegistration();
+          if (reg?.waiting) {
+            let reloaded = false;
+            const doReload = () => {
+              if (reloaded) return;
+              reloaded = true;
+              window.location.reload();
+            };
+            navigator.serviceWorker.addEventListener('controllerchange', doReload, { once: true });
+            reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+            window.setTimeout(doReload, 1500);
+            return;
+          }
+        } catch {
+          // Fall back to direct reload
+        }
+      }
       window.location.reload();
       return;
     }

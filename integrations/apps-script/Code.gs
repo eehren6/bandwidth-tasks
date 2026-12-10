@@ -204,6 +204,8 @@ function syncGoogleCalendar() {
   const startWindow = new Date();
   startWindow.setHours(0, 0, 0, 0);
   const endWindow = new Date(startWindow.getTime() + 14 * 24 * 60 * 60 * 1000);
+  const windowStartDate = Utilities.formatDate(startWindow, tz, 'yyyy-MM-dd');
+  const windowEndDate = Utilities.formatDate(endWindow, tz, 'yyyy-MM-dd');
 
   // A) Collect external primary calendar events to inform daily Bandwidth
   const primaryEvents = primaryCal.getEvents(startWindow, endWindow);
@@ -239,17 +241,21 @@ function syncGoogleCalendar() {
     const s = ev.getStartTime();
     const e = ev.getEndTime();
     const durMins = ev.isAllDayEvent() ? 30 : Math.max(15, Math.round((e.getTime() - s.getTime()) / 60000));
+    const lastUpdated = ev.getLastUpdated();
     taskUpdatesFromCalendar.push({
       taskId: taskId,
       googleCalendarEventId: ev.getId(),
       scheduledDate: Utilities.formatDate(s, tz, 'yyyy-MM-dd'),
       scheduledTime: ev.isAllDayEvent() ? null : Utilities.formatDate(s, tz, 'HH:mm'),
       durationMinutes: durMins,
+      lastUpdatedAt: lastUpdated ? lastUpdated.toISOString() : null,
     });
   });
 
-  // C) Exchange state with Firebase bridge
+  // C) Exchange state with Firebase bridge (using matching date window on both sides)
   const result = callBridge_('calendar_sync', {
+    windowStartDate: windowStartDate,
+    windowEndDate: windowEndDate,
     externalEvents: externalEvents,
     taskUpdatesFromCalendar: taskUpdatesFromCalendar,
   });

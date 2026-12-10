@@ -38,6 +38,7 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
   children,
 }) => {
   const surfaceRef = useRef<HTMLElement | null>(null);
+  const backdropPointerDownRef = useRef(false);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
@@ -226,9 +227,16 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
     <div
       className="dialog-backdrop"
       style={computedBackdropStyle}
+      onPointerDown={(e) => {
+        backdropPointerDownRef.current = e.target === e.currentTarget;
+      }}
       onClick={(e) => {
         e.stopPropagation();
-        onCloseRef.current();
+        const startedOnBackdrop = backdropPointerDownRef.current;
+        backdropPointerDownRef.current = false;
+        if (startedOnBackdrop && e.target === e.currentTarget) {
+          onCloseRef.current();
+        }
       }}
     >
       {content}

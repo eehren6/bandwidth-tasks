@@ -37,6 +37,7 @@ export interface AndroidSharePayload {
 
 interface BandwidthBridgePlugin {
   syncWidgetData(payload: SyncWidgetPayload): Promise<{ ok: boolean }>;
+  clearNativeState(): Promise<{ ok: boolean }>;
   setQuickAddNotification(options: { enabled: boolean }): Promise<{ enabled: boolean }>;
   syncMorningBriefing(options: {
     enabled: boolean;
@@ -79,6 +80,15 @@ export async function syncAndroidWidget(payload: SyncWidgetPayload): Promise<voi
   if (!isNativeAndroid()) return;
   try {
     await BandwidthBridge.syncWidgetData(payload);
+  } catch {
+    // Ignore if plugin unavailable
+  }
+}
+
+export async function clearAndroidNativeState(): Promise<void> {
+  if (!isNativeAndroid()) return;
+  try {
+    await BandwidthBridge.clearNativeState();
   } catch {
     // Ignore if plugin unavailable
   }
