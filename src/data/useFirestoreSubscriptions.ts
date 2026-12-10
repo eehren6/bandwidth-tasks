@@ -13,6 +13,7 @@ import {
 } from '../types/models';
 import { HouseholdStateSnapshot } from './seedData';
 import { getFirebaseAuth, getFirebaseDb, isFirebaseConfigured } from '../lib/firebase';
+import { captureAppError } from '../lib/monitoring';
 import { normalizeNote, normalizeTask, normalizeUserProfile } from '../lib/normalize';
 import {
   createDefaultUserProfile,
@@ -188,6 +189,11 @@ export function useFirestoreSubscriptions({
       }
     };
 
+    const onListenerError = (name: string) => (err: Error) => {
+      console.error(`Firestore listener error (${name}):`, err);
+      captureAppError(err, { area: 'firestore_listener', listener: name });
+    };
+
     const unsubCal = onSnapshot(
       query(collection(db, 'calendarEvents'), where('uid', '==', firebaseUser.uid)),
       (qs) => {
@@ -195,7 +201,8 @@ export function useFirestoreSubscriptions({
           ...prev,
           calendarEvents: qs.docs.map((d) => d.data() as CalendarEventItem),
         }));
-      }
+      },
+      onListenerError('calendarEvents')
     );
     const unsubOverrides = onSnapshot(
       query(collection(db, 'dailyOverrides'), where('uid', '==', firebaseUser.uid)),
@@ -204,10 +211,13 @@ export function useFirestoreSubscriptions({
           ...prev,
           dailyOverrides: qs.docs.map((d) => d.data() as DailyCapacityOverride),
         }));
-      }
+      },
+      onListenerError('dailyOverrides')
     );
 
-    const unsubMe = onSnapshot(doc(db, 'users', firebaseUser.uid), (meSnap) => {
+    const unsubMe = onSnapshot(
+      doc(db, 'users', firebaseUser.uid),
+      (meSnap) => {
       if (!meSnap.exists()) return;
       const me = normalizeUserProfile(meSnap.data() as Partial<UserProfile>, firebaseUser.uid);
       const hhId = me.householdId;
@@ -224,22 +234,30 @@ export function useFirestoreSubscriptions({
       runHouseholdCleanups();
 
       householdCleanups.push(
-        onSnapshot(doc(db, 'households', hhId), (hhSnap) => {
-          if (hhSnap.exists()) {
-            const hhData = hhSnap.data() as Household;
-            setSnapshot((prev) => ({ ...prev, household: hhData }));
-          }
-        })
+        onSnapshot(
+          doc(db, 'households', hhId),
+          (hhSnap) => {
+            if (hhSnap.exists()) {
+              const hhData = hhSnap.data() as Household;
+              setSnapshot((prev) => ({ ...prev, household: hhData }));
+            }
+          },
+          onListenerError('household')
+        )
       );
 
       householdCleanups.push(
-        onSnapshot(query(collection(db, 'users'), where('householdId', '==', hhId)), (qs) => {
-          const usersMap: Record<string, UserProfile> = {};
-          qs.forEach((d) => {
-            usersMap[d.id] = normalizeUserProfile(d.data() as Partial<UserProfile>, d.id);
-          });
-          setSnapshot((prev) => ({ ...prev, users: usersMap }));
-        })
+        onSnapshot(
+          query(collection(db, 'users'), where('householdId', '==', hhId)),
+          (qs) => {
+            const usersMap: Record<string, UserProfile> = {};
+            qs.forEach((d) => {
+              usersMap[d.id] = normalizeUserProfile(d.data() as Partial<UserProfile>, d.id);
+            });
+            setSnapshot((prev) => ({ ...prev, users: usersMap }));
+          },
+          onListenerError('householdUsers')
+        )
       );
 
       const sharedLists = new Map<string, TaskList>();
@@ -256,7 +274,8 @@ export function useFirestoreSubscriptions({
             sharedLists.clear();
             qs.docs.forEach((d) => sharedLists.set(d.id, d.data() as TaskList));
             emitLists();
-          }
+          },
+          onListenerError('sharedLists')
         )
       );
       householdCleanups.push(
@@ -266,14 +285,19 @@ export function useFirestoreSubscriptions({
             ownedLists.clear();
             qs.docs.forEach((d) => ownedLists.set(d.id, d.data() as TaskList));
             emitLists();
-          }
+          },
+          onListenerError('ownedLists')
         )
       );
 
       householdCleanups.push(
-        onSnapshot(query(collection(db, 'tags'), where('householdId', '==', hhId)), (qs) => {
-          setSnapshot((prev) => ({ ...prev, tags: qs.docs.map((d) => d.data() as Tag) }));
-        })
+        onSnapshot(
+          query(collection(db, 'tags'), where('householdId', '==', hhId)),
+          (qs) => {
+            setSnapshot((prev) => ({ ...prev, tags: qs.docs.map((d) => d.data() as Tag) }));
+          },
+          onListenerError('tags')
+        )
       );
 
       const sharedTasks = new Map<string, Task>();
@@ -299,7 +323,7 @@ export function useFirestoreSubscriptions({
             emitTasks();
           },
           (err) => {
-            console.error('Shared tasks listener error:', err);
+            onListenerError('sharedTasks')(err);
             sharedReady = true;
             emitTasks();
           }
@@ -315,7 +339,7 @@ export function useFirestoreSubscriptions({
             emitTasks();
           },
           (err) => {
-            console.error('Owned tasks listener error:', err);
+            onListenerError('ownedTasks')(err);
             ownedReady = true;
             emitTasks();
           }
@@ -331,7 +355,7 @@ export function useFirestoreSubscriptions({
             emitTasks();
           },
           (err) => {
-            console.error('Assigned tasks listener error:', err);
+            onListenerError('assignedTasks')(err);
             assignedReady = true;
             emitTasks();
           }
@@ -351,7 +375,8 @@ export function useFirestoreSubscriptions({
             sharedNotes.clear();
             qs.docs.forEach((d) => sharedNotes.set(d.id, normalizeNote(d.data() as Partial<Note>, d.id)));
             emitNotes();
-          }
+          },
+          onListenerError('sharedNotes')
         )
       );
       householdCleanups.push(
@@ -361,10 +386,13 @@ export function useFirestoreSubscriptions({
             ownedNotes.clear();
             qs.docs.forEach((d) => ownedNotes.set(d.id, normalizeNote(d.data() as Partial<Note>, d.id)));
             emitNotes();
-          }
+          },
+          onListenerError('ownedNotes')
         )
       );
-    });
+    },
+      onListenerError('currentUser')
+    );
 
     return () => {
       unsubMe();

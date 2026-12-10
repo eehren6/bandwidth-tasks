@@ -329,7 +329,7 @@ const WorkspaceApp: React.FC = () => {
   useEffect(() => {
     if (authLoading || needsLogin || !tasksHydrated) return;
     const seenKey = `bandwidth_briefing_seen_${currentUser.uid}`;
-    let lastSeen: string | null = null;
+    let lastSeen: string | null;
     try {
       lastSeen = localStorage.getItem(seenKey);
     } catch {

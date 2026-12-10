@@ -34,8 +34,9 @@ jobs:
       - name: Install web dependencies
         run: npm ci
 
-      - name: Typecheck & run web unit tests
+      - name: Lint, typecheck & run web unit tests
         run: |
+          npm run lint
           npm run typecheck
           npm test
 
