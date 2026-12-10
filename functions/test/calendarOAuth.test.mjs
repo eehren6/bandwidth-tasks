@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildDeterministicGoogleEventId,
   buildOAuthResultCsp,
   getRedirectUri,
   hashesEqual,
@@ -90,8 +91,15 @@ test('buildOAuthResultCsp, parseCookieValue, and hash comparisons enforce sessio
   assert.match(csp, /frame-ancestors 'none'/);
 
   assert.equal(parseCookieValue('foo=bar; bw_gcal_oauth=tok_42; other=1', 'bw_gcal_oauth'), 'tok_42');
+  assert.equal(parseCookieValue('bw_gcal_oauth=%E0%A4%A', 'bw_gcal_oauth'), '%E0%A4%A');
   assert.equal(parseCookieValue('foo=bar', 'bw_gcal_oauth'), null);
   assert.equal(parseCookieValue(undefined, 'bw_gcal_oauth'), null);
+
+  // Google Calendar event IDs must strictly use base32hex characters [a-v0-9]
+  const evId = buildDeterministicGoogleEventId('task-abc-123');
+  assert.match(evId, /^[a-v0-9]{5,1024}$/);
+  assert.equal(evId, buildDeterministicGoogleEventId('task-abc-123'));
+  assert.notEqual(evId, buildDeterministicGoogleEventId('task-abc-124'));
 
   const h1 = sha256Hex('secret-browser-token');
   const h2 = sha256Hex('secret-browser-token');

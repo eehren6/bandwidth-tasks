@@ -35,6 +35,7 @@ service cloud.firestore {
       allow update: if isSignedIn() &&
         request.auth.uid in resource.data.memberUids &&
         request.resource.data.id == resource.data.id &&
+        request.resource.data.inviteCode == resource.data.inviteCode &&
         request.resource.data.memberUids.size() <= 5 && (
           // Metadata-only update: membership list unchanged
           request.resource.data.memberUids == resource.data.memberUids ||
@@ -112,7 +113,7 @@ service cloud.firestore {
           request.resource.data.assigneeId == request.auth.uid ||
           (
             isUidInHousehold(request.resource.data.householdId, request.resource.data.assigneeId) &&
-            request.resource.data.get('assignmentStatus', 'pending') == 'pending'
+            request.resource.data.assignmentStatus == 'pending'
           )
         );
       allow update: if isSignedIn() &&
@@ -120,8 +121,8 @@ service cloud.firestore {
         request.resource.data.ownerId == resource.data.ownerId &&
         request.resource.data.get('googleCalendarEventId', null) == resource.data.get('googleCalendarEventId', null) &&
         (
-          !('assigneeId' in request.resource.data) ||
-          request.resource.data.assigneeId == null ||
+          request.resource.data.get('assigneeId', null) == resource.data.get('assigneeId', null) ||
+          request.resource.data.get('assigneeId', null) == null ||
           isUidInHousehold(resource.data.householdId, request.resource.data.assigneeId)
         ) && (
           resource.data.ownerId == request.auth.uid ||

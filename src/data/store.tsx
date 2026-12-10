@@ -18,7 +18,6 @@ import {
   deleteDoc,
   deleteField,
   doc,
-  runTransaction,
   setDoc,
   updateDoc,
   writeBatch,
@@ -53,7 +52,7 @@ import {
   completeOrReopenTask,
 } from '../lib/taskTransitions';
 import { getNextOccurrenceDate } from '../lib/recurrence';
-import { getTodayString, getTomorrowString } from '../lib/dateUtils';
+import { getTodayString, getTomorrowString, toLocalDateString } from '../lib/dateUtils';
 import { TickTickImportPreview } from '../lib/ticktickImport';
 import {
   getFirebaseAuth,
@@ -147,7 +146,7 @@ export interface AppStoreContextValue {
   updateNote: (noteId: string, patch: Partial<Note>) => void;
   deleteNote: (noteId: string) => void;
   toggleNoteChecklistItem: (noteId: string, itemId: string) => void;
-  convertNoteToTask: (noteId: string) => Task | null;
+  convertNoteToTask: (noteId: string, noteOverride?: Partial<Note>) => Task | null;
 
   // Lists & Tags
   createList: (input: Omit<TaskList, 'id' | 'householdId' | 'ownerId' | 'order'>) => TaskList;
@@ -1103,7 +1102,8 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         target,
         todayStr,
         nowIso,
-        () => makeId('task')
+        () => makeId('task'),
+        currentUser.uid
       );
 
       if (reopenPatch) {
@@ -1111,7 +1111,9 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         // If reopening a recurring task, remove the untouched spawned next occurrence if present
         if (target.recurrence) {
           const seriesId = target.recurrenceSeriesId || target.id;
-          const completedDay = target.completedAt ? target.completedAt.slice(0, 10) : todayStr;
+          const completedDay = target.completedAt
+            ? toLocalDateString(new Date(target.completedAt))
+            : todayStr;
           const spawnedDate = getNextOccurrenceDate(target.scheduledDate, completedDay, target.recurrence);
           if (spawnedDate) {
             const spawnedId = buildRecurringOccurrenceId(seriesId, spawnedDate);
@@ -1150,21 +1152,8 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         )
       );
       if (nextRecurringTask) {
-        if (isLiveFirebase) {
-          const db = getFirebaseDb();
-          if (db) {
-            const nextRef = doc(db, 'tasks', nextRecurringTask.id);
-            const cleanNext = stripUndefined(nextRecurringTask as unknown as Record<string, unknown>);
-            runTransaction(db, async (tx) => {
-              const existingSnap = await tx.get(nextRef);
-              if (!existingSnap.exists()) {
-                tx.set(nextRef, cleanNext);
-              }
-            }).catch((err) => {
-              console.error('Failed creating next recurring occurrence:', err);
-              syncDoc('tasks', nextRecurringTask.id, nextRecurringTask);
-            });
-          }
+        if (!alreadyHasNext) {
+          syncDoc('tasks', nextRecurringTask.id, nextRecurringTask);
         }
         pushToast(`Completed! Next occurrence scheduled for ${nextRecurringTask.scheduledDate}`);
       } else {
@@ -1178,7 +1167,7 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         });
       }
     },
-    [isLiveFirebase, syncDoc, patchDoc, removeDoc, pushToast, updateTask]
+    [currentUser.uid, syncDoc, patchDoc, removeDoc, pushToast, updateTask]
   );
 
   const pushTaskToTomorrow = useCallback(
@@ -1295,18 +1284,19 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   );
 
   const convertNoteToTask = useCallback(
-    (noteId: string): Task | null => {
-      const note = snapshotRef.current.notes.find((n) => n.id === noteId);
-      if (!note) return null;
-      const fieldNotes = note.customFields.map((f) => `${f.label}: ${f.value}`).join('\n');
-      const combinedNotes = [note.content, fieldNotes].filter(Boolean).join('\n\n');
+    (noteId: string, noteOverride?: Partial<Note>): Task | null => {
+      const stored = snapshotRef.current.notes.find((n) => n.id === noteId);
+      if (!stored && !noteOverride) return null;
+      const note = stored ? { ...stored, ...noteOverride } : (noteOverride as Note);
+      const fieldNotes = (note.customFields || []).map((f) => `${f.label}: ${f.value}`).join('\n');
+      const combinedNotes = [note.content || '', fieldNotes].filter(Boolean).join('\n\n');
       const created = createTask({
-        title: note.title,
+        title: note.title || 'Untitled Note',
         notes: combinedNotes,
         attachments: note.attachments || [],
-        isPrivate: note.isPrivate,
-        tagIds: note.tagIds,
-        subtasks: note.checklist.map((c) => ({
+        isPrivate: Boolean(note.isPrivate),
+        tagIds: note.tagIds || [],
+        subtasks: (note.checklist || []).map((c) => ({
           id: makeId('st'),
           title: c.text,
           done: c.done,

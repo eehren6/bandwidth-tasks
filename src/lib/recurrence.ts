@@ -56,7 +56,8 @@ export function getNextOccurrenceDate(
   let nextDate: Date;
 
   if (rule.mode === 'after_completion') {
-    nextDate = addInterval(parseLocalDate(completedDate), safeInterval, rule.unit, rule.anchorDay);
+    // Never apply a fixed-schedule anchorDay to after_completion rules; always anchor on completedDate
+    nextDate = addInterval(parseLocalDate(completedDate), safeInterval, rule.unit);
   } else {
     const anchor = parseLocalDate(currentScheduledDate || completedDate);
 

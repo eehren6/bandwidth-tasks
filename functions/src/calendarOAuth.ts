@@ -21,6 +21,12 @@ export function hashesEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+export function buildDeterministicGoogleEventId(taskId: string): string {
+  // Google Calendar event IDs require base32hex characters only: [a-v0-9], length 5..1024.
+  // Prefix 'b' + 32 lowercase hex chars ([0-9a-f]) is strictly within [a-v0-9].
+  return `b${crypto.createHash('sha256').update(taskId, 'utf8').digest('hex').slice(0, 32)}`;
+}
+
 export function parseCookieValue(cookieHeader: string | undefined, name: string): string | null {
   if (!cookieHeader || !name) return null;
   const parts = cookieHeader.split(';');
@@ -29,7 +35,12 @@ export function parseCookieValue(cookieHeader: string | undefined, name: string)
     if (idx === -1) continue;
     const key = part.slice(0, idx).trim();
     if (key === name) {
-      return decodeURIComponent(part.slice(idx + 1).trim());
+      const raw = part.slice(idx + 1).trim();
+      try {
+        return decodeURIComponent(raw);
+      } catch {
+        return raw;
+      }
     }
   }
   return null;

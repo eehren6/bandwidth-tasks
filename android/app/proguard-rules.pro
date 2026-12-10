@@ -28,6 +28,10 @@
     @com.getcapacitor.annotation.ActivityCallback <methods>;
 }
 
-# Keep Capacitor Firebase Authentication plugin
+# Keep Capacitor Firebase Authentication plugin and silence optional compileOnly provider warnings
 -keep class io.capawesome.capacitorjs.plugins.firebase.** { *; }
 -dontwarn com.google.firebase.**
+-dontwarn com.facebook.**
+-dontwarn androidx.credentials.**
+-dontwarn com.google.android.gms.auth.**
+-dontwarn com.google.android.libraries.identity.**

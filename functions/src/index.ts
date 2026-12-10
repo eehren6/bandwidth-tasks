@@ -134,14 +134,23 @@ export const joinWorkspaceByCode = onCall(async (request) => {
       });
     }
 
-    // Atomically leave the previous workspace so member counts and read access stay accurate
+    // Atomically leave the previous workspace so member counts and read access stay accurate.
+    // For solo workspaces, retire the doc in place (empty memberUids + delete invite) rather than
+    // deleting the household doc, so nobody can re-create that ID and read leftover shared data.
     if (prevHhRef && prevHhSnap?.exists) {
       const prevData = prevHhSnap.data() || {};
       const prevMembers: string[] = Array.isArray(prevData.memberUids) ? prevData.memberUids : [];
       if (prevMembers.includes(uid)) {
         const remainingMembers = prevMembers.filter((id) => id !== uid);
         if (remainingMembers.length === 0) {
-          tx.delete(prevHhRef);
+          tx.update(prevHhRef, {
+            memberUids: [],
+            memberEmails: [],
+            inviteCode: '',
+          });
+          if (typeof prevData.inviteCode === 'string' && prevData.inviteCode.trim()) {
+            tx.delete(db.collection('invites').doc(prevData.inviteCode.trim()));
+          }
         } else {
           tx.update(prevHhRef, {
             memberUids: admin.firestore.FieldValue.arrayRemove(uid),

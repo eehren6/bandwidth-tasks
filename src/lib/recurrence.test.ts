@@ -72,4 +72,14 @@ describe('Recurrence Engine', () => {
     const y2028 = getNextOccurrenceDate('2027-02-28', '2027-02-28', rule);
     expect(y2028).toBe('2028-02-29');
   });
+
+  it('does not apply anchorDay to after_completion monthly rules', () => {
+    const rule = {
+      mode: 'after_completion' as const,
+      interval: 1,
+      unit: 'months' as const,
+      anchorDay: 5,
+    };
+    expect(getNextOccurrenceDate('2026-12-05', '2026-12-10', rule)).toBe('2027-01-10');
+  });
 });

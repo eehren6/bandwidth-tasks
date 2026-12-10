@@ -44,6 +44,7 @@ interface BandwidthBridgePlugin {
     time: string;
     title: string;
     body: string;
+    requestPermission?: boolean;
   }): Promise<{ ok: boolean }>;
   showNotification(options: { title: string; body: string }): Promise<{ ok: boolean }>;
   downloadAndInstallUpdate(options: {
@@ -105,6 +106,7 @@ export async function syncAndroidMorningBriefing(options: {
   time: string;
   title: string;
   body: string;
+  requestPermission?: boolean;
 }): Promise<void> {
   if (!isNativeAndroid()) return;
   try {

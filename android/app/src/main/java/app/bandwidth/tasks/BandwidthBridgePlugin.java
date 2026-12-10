@@ -194,10 +194,10 @@ public class BandwidthBridgePlugin extends Plugin {
             .apply();
 
         MorningBriefingHelper.syncSchedule(ctx, false, "09:00", "", "");
-        QuickAddNotificationHelper.setEnabled(ctx, false);
         NotificationManager mgr = ctx.getSystemService(NotificationManager.class);
         if (mgr != null) {
             mgr.cancel(MorningBriefingHelper.NOTIFICATION_ID);
+            mgr.cancel(QuickAddNotificationHelper.NOTIFICATION_ID);
         }
 
         BandwidthWidgetProvider.updateAllWidgets(ctx);
@@ -211,7 +211,8 @@ public class BandwidthBridgePlugin extends Plugin {
     @PluginMethod
     public void syncMorningBriefing(PluginCall call) {
         boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", false));
-        if (enabled && Build.VERSION.SDK_INT >= 33) {
+        boolean requestPerm = Boolean.TRUE.equals(call.getBoolean("requestPermission", false));
+        if (enabled && requestPerm && Build.VERSION.SDK_INT >= 33) {
             if (getPermissionState("notifications") != PermissionState.GRANTED) {
                 requestPermissionForAlias("notifications", call, "morningBriefingPermsCallback");
                 return;

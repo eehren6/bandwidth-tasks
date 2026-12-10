@@ -40,6 +40,7 @@ export function shiftRemindersForNextOccurrence(
 }
 
 function withAnchorDay(rule: RecurrenceRule, baseDateStr: string): RecurrenceRule {
+  if (rule.mode !== 'fixed') return rule;
   if (rule.unit !== 'months' && rule.unit !== 'years') return rule;
   if (rule.anchorDay !== undefined) return rule;
   const parsedDay = Number(baseDateStr.slice(8, 10));
@@ -159,7 +160,8 @@ export function completeOrReopenTask(
   target: Task,
   todayStr: string,
   nowIso: string,
-  makeNextId: () => string
+  makeNextId: () => string,
+  currentUserUid?: string
 ): {
   completedTask?: Task;
   nextRecurringTask?: Task | null;
@@ -193,14 +195,18 @@ export function completeOrReopenTask(
     const anchoredRule = withAnchorDay(target.recurrence, baseDateStr);
     const nextDate = getNextOccurrenceDate(target.scheduledDate, todayStr, anchoredRule);
     if (nextDate) {
+      const creatorUid = currentUserUid || target.ownerId;
       const occurrenceId = seriesId ? buildRecurringOccurrenceId(seriesId, nextDate) : makeNextId();
+      const isForOther = Boolean(target.assigneeId && target.assigneeId !== creatorUid);
       nextRecurringTask = {
         ...target,
         id: occurrenceId,
+        ownerId: creatorUid,
         recurrence: anchoredRule,
         recurrenceSeriesId: seriesId,
         status: 'todo',
-        assignmentStatus: 'accepted',
+        assignmentStatus: isForOther ? 'pending' : 'accepted',
+        assignedByUid: isForOther ? creatorUid : null,
         scheduledDate: nextDate,
         subtasks: target.subtasks.map((st) => ({ ...st, done: false })),
         reminders: shiftRemindersForNextOccurrence(target.reminders, baseDateStr, nextDate),
@@ -263,19 +269,23 @@ function buildSpawnedNextOccurrence(
 ): Task | null {
   if (!source.recurrence) return null;
   const anchorDate = source.scheduledDate || todayStr;
-  const nextDate = getNextOccurrenceDate(source.scheduledDate, anchorDate, source.recurrence);
+  const anchoredRule = withAnchorDay(source.recurrence, anchorDate);
+  const nextDate = getNextOccurrenceDate(source.scheduledDate, anchorDate, anchoredRule);
   if (!nextDate) return null;
 
+  const isForOther = Boolean(source.assigneeId && source.assigneeId !== currentUserUid);
   return {
     ...source,
-    id: makeNextId(),
+    id: seriesId ? buildRecurringOccurrenceId(seriesId, nextDate) : makeNextId(),
     ownerId: currentUserUid,
+    recurrence: anchoredRule,
     recurrenceSeriesId: seriesId,
     status: 'todo',
-    assignmentStatus:
-      source.assigneeId === currentUserUid ? 'accepted' : source.assignmentStatus ?? 'accepted',
+    assignmentStatus: isForOther ? 'pending' : 'accepted',
+    assignedByUid: isForOther ? currentUserUid : null,
     scheduledDate: nextDate,
     subtasks: source.subtasks.map((st) => ({ ...st, done: false })),
+    reminders: shiftRemindersForNextOccurrence(source.reminders, anchorDate, nextDate),
     actualBandwidthPct: null,
     completedAt: null,
     clearedFromTodayAt: null,

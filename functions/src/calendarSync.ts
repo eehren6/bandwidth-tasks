@@ -35,6 +35,7 @@ import {
   taskSyncFieldsUnchanged,
 } from './calendarMapping';
 import {
+  buildDeterministicGoogleEventId,
   buildOAuthResultCsp,
   calendarApiFetch,
   fetchUserCalendarList,
@@ -64,6 +65,45 @@ async function commitInChunks(
       op(batch);
     }
     await batch.commit();
+  }
+}
+
+/**
+ * Idempotently creates a Google Calendar event using a deterministic base32hex ID.
+ * On HTTP 409 (concurrent creation or previously deleted event with the same ID),
+ * revives/updates the event via PATCH with `status: 'confirmed'`.
+ */
+async function createOrReviveGoogleEvent(
+  accessToken: string,
+  taskCalId: string,
+  taskId: string,
+  body: Record<string, unknown>
+): Promise<string | null> {
+  const deterministicId = buildDeterministicGoogleEventId(taskId);
+  try {
+    const created = await calendarApiFetch<GoogleCalendarApiEvent>(
+      accessToken,
+      `/calendars/${encodeURIComponent(taskCalId)}/events`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ ...body, id: deterministicId }),
+      }
+    );
+    return created.id || deterministicId;
+  } catch (err) {
+    const status = (err as { status?: number })?.status;
+    if (status === 409) {
+      const revived = await calendarApiFetch<GoogleCalendarApiEvent>(
+        accessToken,
+        `/calendars/${encodeURIComponent(taskCalId)}/events/${encodeURIComponent(deterministicId)}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ ...body, status: 'confirmed' }),
+        }
+      );
+      return revived.id || deterministicId;
+    }
+    throw err;
   }
 }
 
@@ -325,18 +365,11 @@ export async function syncUserGoogleCalendar(
       !task.googleCalendarEventId
     ) {
       const body = buildGoogleEventBodyFromTask(task, timeZone);
-      const created = await calendarApiFetch<GoogleCalendarApiEvent>(
-        accessToken,
-        `/calendars/${encodeURIComponent(taskCalendarId)}/events`,
-        {
-          method: 'POST',
-          body: JSON.stringify(body),
-        }
-      );
-      if (created.id) {
+      const createdId = await createOrReviveGoogleEvent(accessToken, taskCalendarId, task.id, body);
+      if (createdId) {
         writeOps.push((batch) =>
           batch.update(docSnap.ref, {
-            googleCalendarEventId: created.id,
+            googleCalendarEventId: createdId,
             googleCalendarSyncedAt: nowIso,
           })
         );
@@ -915,39 +948,18 @@ export const onTaskWrittenCalendarSync = onDocumentWritten(
       }
     }
 
-    // Case 5: No event yet -> create one with a deterministic base32hex ID (prevents race duplicates)
+    // Case 5: No event yet -> create or revive with a deterministic base32hex ID (prevents race duplicates)
     if (after.status === 'todo' && isAutoPushTasksEnabled(user)) {
-      const deterministicEventId = `bw${crypto
-        .createHash('sha256')
-        .update(after.id)
-        .digest('hex')
-        .slice(0, 32)}`;
       try {
-        const created = await calendarApiFetch<GoogleCalendarApiEvent>(
-          accessToken,
-          `/calendars/${encodeURIComponent(taskCalId)}/events`,
-          {
-            method: 'POST',
-            body: JSON.stringify({ ...body, id: deterministicEventId }),
-          }
-        );
-        if (created.id) {
+        const createdId = await createOrReviveGoogleEvent(accessToken, taskCalId, after.id, body);
+        if (createdId) {
           await afterSnap!.ref.update({
-            googleCalendarEventId: created.id,
+            googleCalendarEventId: createdId,
             googleCalendarSyncedAt: nowIso,
           });
         }
       } catch (err) {
-        const status = (err as { status?: number })?.status;
-        if (status === 409) {
-          // Concurrent trigger already created this deterministic event; link it cleanly
-          await afterSnap!.ref.update({
-            googleCalendarEventId: deterministicEventId,
-            googleCalendarSyncedAt: nowIso,
-          });
-        } else {
-          console.error(`Failed creating calendar event for task ${after.id}:`, err);
-        }
+        console.error(`Failed creating calendar event for task ${after.id}:`, err);
       }
     }
   }
@@ -1027,15 +1039,11 @@ export const pushTaskToGoogleCalendar = onCall(
     }
 
     if (!eventId) {
-      const created = await calendarApiFetch<GoogleCalendarApiEvent>(
-        accessToken,
-        `/calendars/${encodeURIComponent(taskCalId)}/events`,
-        { method: 'POST', body: JSON.stringify(body) }
-      );
-      if (!created.id) {
+      const createdId = await createOrReviveGoogleEvent(accessToken, taskCalId, task.id, body);
+      if (!createdId) {
         throw new HttpsError('internal', 'Google Calendar did not return an event ID.');
       }
-      eventId = created.id;
+      eventId = createdId;
     }
 
     await taskSnap.ref.update({

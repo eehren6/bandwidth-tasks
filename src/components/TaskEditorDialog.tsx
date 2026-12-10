@@ -12,6 +12,7 @@ import {
   TaskReminder,
 } from '../types/models';
 import { useAppStore } from '../data/store';
+import { buildChangedFieldsPatch } from '../data/storeHelpers';
 import { calculateDefaultBandwidth, COMPLEXITY_META } from '../lib/bandwidth';
 import { getTaskPriority, PRIORITY_META, PRIORITY_ORDER } from '../lib/taskSorting';
 import { getMetricTerminology } from '../config/terminology';
@@ -99,7 +100,8 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
   );
   const [pendingDeletions, setPendingDeletions] = useState<string[]>([]);
   const [unsavedUploads, setUnsavedUploads] = useState<string[]>([]);
-  const [uploadingImage, setUploadingImage] = useState(false);
+  const [uploadingCount, setUploadingCount] = useState(0);
+  const uploadingImage = uploadingCount > 0;
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
   const [listId, setListId] = useState(
     existingTask?.listId ?? prefill?.listId ?? visibleLists[0]?.id ?? ''
@@ -229,7 +231,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
   const attachImageFiles = async (files: File[]) => {
     const imageFiles = files.filter((f) => f.type.startsWith('image/'));
     if (imageFiles.length === 0) return;
-    setUploadingImage(true);
+    setUploadingCount((c) => c + 1);
     try {
       const added: NoteAttachment[] = [];
       for (const file of imageFiles) {
@@ -250,7 +252,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
     } catch {
       pushToast('Could not attach image');
     } finally {
-      setUploadingImage(false);
+      setUploadingCount((c) => Math.max(0, c - 1));
     }
   };
 
@@ -282,6 +284,31 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
     setTagPopupOpen(false);
   };
 
+  const initialTaskSnapshotRef = useRef<Partial<Task> | null>(
+    existingTask
+      ? {
+          title: existingTask.title,
+          notes: existingTask.notes,
+          attachments: existingTask.attachments || [],
+          listId: existingTask.listId,
+          isPrivate: existingTask.isPrivate,
+          assigneeId: existingTask.assigneeId,
+          sharedAssigneeIds: existingTask.sharedAssigneeIds,
+          scheduledDate: existingTask.isSomeday ? null : existingTask.scheduledDate,
+          scheduledTime: existingTask.isSomeday ? null : existingTask.scheduledTime,
+          isSomeday: Boolean(existingTask.isSomeday),
+          durationMinutes: existingTask.durationMinutes,
+          complexity: existingTask.complexity,
+          priority: getTaskPriority(existingTask),
+          bandwidthOverridePct: existingTask.bandwidthOverridePct,
+          tagIds: existingTask.tagIds,
+          subtasks: existingTask.subtasks,
+          recurrence: existingTask.recurrence,
+          reminders: existingTask.reminders,
+        }
+      : null
+  );
+
   const commitSave = (
     payload: {
       basePayload: Partial<Task> & { title: string };
@@ -293,7 +320,15 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
     const { basePayload, effectiveAssignees, sharedMeta } = payload;
 
     if (existingTask) {
-      updateTask(existingTask.id, basePayload, scope);
+      const deltaPatch: Partial<Task> = initialTaskSnapshotRef.current
+        ? (buildChangedFieldsPatch(initialTaskSnapshotRef.current, basePayload) as Partial<Task>)
+        : basePayload;
+      if (initialTaskSnapshotRef.current?.sharedAssigneeIds && !basePayload.sharedAssigneeIds) {
+        deltaPatch.sharedAssigneeIds = undefined;
+      }
+      if (Object.keys(deltaPatch).length > 0 || scope) {
+        updateTask(existingTask.id, deltaPatch, scope);
+      }
       for (const extraUid of effectiveAssignees.slice(1)) {
         if (extraUid !== existingTask.assigneeId) {
           createTask({
@@ -1264,6 +1299,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
                 type="button"
                 className="btn btn-danger-text"
                 onClick={handleDeleteClick}
+                disabled={uploadingImage}
               >
                 <Icon name="delete" size={18} />
                 Delete

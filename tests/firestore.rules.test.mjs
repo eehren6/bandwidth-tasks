@@ -153,10 +153,17 @@ test('non-members cannot join households directly and members can only remove th
     })
   );
 
-  // Member can rename the workspace without changing memberUids
+  // Member can rename the workspace without changing memberUids or inviteCode
   await assertSucceeds(
     updateDoc(doc(aliceDb, 'households', 'hh-1'), {
       name: 'Alpha Updated',
+    })
+  );
+
+  // Member cannot mutate inviteCode directly
+  await assertFails(
+    updateDoc(doc(aliceDb, 'households', 'hh-1'), {
+      inviteCode: 'HIJACKED',
     })
   );
 
@@ -255,6 +262,34 @@ test('tasks enforce private owner-only isolation, assignee access, and immutable
   );
   await assertFails(
     updateDoc(doc(aliceDb, 'tasks', 't-shared'), { googleCalendarEventId: 'spoofed-ev' })
+  );
+
+  // Omitting assignmentStatus on cross-member create must fail
+  await assertFails(
+    setDoc(doc(aliceDb, 'tasks', 't-omit-status'), {
+      householdId: 'hh-1',
+      ownerId: 'alice',
+      assigneeId: 'bob',
+      isPrivate: false,
+      title: 'Missing status',
+    })
+  );
+
+  // Task assigned to a departed member remains editable when assigneeId is unchanged (R2)
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'tasks', 't-departed'), {
+      householdId: 'hh-1',
+      ownerId: 'alice',
+      assigneeId: 'former-member',
+      isPrivate: false,
+      title: 'Old task',
+    });
+  });
+  await assertSucceeds(
+    updateDoc(doc(aliceDb, 'tasks', 't-departed'), { title: 'Updated old task' })
+  );
+  await assertSucceeds(
+    updateDoc(doc(aliceDb, 'tasks', 't-departed'), { assigneeId: 'alice' })
   );
 });
 

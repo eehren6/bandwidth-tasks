@@ -141,6 +141,28 @@ describe('taskTransitions', () => {
     expect(res.nextRecurringTask?.reminders[0].id).not.toBe('rem-1');
   });
 
+  it('sets creator as ownerId and pending status when completing another member recurring task', () => {
+    const recurring = makeSampleTask({
+      id: 'task-other-1',
+      ownerId: 'user-eli',
+      assigneeId: 'user-michal',
+      assignmentStatus: 'accepted',
+      scheduledDate: '2026-12-05',
+      recurrence: { mode: 'after_completion', interval: 1, unit: 'months' },
+    });
+    const res = completeOrReopenTask(
+      recurring,
+      '2026-12-10',
+      '2026-12-10T14:00:00.000Z',
+      () => 'unused',
+      'user-eli'
+    );
+    expect(res.nextRecurringTask?.ownerId).toBe('user-eli');
+    expect(res.nextRecurringTask?.assignmentStatus).toBe('pending');
+    expect(res.nextRecurringTask?.scheduledDate).toBe('2027-01-10');
+    expect(res.nextRecurringTask?.recurrence?.anchorDay).toBeUndefined();
+  });
+
   it('clears completedAt, clearedFromTodayAt, and actualBandwidthPct when reopening a done task', () => {
     const doneTask = makeSampleTask({
       status: 'done',
@@ -225,7 +247,7 @@ describe('taskTransitions', () => {
     expect(res.updatedTasks[0].recurrenceSeriesId).toBeNull();
 
     expect(res.createdTasks).toHaveLength(1);
-    expect(res.createdTasks[0].id).toBe('t-tomorrow');
+    expect(res.createdTasks[0].id).toBe('task-series-1_2026-12-01');
     expect(res.createdTasks[0].ownerId).toBe('user-michal');
     expect(res.createdTasks[0].title).toBe('Take vitamins');
     expect(res.createdTasks[0].scheduledDate).toBe('2026-12-01');
@@ -354,7 +376,7 @@ describe('taskTransitions', () => {
     );
     expect(resSpawn.deletedTasks.map((t) => t.id)).toEqual(['t-today']);
     expect(resSpawn.createdTasks).toHaveLength(1);
-    expect(resSpawn.createdTasks[0].id).toBe('t-next');
+    expect(resSpawn.createdTasks[0].id).toBe('task-series-2_2026-12-01');
     expect(resSpawn.createdTasks[0].scheduledDate).toBe('2026-12-01');
 
     const futureOpen = makeSampleTask({

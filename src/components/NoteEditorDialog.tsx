@@ -7,6 +7,7 @@ import {
   NoteFieldType,
 } from '../types/models';
 import { useAppStore } from '../data/store';
+import { buildChangedFieldsPatch } from '../data/storeHelpers';
 import { formatPhoneInput } from '../lib/phoneUtils';
 import {
   buildChecklistItemsFromText,
@@ -91,7 +92,8 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
   );
   const [pendingDeletions, setPendingDeletions] = useState<string[]>([]);
   const [unsavedUploads, setUnsavedUploads] = useState<string[]>([]);
-  const [uploading, setUploading] = useState(false);
+  const [uploadingCount, setUploadingCount] = useState(0);
+  const uploading = uploadingCount > 0;
 
   // Custom Fields
   const [customFields, setCustomFields] = useState<NoteCustomField[]>(
@@ -126,7 +128,7 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
   const attachImageFiles = async (files: File[]) => {
     const imageFiles = files.filter((f) => f.type.startsWith('image/'));
     if (imageFiles.length === 0) return;
-    setUploading(true);
+    setUploadingCount((c) => c + 1);
     try {
       const added: NoteAttachment[] = [];
       for (const file of imageFiles) {
@@ -147,7 +149,7 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
     } catch {
       pushToast('Could not upload one of the selected images');
     } finally {
-      setUploading(false);
+      setUploadingCount((c) => Math.max(0, c - 1));
     }
   };
 
@@ -187,8 +189,26 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
     setFieldValue('');
   };
 
+  const initialNoteSnapshotRef = useRef<Partial<Note> | null>(
+    existingNote
+      ? {
+          title: existingNote.title,
+          content: existingNote.content,
+          color: existingNote.color,
+          pinned: existingNote.pinned,
+          isPrivate: existingNote.isPrivate,
+          assignedUserIds: existingNote.assignedUserIds || [],
+          tagIds: existingNote.tagIds,
+          checklist: existingNote.checklist,
+          attachments: existingNote.attachments || [],
+          customFields: existingNote.customFields,
+        }
+      : null
+  );
+
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    if (uploading) return;
     const { checklist: finalChecklist, customFields: finalCustomFields } = finalizeNoteDraft({
       checklist,
       pendingCheckItem: newCheckItem,
@@ -220,7 +240,12 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
       customFields: finalCustomFields,
     };
     if (existingNote) {
-      updateNote(existingNote.id, payload);
+      const deltaPatch = initialNoteSnapshotRef.current
+        ? (buildChangedFieldsPatch(initialNoteSnapshotRef.current, payload) as Partial<Note>)
+        : payload;
+      if (Object.keys(deltaPatch).length > 0) {
+        updateNote(existingNote.id, deltaPatch);
+      }
     } else {
       createNote(payload);
     }
@@ -254,7 +279,10 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
   if (initialSignatureRef.current === null) {
     initialSignatureRef.current = currentSignature;
   }
-  const isDirty = currentSignature !== initialSignatureRef.current || unsavedUploads.length > 0;
+  const isDirty =
+    currentSignature !== initialSignatureRef.current ||
+    unsavedUploads.length > 0 ||
+    newCheckItem.trim().length > 0;
 
   const handleCancel = () => {
     if (uploading) {
@@ -703,6 +731,7 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
                   type="button"
                   className="btn btn-danger-text btn-sm"
                   style={{ whiteSpace: 'nowrap' }}
+                  disabled={uploading}
                   onClick={() => {
                     deleteNote(existingNote.id);
                     onClose();
@@ -717,31 +746,32 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
                   style={{ whiteSpace: 'nowrap' }}
                   disabled={uploading}
                   onClick={() => {
+                    const finalChecklist = newCheckItem.trim()
+                      ? [
+                          ...checklist,
+                          {
+                            id: `chk-${Date.now()}`,
+                            text: newCheckItem.trim(),
+                            done: false,
+                          },
+                        ]
+                      : checklist;
+                    const freshPayload: Partial<Note> = {
+                      title: title.trim() || 'Untitled Note',
+                      content,
+                      color,
+                      pinned,
+                      isPrivate,
+                      assignedUserIds: isPrivate ? [currentUser.uid] : assignedUserIds,
+                      tagIds,
+                      checklist: finalChecklist,
+                      attachments,
+                      customFields,
+                    };
                     if (isDirty) {
-                      const finalChecklist = newCheckItem.trim()
-                        ? [
-                            ...checklist,
-                            {
-                              id: `chk-${Date.now()}`,
-                              text: newCheckItem.trim(),
-                              done: false,
-                            },
-                          ]
-                        : checklist;
-                      updateNote(existingNote.id, {
-                        title: title.trim() || 'Untitled Note',
-                        content,
-                        color,
-                        pinned,
-                        isPrivate,
-                        assignedUserIds: isPrivate ? [currentUser.uid] : assignedUserIds,
-                        tagIds,
-                        checklist: finalChecklist,
-                        attachments,
-                        customFields,
-                      });
+                      updateNote(existingNote.id, freshPayload);
                     }
-                    convertNoteToTask(existingNote.id);
+                    convertNoteToTask(existingNote.id, freshPayload);
                     onClose();
                   }}
                 >

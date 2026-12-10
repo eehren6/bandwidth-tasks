@@ -18,7 +18,10 @@ export async function registerPushToken(): Promise<string | null> {
   if (!messaging || !vapidKey) return null;
 
   try {
-    const registration = await navigator.serviceWorker?.register('/firebase-messaging-sw.js');
+    // Give the FCM worker its own scope so it never collides with the Workbox PWA worker at '/'
+    const registration = await navigator.serviceWorker?.register('/firebase-messaging-sw.js', {
+      scope: '/firebase-cloud-messaging-push-scope',
+    });
     const token = await getToken(messaging, {
       vapidKey,
       serviceWorkerRegistration: registration,
