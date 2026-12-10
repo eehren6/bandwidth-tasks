@@ -50,6 +50,11 @@ jobs:
       - name: Run Firestore Security Rules tests
         run: npx --yes firebase-tools emulators:exec --only firestore --project bandwidth-tasks-rules-test "npm run test:rules"
 
+      - name: Run Playwright E2E regression suite (desktop & mobile)
+        run: |
+          npx playwright install --with-deps chromium
+          npm run test:e2e
+
   build-apk:
     name: Lint & Build Android APK
     needs: quality-checks
