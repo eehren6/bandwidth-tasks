@@ -15,6 +15,7 @@ import {
   shouldShowMorningBriefingToday,
 } from './lib/morningBriefing';
 import { showLocalBrowserNotification } from './lib/notifications';
+import { setMonitoringUser } from './lib/monitoring';
 import {
   AndroidSharePayload,
   consumeAndroidQuickAction,
@@ -106,6 +107,10 @@ const WorkspaceApp: React.FC = () => {
     pushToast,
   } = useAppStore();
   const [activeView, setActiveView] = useState<ActiveNavView>({ type: 'today' });
+
+  useEffect(() => {
+    setMonitoringUser(currentUser?.uid ?? null);
+  }, [currentUser?.uid]);
   const [editor, setEditor] = useState<EditorState>({ open: false });
   const [quickEditNote, setQuickEditNote] = useState<Note | null>(null);
   const [quickCreateNoteOpen, setQuickCreateNoteOpen] = useState(false);

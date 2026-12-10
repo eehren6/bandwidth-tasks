@@ -88,6 +88,9 @@ export default defineConfig({
             if (id.includes('@firebase') || id.includes('firebase')) {
               return 'vendor-firebase';
             }
+            if (id.includes('@sentry')) {
+              return 'vendor-sentry';
+            }
             if (id.includes('@material/material-color-utilities') || id.includes('date-fns')) {
               return 'vendor-ui';
             }

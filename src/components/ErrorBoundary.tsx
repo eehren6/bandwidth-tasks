@@ -1,4 +1,5 @@
 import React from 'react';
+import { captureAppError } from '../lib/monitoring';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -21,6 +22,7 @@ export class ErrorBoundary extends React.Component<
 
   componentDidCatch(error: unknown, info: React.ErrorInfo) {
     console.error('Bandwidth UI ErrorBoundary caught error:', error, info);
+    captureAppError(error, { componentStack: info.componentStack });
   }
 
   render() {

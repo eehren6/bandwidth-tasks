@@ -3,7 +3,10 @@ import ReactDOM from 'react-dom/client';
 import App from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { isNativeAndroid } from './lib/androidBridge';
+import { initMonitoring } from './lib/monitoring';
 import './index.css';
+
+initMonitoring();
 
 // Capacitor Android bundles all web assets locally inside the APK.
 // Unregister any PWA Service Worker inside Android WebView so newly installed
