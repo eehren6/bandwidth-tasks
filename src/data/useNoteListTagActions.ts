@@ -1,0 +1,309 @@
+import React, { useCallback } from 'react';
+import { arrayRemove, deleteField, doc, writeBatch } from 'firebase/firestore';
+import { Note, Tag, Task, TaskList } from '../types/models';
+import { HouseholdStateSnapshot } from './seedData';
+import { getFirebaseDb } from '../lib/firebase';
+import { TickTickImportPreview } from '../lib/ticktickImport';
+import { buildTickTickImportRecords } from './ticktickStoreImport';
+import { buildChangedFieldsPatch, makeId, stripUndefined } from './storeHelpers';
+
+export interface UseNoteListTagActionsArgs {
+  isLiveFirebase: boolean;
+  currentUserUid: string;
+  activeHouseholdId: string;
+  visibleLists: TaskList[];
+  snapshotRef: React.MutableRefObject<HouseholdStateSnapshot>;
+  setSnapshot: React.Dispatch<React.SetStateAction<HouseholdStateSnapshot>>;
+  createTask: (input: Partial<Task> & { title: string }) => Task;
+  syncDoc: (colName: string, docId: string, data: unknown) => Promise<boolean>;
+  patchDoc: (colName: string, docId: string, patch: Record<string, unknown>) => Promise<boolean>;
+  removeDoc: (colName: string, docId: string) => Promise<boolean>;
+  pushToast: (message: string, undoLabel?: string, onUndo?: () => void) => void;
+}
+
+export function useNoteListTagActions({
+  isLiveFirebase,
+  currentUserUid,
+  activeHouseholdId,
+  visibleLists,
+  snapshotRef,
+  setSnapshot,
+  createTask,
+  syncDoc,
+  patchDoc,
+  removeDoc,
+  pushToast,
+}: UseNoteListTagActionsArgs) {
+  const createNote = useCallback(
+    (input: Partial<Note> & { title: string }): Note => {
+      const now = new Date().toISOString();
+      const note: Note = {
+        id: makeId('note'),
+        householdId: activeHouseholdId,
+        ownerId: currentUserUid,
+        assignedUserIds: input.assignedUserIds || [],
+        isPrivate: input.isPrivate ?? false,
+        pinned: input.pinned ?? false,
+        title: input.title.trim() || 'Untitled Note',
+        content: input.content || '',
+        color: input.color ?? null,
+        tagIds: input.tagIds || [],
+        checklist: input.checklist || [],
+        attachments: input.attachments || [],
+        customFields: input.customFields || [],
+        createdAt: now,
+        updatedAt: now,
+      };
+      setSnapshot((prev) => ({ ...prev, notes: [note, ...prev.notes] }));
+      void syncDoc('notes', note.id, note);
+      return note;
+    },
+    [activeHouseholdId, currentUserUid, setSnapshot, syncDoc]
+  );
+
+  const updateNote = useCallback(
+    (noteId: string, patch: Partial<Note>) => {
+      const existing = snapshotRef.current.notes.find((n) => n.id === noteId);
+      if (!existing) return;
+      const now = new Date().toISOString();
+      const updated: Note = { ...existing, ...patch, updatedAt: now };
+      setSnapshot((prev) => ({
+        ...prev,
+        notes: prev.notes.map((n) => (n.id === noteId ? updated : n)),
+      }));
+      void patchDoc(
+        'notes',
+        noteId,
+        buildChangedFieldsPatch(existing, updated, { deletedValue: deleteField() })
+      );
+    },
+    [snapshotRef, setSnapshot, patchDoc]
+  );
+
+  const deleteNote = useCallback(
+    (noteId: string) => {
+      const existing = snapshotRef.current.notes.find((n) => n.id === noteId);
+      setSnapshot((prev) => ({ ...prev, notes: prev.notes.filter((n) => n.id !== noteId) }));
+      void removeDoc('notes', noteId);
+      if (existing) {
+        pushToast(`Deleted note "${existing.title}"`, 'Undo', () => {
+          setSnapshot((prev) => ({ ...prev, notes: [existing, ...prev.notes] }));
+          void syncDoc('notes', existing.id, existing);
+        });
+      }
+    },
+    [snapshotRef, setSnapshot, removeDoc, pushToast, syncDoc]
+  );
+
+  const toggleNoteChecklistItem = useCallback(
+    (noteId: string, itemId: string) => {
+      const target = snapshotRef.current.notes.find((n) => n.id === noteId);
+      if (!target) return;
+      const checklist = target.checklist.map((item) =>
+        item.id === itemId ? { ...item, done: !item.done } : item
+      );
+      updateNote(noteId, { checklist });
+    },
+    [snapshotRef, updateNote]
+  );
+
+  const convertNoteToTask = useCallback(
+    (noteId: string, noteOverride?: Partial<Note>): Task | null => {
+      const stored = snapshotRef.current.notes.find((n) => n.id === noteId);
+      if (!stored && !noteOverride) return null;
+      const note = stored ? { ...stored, ...noteOverride } : (noteOverride as Note);
+      const fieldNotes = (note.customFields || []).map((f) => `${f.label}: ${f.value}`).join('\n');
+      const combinedNotes = [note.content || '', fieldNotes].filter(Boolean).join('\n\n');
+      const created = createTask({
+        title: note.title || 'Untitled Note',
+        notes: combinedNotes,
+        attachments: note.attachments || [],
+        isPrivate: Boolean(note.isPrivate),
+        tagIds: note.tagIds || [],
+        subtasks: (note.checklist || []).map((c) => ({
+          id: makeId('st'),
+          title: c.text,
+          done: c.done,
+        })),
+      });
+      pushToast(`Created task "${created.title}" from note`);
+      return created;
+    },
+    [snapshotRef, createTask, pushToast]
+  );
+
+  const createList = useCallback(
+    (input: Omit<TaskList, 'id' | 'householdId' | 'ownerId' | 'order'>): TaskList => {
+      const list: TaskList = {
+        ...input,
+        id: makeId('list'),
+        householdId: activeHouseholdId,
+        ownerId: currentUserUid,
+        order: snapshotRef.current.lists.length,
+      };
+      setSnapshot((prev) => ({ ...prev, lists: [...prev.lists, list] }));
+      void syncDoc('lists', list.id, list);
+      return list;
+    },
+    [activeHouseholdId, currentUserUid, snapshotRef, setSnapshot, syncDoc]
+  );
+
+  const updateList = useCallback(
+    (listId: string, patch: Partial<TaskList>) => {
+      const existing = snapshotRef.current.lists.find((l) => l.id === listId);
+      if (!existing) return;
+      const updated: TaskList = { ...existing, ...patch };
+      setSnapshot((prev) => ({
+        ...prev,
+        lists: prev.lists.map((l) => (l.id === listId ? updated : l)),
+      }));
+      void patchDoc(
+        'lists',
+        listId,
+        buildChangedFieldsPatch(existing, updated, { deletedValue: deleteField() })
+      );
+    },
+    [snapshotRef, setSnapshot, patchDoc]
+  );
+
+  const deleteList = useCallback(
+    (listId: string) => {
+      const fallbackId =
+        visibleLists.find((l) => l.id !== listId && !l.isPrivate)?.id ||
+        visibleLists.find((l) => l.id !== listId)?.id ||
+        '';
+      const now = new Date().toISOString();
+      const affectedTaskIds = snapshotRef.current.tasks
+        .filter((t) => t.listId === listId)
+        .map((t) => t.id);
+      setSnapshot((prev) => ({
+        ...prev,
+        lists: prev.lists.filter((l) => l.id !== listId),
+        tasks: prev.tasks.map((t) =>
+          t.listId === listId ? { ...t, listId: fallbackId, updatedAt: now } : t
+        ),
+      }));
+      affectedTaskIds.forEach((id) =>
+        void patchDoc('tasks', id, { listId: fallbackId, updatedAt: now })
+      );
+      void removeDoc('lists', listId);
+    },
+    [visibleLists, snapshotRef, setSnapshot, patchDoc, removeDoc]
+  );
+
+  const createTag = useCallback(
+    (name: string, color: string): Tag => {
+      const tag: Tag = {
+        id: makeId('tag'),
+        householdId: activeHouseholdId,
+        name: name.trim(),
+        color,
+      };
+      setSnapshot((prev) => ({ ...prev, tags: [...prev.tags, tag] }));
+      void syncDoc('tags', tag.id, tag);
+      return tag;
+    },
+    [activeHouseholdId, setSnapshot, syncDoc]
+  );
+
+  const deleteTag = useCallback(
+    (tagId: string) => {
+      const now = new Date().toISOString();
+      const affectedTaskIds = snapshotRef.current.tasks
+        .filter((t) => t.tagIds.includes(tagId))
+        .map((t) => t.id);
+      const affectedNoteIds = snapshotRef.current.notes
+        .filter((n) => n.tagIds.includes(tagId))
+        .map((n) => n.id);
+
+      setSnapshot((prev) => ({
+        ...prev,
+        tags: prev.tags.filter((t) => t.id !== tagId),
+        tasks: prev.tasks.map((t) =>
+          t.tagIds.includes(tagId)
+            ? { ...t, tagIds: t.tagIds.filter((id) => id !== tagId), updatedAt: now }
+            : t
+        ),
+        notes: prev.notes.map((n) =>
+          n.tagIds.includes(tagId)
+            ? { ...n, tagIds: n.tagIds.filter((id) => id !== tagId), updatedAt: now }
+            : n
+        ),
+      }));
+      affectedTaskIds.forEach((id) =>
+        void patchDoc('tasks', id, { tagIds: arrayRemove(tagId), updatedAt: now })
+      );
+      affectedNoteIds.forEach((id) =>
+        void patchDoc('notes', id, { tagIds: arrayRemove(tagId), updatedAt: now })
+      );
+      void removeDoc('tags', tagId);
+    },
+    [snapshotRef, setSnapshot, patchDoc, removeDoc]
+  );
+
+  const importTickTickBackup = useCallback(
+    async (preview: TickTickImportPreview) => {
+      const built = buildTickTickImportRecords({
+        preview,
+        existingLists: snapshotRef.current.lists,
+        existingTags: snapshotRef.current.tags,
+        activeHouseholdId,
+        currentUserUid,
+        fallbackListId: visibleLists[0]?.id || 'list-household',
+        nowIso: new Date().toISOString(),
+      });
+
+      const newTaskIds = new Set(built.newTasks.map((t) => t.id));
+      const newNoteIds = new Set(built.newNotes.map((n) => n.id));
+
+      setSnapshot((prev) => ({
+        ...prev,
+        lists: [...prev.lists, ...built.newLists],
+        tags: [...prev.tags, ...built.newTags],
+        tasks: [...built.newTasks, ...prev.tasks.filter((t) => !newTaskIds.has(t.id))],
+        notes: [...built.newNotes, ...prev.notes.filter((n) => !newNoteIds.has(n.id))],
+      }));
+
+      if (isLiveFirebase) {
+        const db = getFirebaseDb();
+        if (db) {
+          const writes: Array<{ col: string; id: string; data: Record<string, unknown> }> = [
+            ...built.newLists.map((l) => ({ col: 'lists', id: l.id, data: l as unknown as Record<string, unknown> })),
+            ...built.newTags.map((t) => ({ col: 'tags', id: t.id, data: t as unknown as Record<string, unknown> })),
+            ...built.newTasks.map((t) => ({ col: 'tasks', id: t.id, data: t as unknown as Record<string, unknown> })),
+            ...built.newNotes.map((n) => ({ col: 'notes', id: n.id, data: n as unknown as Record<string, unknown> })),
+          ];
+          const CHUNK_SIZE = 450;
+          for (let i = 0; i < writes.length; i += CHUNK_SIZE) {
+            const batch = writeBatch(db);
+            for (const item of writes.slice(i, i + CHUNK_SIZE)) {
+              batch.set(doc(db, item.col, item.id), stripUndefined(item.data), { merge: true });
+            }
+            await batch.commit();
+          }
+        }
+      }
+
+      pushToast(
+        `Imported ${built.newTasks.length} tasks, ${built.newNotes.length} notes, and ${built.newLists.length} new lists from TickTick!`
+      );
+
+      return built.stats;
+    },
+    [activeHouseholdId, currentUserUid, visibleLists, isLiveFirebase, snapshotRef, setSnapshot, pushToast]
+  );
+
+  return {
+    createNote,
+    updateNote,
+    deleteNote,
+    toggleNoteChecklistItem,
+    convertNoteToTask,
+    createList,
+    updateList,
+    deleteList,
+    createTag,
+    deleteTag,
+    importTickTickBackup,
+  };
+}

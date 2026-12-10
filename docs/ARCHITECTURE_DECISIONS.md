@@ -12,17 +12,19 @@ This document records the engineering decisions, tradeoffs, and intentionally de
 
 ---
 
-## 2. Persistence, Diffing & Context Split (`P3`, `P4`, `P5`, `H5`)
+## 2. Persistence, Diffing & Store Decomposition (`P3`, `P4`, `P5`, `H5`)
 
 - **What is implemented**:
+  - `src/data/store.tsx` (~580 lines, down from ~2,217 lines) is now a lean coordinator delegating domain actions to four focused hook modules: `useAuthWorkspaceActions.ts`, `useTaskActions.ts`, `useNoteListTagActions.ts`, and `useCalendarProfileActions.ts`.
+  - `AppStoreContext` is split into strongly typed `AppStateContext` (`useAppState`) + `AppActionsContext` (`useAppActions`), alongside backwards-compatible `useAppStore` so components can adopt `useAppActions()` incrementally without a flag-day rewrite.
   - `src/data/firestoreRepo.ts` (`writeFirestoreDoc`, `patchFirestoreDoc`, `deleteFirestoreDoc`) returns `Promise<boolean>` and routes all failures to Sentry via `captureAppError`.
   - All 13 `onSnapshot` listeners in `src/data/useFirestoreSubscriptions.ts` attach error callbacks reporting to `captureAppError`.
   - `buildChangedFieldsPatch` (`src/data/storeHelpers.ts`) accepts `deletedValue: deleteField()` so any optional field cleared to `undefined` is deleted in Firestore automatically (`P5`).
   - `TaskEditorDialog` and `NoteEditorDialog` diff saves against the snapshot captured when the dialog opened (`initialTaskSnapshotRef` / `initialNoteSnapshotRef`) so untouched fields don't clobber concurrent partner edits (`H5`).
-  - `AppStoreContext` is split into `AppStateContext` + `AppActionsContext` (`useAppState`, `useAppActions`, with backwards-compatible `useAppStore`) as Step 1 of breaking up `store.tsx` (`P3`).
-- **What is not yet migrated**:
-  - Most store action callers do not yet `await` the `Promise<boolean>` returned by `syncDoc`/`patchDoc`/`removeDoc` before showing optimistic toasts.
-  - Existing components still consume `useAppStore()`; migrating hot components to `useAppActions()` / domain hooks is planned incrementally.
+- **Deliberate UX & migration nuances**:
+  - **Optimistic UI vs. awaiting writes (`P4`)**: Routine interactive actions (checkbox toggles, edits, quick-add) intentionally update local state optimistically without blocking on a network round-trip so the PWA remains responsive offline and on mobile. Failures are no longer silent (`firestoreRepo.ts` reports them to Sentry and surfaces an error toast). Bulk/destructive operations (`importTickTickBackup`, `deleteMyAccount`, `joinHouseholdByCode`) *do* await server settlement.
+  - **Incremental `useAppActions()` adoption (`P3`)**: Existing components still read `useAppStore()` for backwards compatibility; migrating action-only consumers to `useAppActions()` can now happen file-by-file.
+  - **Local vs. CI Rules Testing**: Local runs on this Windows machine lack a JDK, so `npm run test:rules` is executed on every push via GitHub Actions CI (`.github/workflows/build-android-apk.yml` with Temurin Java 21 + Firestore Emulator).
 
 ---
 
