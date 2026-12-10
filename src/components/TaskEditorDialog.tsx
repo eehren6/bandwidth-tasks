@@ -181,12 +181,27 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
   const autoPct = calculateDefaultBandwidth(durationMinutes, complexity, currentUser.bandwidth);
   const effectivePct = bandwidthOverride ?? autoPct;
 
+  const resolvedAnchorDay: number | undefined = (() => {
+    if (recMode !== 'fixed' || (recUnit !== 'months' && recUnit !== 'years')) {
+      return undefined;
+    }
+    if (
+      existingTask?.recurrence?.anchorDay !== undefined &&
+      scheduledDate === (existingTask.scheduledDate ?? '')
+    ) {
+      return existingTask.recurrence.anchorDay;
+    }
+    const day = Number((scheduledDate || '').slice(8, 10));
+    return Number.isFinite(day) && day >= 1 && day <= 31 ? day : undefined;
+  })();
+
   const builtRecurrence: RecurrenceRule | null = hasRecurrence
     ? {
         mode: recMode,
         interval: Math.max(1, recInterval || 1),
         unit: recUnit,
         weekdays: recMode === 'fixed' && recUnit === 'weeks' ? recWeekdays : undefined,
+        ...(resolvedAnchorDay !== undefined ? { anchorDay: resolvedAnchorDay } : {}),
         endDate: recEndDate || null,
       }
     : null;

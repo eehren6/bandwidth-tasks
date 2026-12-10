@@ -19,6 +19,7 @@ import {
   isNativeAndroid,
   openExternalUrl,
   setAndroidQuickAddNotification,
+  syncAndroidMorningBriefing,
   syncAndroidWidget,
 } from '../lib/androidBridge';
 import {
@@ -837,12 +838,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
                   key={modeVal}
                   type="button"
                   className={`chip ${active ? 'selected' : ''}`}
-                  onClick={() =>
+                  onClick={() => {
                     updateMorningBriefingSettings({
                       mode: modeVal,
                       timezone: getLocalTimezone(),
-                    })
-                  }
+                    });
+                    if (isNativeAndroid() && (modeVal === 'in_app_banner' || modeVal === 'both')) {
+                      void syncAndroidMorningBriefing({
+                        enabled: true,
+                        time: currentUser.morningBriefing?.time || '09:00',
+                        title: 'Good morning!',
+                        body: 'Tap to view your daily briefing.',
+                        requestPermission: true,
+                      });
+                    }
+                  }}
                 >
                   <Icon name={icon} size={15} />
                   {label}

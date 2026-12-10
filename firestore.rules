@@ -62,7 +62,8 @@ service cloud.firestore {
         request.resource.data.uid == uid;
       allow update: if isSignedIn() &&
         request.auth.uid == uid &&
-        request.resource.data.uid == uid;
+        request.resource.data.uid == uid &&
+        request.resource.data.get('householdId', null) == resource.data.get('householdId', null);
       allow delete: if isSignedIn() && request.auth.uid == uid;
     }
 
@@ -120,6 +121,11 @@ service cloud.firestore {
         request.resource.data.householdId == resource.data.householdId &&
         request.resource.data.ownerId == resource.data.ownerId &&
         request.resource.data.get('googleCalendarEventId', null) == resource.data.get('googleCalendarEventId', null) &&
+        (
+          request.resource.data.get('assignmentStatus', null) != 'accepted' ||
+          resource.data.get('assignmentStatus', null) == 'accepted' ||
+          request.auth.uid == request.resource.data.get('assigneeId', null)
+        ) &&
         (
           request.resource.data.get('assigneeId', null) == resource.data.get('assigneeId', null) ||
           request.resource.data.get('assigneeId', null) == null ||

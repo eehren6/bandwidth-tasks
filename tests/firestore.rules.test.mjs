@@ -291,6 +291,19 @@ test('tasks enforce private owner-only isolation, assignee access, and immutable
   await assertSucceeds(
     updateDoc(doc(aliceDb, 'tasks', 't-departed'), { assigneeId: 'alice' })
   );
+
+  // H2: Non-assignee cannot update a pending task's assignmentStatus to 'accepted'
+  await assertFails(
+    updateDoc(doc(aliceDb, 'tasks', 't-valid-assign-other'), { assignmentStatus: 'accepted' })
+  );
+  await assertSucceeds(
+    updateDoc(doc(bobDb, 'tasks', 't-valid-assign-other'), { assignmentStatus: 'accepted' })
+  );
+
+  // N4: User cannot mutate their own householdId directly on users/{uid} (must use joinWorkspaceByCode)
+  await assertFails(
+    updateDoc(doc(aliceDb, 'users', 'alice'), { householdId: 'hh-retired' })
+  );
 });
 
 test('lists and notes enforce private isolation and immutable ownership', async () => {

@@ -203,7 +203,8 @@ function syncGoogleCalendar() {
 
   const startWindow = new Date();
   startWindow.setHours(0, 0, 0, 0);
-  const endWindow = new Date(startWindow.getTime() + 14 * 24 * 60 * 60 * 1000);
+  // End-of-day on day +14 so CalendarApp.getEvents matches the server's inclusive windowEndDate (H10)
+  const endWindow = new Date(startWindow.getTime() + 15 * 24 * 60 * 60 * 1000 - 1);
   const windowStartDate = Utilities.formatDate(startWindow, tz, 'yyyy-MM-dd');
   const windowEndDate = Utilities.formatDate(endWindow, tz, 'yyyy-MM-dd');
 

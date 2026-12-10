@@ -550,8 +550,10 @@ export const googleCalendarOAuthCallback = onRequest(
         if (!cookieToken || !hashesEqual(sha256Hex(cookieToken), data.bindHash)) {
           return { ok: false as const, reason: 'session_mismatch' as const };
         }
+        return { ok: true as const, requireEmailMatch: false };
       }
-      return { ok: true as const };
+      // Without browser cookie binding (e.g. Android external browser), require Google account email match (H4)
+      return { ok: true as const, requireEmailMatch: true };
     });
 
     if (!stateCheck.ok) {
@@ -619,6 +621,35 @@ export const googleCalendarOAuthCallback = onRequest(
           false
         );
         return;
+      }
+
+      // H4: When cookie binding was not used (e.g. Android system browser), verify the authorizing
+      // Google account's verified email matches the signed-in Firebase user's email.
+      if (stateCheck.requireEmailMatch) {
+        const [authUser, userInfoResp] = await Promise.all([
+          admin.auth().getUser(uid),
+          fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+            headers: { Authorization: `Bearer ${tokenData.access_token}` },
+          }),
+        ]);
+        const userInfo = userInfoResp.ok
+          ? ((await userInfoResp.json()) as { email?: string; verified_email?: boolean })
+          : null;
+        const expectedEmail = (authUser.email || '').trim().toLowerCase();
+        const actualEmail = (userInfo?.email || '').trim().toLowerCase();
+        if (!expectedEmail || !actualEmail || userInfo?.verified_email === false || actualEmail !== expectedEmail) {
+          await fetch(
+            `${GOOGLE_REVOKE_URL}?token=${encodeURIComponent(tokenData.refresh_token || tokenData.access_token)}`,
+            { method: 'POST' }
+          ).catch(() => undefined);
+          sendOAuthHtml(
+            403,
+            'Account Mismatch',
+            'Please authorize the same Google account you are signed into Bandwidth with.',
+            false
+          );
+          return;
+        }
       }
 
       const nowIso = new Date().toISOString();

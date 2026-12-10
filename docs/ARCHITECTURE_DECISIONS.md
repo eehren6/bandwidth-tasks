@@ -1,57 +1,64 @@
 # Bandwidth Tasks — Architecture Decisions & Review Reasoning Record
 
-This document records the engineering decisions, tradeoffs, and intentionally deferred items from the December 2026 security, reliability, and architecture reviews (`facaf0a` → `7942d57` → `ba23278` → current `main`) so future reviewers (human or AI) have full context on *why* the codebase is structured the way it is.
+This document records the engineering decisions, tradeoffs, and intentionally deferred items from the December 2026 security, reliability, and architecture reviews (`facaf0a` → `7942d57` → `ba23278` → current `main`) so future reviewers (human or AI) have an accurate record of what is implemented and what remains open.
 
 ---
 
-## 1. Authoritative Single-Path Backend (`P1`, `R7`, `H6`)
+## 1. Server-Only Calendar Sync & Account Deletion (`P1`, `R7`, `H6`)
 
-- **Decision**: Google Calendar 2-way sync and Account & Data Deletion are **server-only** via deployed Blaze Cloud Functions (`syncGoogleCalendar`, `startGoogleCalendarOAuth`, `onTaskWrittenCalendarSync`, `pushTaskToGoogleCalendar`, `deleteUserAccount`).
-- **Why**: Maintaining parallel Spark client-side fallbacks caused schema drift (`googleCalendarEventId` rule conflicts in `R7`), stored OAuth access tokens in `localStorage`, and introduced partial-delete failure modes (`H6`). Removing the client fallbacks eliminates ~235 lines of divergent code and makes `firestore.rules` + Cloud Functions the single source of truth.
-- **Remaining legacy file**: `src/lib/googleCalendar.ts` retains pure mapping/formatting helpers and `clearStoredCalendarToken()` (called on sign-out/disconnect to purge any tokens left over from older versions) plus unit tests in `src/lib/googleCalendar.test.ts`.
-
----
-
-## 2. Persistence, Diffing & Error Visibility (`P3`, `P4`, `P5`, `H5`)
-
-- **Decision**:
-  - Extract Firestore writes into `src/data/firestoreRepo.ts` (`writeFirestoreDoc`, `patchFirestoreDoc`, `deleteFirestoreDoc`) returning `Promise<boolean>` and routing all failures to Sentry via `captureAppError`.
-  - Attach error callbacks to all 13 `onSnapshot` listeners in `src/data/useFirestoreSubscriptions.ts` so listeners never fail silently.
-  - Enhance `buildChangedFieldsPatch` (`src/data/storeHelpers.ts`) with `deletedValue: deleteField()` so any optional field cleared to `undefined` is automatically deleted in Firestore without per-field special cases (`P5`).
-  - Diff editor saves (`TaskEditorDialog`, `NoteEditorDialog`) against the snapshot captured when the dialog opened (`initialTaskSnapshotRef` / `initialNoteSnapshotRef`) so concurrent partner edits to untouched fields are never overwritten (`H5`).
-  - Split `AppStoreContext` into `AppStateContext` + `AppActionsContext` (`useAppState`, `useAppActions`, with backwards-compatible `useAppStore`) as Step 1 of breaking up `store.tsx` (`P3`).
-- **Why incremental rather than a full store rewrite**: Keeping `useAppStore()` backwards-compatible allows migrating heavy consumers to `useAppActions()` / domain hooks safely without destabilizing 24+ components in a single commit.
+- **Decision**: Google Calendar 2-way sync and Account & Data Deletion are invoked **server-only** via deployed Blaze Cloud Functions (`syncGoogleCalendar`, `startGoogleCalendarOAuth`, `onTaskWrittenCalendarSync`, `pushTaskToGoogleCalendar`, `deleteUserAccount`).
+- **Why**: Parallel client-side fallbacks in `store.tsx` drifted from `firestore.rules` (`googleCalendarEventId` rule conflicts in `R7`), stored OAuth access tokens in `localStorage`, and introduced partial-delete failure modes (`H6`).
+- **Actual state of `src/lib/googleCalendar.ts`**: `store.tsx` no longer calls the legacy client-side OAuth/sync functions, but `src/lib/googleCalendar.ts` still retains its pure mapping helpers (plus legacy client sync functions still covered by `googleCalendar.test.ts`) and `clearStoredCalendarToken()` (called on sign-out/disconnect to purge tokens left over from older builds).
 
 ---
 
-## 3. Security & Calendar Invariants (`C1`, `C2`, `H2`, `H4`, `R1`, `R2`, `R8`)
+## 2. Persistence, Diffing & Context Split (`P3`, `P4`, `P5`, `H5`)
+
+- **What is implemented**:
+  - `src/data/firestoreRepo.ts` (`writeFirestoreDoc`, `patchFirestoreDoc`, `deleteFirestoreDoc`) returns `Promise<boolean>` and routes all failures to Sentry via `captureAppError`.
+  - All 13 `onSnapshot` listeners in `src/data/useFirestoreSubscriptions.ts` attach error callbacks reporting to `captureAppError`.
+  - `buildChangedFieldsPatch` (`src/data/storeHelpers.ts`) accepts `deletedValue: deleteField()` so any optional field cleared to `undefined` is deleted in Firestore automatically (`P5`).
+  - `TaskEditorDialog` and `NoteEditorDialog` diff saves against the snapshot captured when the dialog opened (`initialTaskSnapshotRef` / `initialNoteSnapshotRef`) so untouched fields don't clobber concurrent partner edits (`H5`).
+  - `AppStoreContext` is split into `AppStateContext` + `AppActionsContext` (`useAppState`, `useAppActions`, with backwards-compatible `useAppStore`) as Step 1 of breaking up `store.tsx` (`P3`).
+- **What is not yet migrated**:
+  - Most store action callers do not yet `await` the `Promise<boolean>` returned by `syncDoc`/`patchDoc`/`removeDoc` before showing optimistic toasts.
+  - Existing components still consume `useAppStore()`; migrating hot components to `useAppActions()` / domain hooks is planned incrementally.
+
+---
+
+## 3. Security & Calendar Invariants (`C1`, `C2`, `H2`, `H4`, `R1`, `R2`, `R8`, `N4`, `N5`)
 
 - **OAuth Callback & Session Binding (`C1`, `H4`)**:
-  - `renderOAuthResultHtml` escapes all interpolated strings, uses a per-request CSP nonce (`default-src 'none'; script-src 'nonce-...'`), and restricts `postMessage` to the exact app origin.
+  - `renderOAuthResultHtml` escapes all interpolated strings, enforces a per-request CSP nonce (`default-src 'none'; script-src 'nonce-...'`), and restricts `postMessage` to the exact app origin.
   - `oauthStates/{nonce}` is consumed and deleted atomically in a Firestore transaction.
-  - **Known intentional tradeoff (`H4` on Android)**: Web OAuth enforces a `SameSite=Lax; Secure` `bw_gcal_oauth` cookie bound via SHA-256 `bindHash`. Native Android hands OAuth off to the system Chrome browser (`openExternalUrl`), which does not share cookies with the Capacitor WebView (`https://localhost`), so `bindHash` remains optional for Android while still enforcing HMAC signature + 10-minute TTL + single-use nonce consumption.
+  - **Session/Account binding on both Web and Android (`H4`)**:
+    - On Web, `connectGoogleCalendar` sets a `SameSite=Lax; Secure` `bw_gcal_oauth` cookie and passes its SHA-256 `bindHash`; the callback verifies the cookie matches `bindHash`.
+    - Whenever `bindHash` is absent (native Android external browser OR any attempt to omit cookie binding), the callback fetches `https://www.googleapis.com/oauth2/v2/userinfo` (using `userinfo.email` scope) and **requires** that the authorizing Google account's verified email matches the signed-in Firebase Auth user's email (`admin.auth().getUser(uid).email`), revoking the token and returning HTTP 403 on mismatch.
 - **Google Calendar Deterministic IDs (`R1`)**:
-  - `buildDeterministicGoogleEventId(taskId)` produces `b` + 32 lowercase hex chars (`[0-9a-f]`), which is strictly within Google Calendar's base32hex `[a-v0-9]` alphabet.
-  - `createOrReviveGoogleEvent` is shared across `onTaskWrittenCalendarSync`, `syncUserGoogleCalendar`, and `pushTaskToGoogleCalendar`, and revives previously deleted IDs on HTTP `409` via `PATCH { ...body, status: 'confirmed' }`.
-- **Workspace Membership & Departed Assignees (`C2`, `R2`, `R8`)**:
-  - All workspace joins go exclusively through the rate-limited `joinWorkspaceByCode` callable.
-  - When a solo user leaves their old workspace, `joinWorkspaceByCode` retires the old household in place (`memberUids: []`, `inviteCode: ''`) and deletes its `/invites/{code}` doc rather than deleting the household document, preventing anyone from re-creating that household ID to read leftover shared data (`R8`).
-  - `firestore.rules` validates `isUidInHousehold(householdId, assigneeId)` on task `update` **only when `assigneeId` changes**, so tasks previously assigned to a departed member remain editable and reassignable (`R2`).
+  - `buildDeterministicGoogleEventId(taskId)` produces `b` + 32 lowercase hex chars (`[0-9a-f]`, strictly within Google's base32hex `[a-v0-9]` alphabet).
+  - `createOrReviveGoogleEvent` is shared across `onTaskWrittenCalendarSync`, `syncUserGoogleCalendar`, and `pushTaskToGoogleCalendar`, and revives deleted IDs on HTTP `409` via `PATCH { ...body, status: 'confirmed' }`.
+- **Workspace Membership, Retired Households & Account Deletion (`C2`, `R2`, `R8`, `N4`, `N5`)**:
+  - All workspace joins go exclusively through the rate-limited `joinWorkspaceByCode` callable. `users/{uid}.householdId` is immutable from the client SDK on `update` (`firestore.rules`).
+  - When a solo user leaves their old workspace, `joinWorkspaceByCode` retires the old household in place (`memberUids: []`, `inviteCode: ''`) and deletes its `/invites/{code}` doc rather than deleting the household doc (`R8`).
+  - `joinWorkspaceByCode` rejects any household with `memberUids.length === 0` or `hhData.inviteCode !== code`, so retired households and stale invite codes cannot be rejoined (`N5`).
+  - `deleteUserAccount` verifies `memberUids.includes(uid)` before touching any household or its collections, preventing a user from wiping a retired or non-member household (`N4`).
+  - `firestore.rules` validates `isUidInHousehold(householdId, assigneeId)` on task `update` **only when `assigneeId` changes** (`R2`), and requires `request.auth.uid == request.resource.data.assigneeId` when transitioning `assignmentStatus` to `'accepted'` (`H2`).
 
 ---
 
 ## 4. Build, Lint & Release Discipline (`P6`, `P10`, `H3`, `R3`, `R4`)
 
-- **ESLint Gate (`P6`)**: Added `eslint.config.js` (`@eslint/js`, `typescript-eslint`, `eslint-plugin-react-hooks`) with `npm run lint` (`--max-warnings 0`) enforced in `.github/workflows/build-android-apk.yml`.
-- **Reproducible Builds (`P10`)**: Pinned Node `22` in `.nvmrc`, pinned `firebase-tools@14` in CI, and added `"predeploy": ["npm run build"]` under `hosting` in `firebase.json` so stale `dist/` output cannot be deployed.
+- **ESLint Gate (`P6`)**: `eslint.config.js` (`@eslint/js`, `typescript-eslint`, `eslint-plugin-react-hooks`) runs `npm run lint` (`--max-warnings 0`) in CI. Note: type-aware `no-floating-promises` is not enabled yet.
+- **Reproducible Builds (`P10`)**: `.nvmrc` pins Node `22`, CI pins `firebase-tools@14`, and `firebase.json` runs `"predeploy": ["npm run build"]` under `hosting`.
 - **Android Release Signing Cutover (`H3`, `R3`, `R4`)**:
-  - `android/app/build.gradle`, `android/app/proguard-rules.pro` (including `-dontwarn` rules for `@capacitor-firebase/authentication`'s optional `compileOnly` providers), and `.github/workflows/build-android-apk.yml` are ready for signed R8 release builds.
-  - **Intentionally opt-in until cutover**: CI continues building with the existing deterministic debug keystore until `ANDROID_RELEASE_KEYSTORE_B64` (plus password/alias secrets) is configured in GitHub Secrets and the release keystore's SHA-1/SHA-256 fingerprints are registered in Firebase Console. When cutting over, existing installs will require a one-time uninstall/reinstall (all user data lives in Firestore).
+  - `android/app/build.gradle`, `android/app/proguard-rules.pro` (including `-dontwarn` rules for `@capacitor-firebase/authentication`'s optional `compileOnly` providers), and `.github/workflows/build-android-apk.yml` are ready for signed R8 release builds once `ANDROID_RELEASE_KEYSTORE_B64` (plus password/alias secrets) and updated Firebase SHA-1/SHA-256 fingerprints are configured.
+  - **Cutover caveat (`R4`)**: Switching from the debug keystore to a new release keystore changes the APK signing certificate, so existing installs will require a one-time uninstall/reinstall. Synced tasks, notes, lists, and profile settings are stored in Firestore and will restore on sign-in, **but** any unsynced offline Firestore writes and local device preferences (widget transparency, Quick-Add toggle) will be lost on uninstall.
 
 ---
 
-## 5. Intentionally Deferred Items (and Why)
+## 5. Intentionally Deferred / Open Items
 
-- **`H1` (Per-user Apps Script bridge tokens)**: The Apps Script bridge is a personal/single-household legacy integration superseded by Blaze server-side Google Calendar sync. Per-user token issuance is deferred unless multi-household external users adopt the Apps Script bridge.
-- **`P2` (Full Zod schema across web + functions + rules)**: High effort (`M–L`) relative to current risk now that the app is single-writer per feature. Incremental runtime guards in `normalize.ts` are preferred over a full schema rewrite for now.
-- **`P7` (Full component & Cloud Function handler test harness)** and **`P9` (Versioned JS-to-Java bridge payload)**: Low immediate risk given small read-only widgets and 109 passing unit/functions tests + Playwright E2E + CI Firestore rules emulator tests; revisit as the team or feature surface expands.
+- **`H1` (Per-user Apps Script bridge tokens)**: `integrations/apps-script/SETUP.md` still uses a shared `BRIDGE_SECRET` for Gmail import (which has no Cloud Function replacement yet) and legacy Apps Script calendar sync. Per-user tokens (or `ScriptApp.getIdentityToken()`) remain open and should be implemented before onboarding untrusted/multi-household bridge users.
+- **`N2` (Recurring task ownership on cross-member completion)**: Currently, completing another member's recurring task sets `ownerId: currentUserUid` and `assignmentStatus: 'pending'` on the next occurrence to satisfy `firestore.rules` create invariants. Product decision needed on whether a server-side trigger should spawn recurring occurrences instead so original `ownerId` and `'accepted'` status can be preserved.
+- **`P2` (Shared runtime schema validation)**: Tasks are written from multiple places (client store, `bridgeApi`, `calendarSync.ts`, `dispatchScheduledReminders`, `deleteUserAccount`). Full Zod validation across web + functions + rules is deferred due to effort (`M–L`); incremental runtime guards in `normalize.ts` are the current mitigation.
+- **`P7` / `P9` (Component/handler tests & versioned JS-to-Java bridge)**: Deferred for now; local Java installation is also needed to run `npm run test:rules` locally (currently executed in GitHub Actions CI).

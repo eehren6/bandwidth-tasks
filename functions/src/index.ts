@@ -109,6 +109,11 @@ export const joinWorkspaceByCode = onCall(async (request) => {
 
     const hhData = hhSnap.data() || {};
     const memberUids: string[] = Array.isArray(hhData.memberUids) ? hhData.memberUids : [];
+    const currentInviteCode =
+      typeof hhData.inviteCode === 'string' ? hhData.inviteCode.trim().toUpperCase() : '';
+    if (memberUids.length === 0 || currentInviteCode !== code) {
+      throw new HttpsError('not-found', `Invite code "${code}" is no longer active.`);
+    }
     const workspaceName: string = hhData.name || 'Shared Workspace';
     const prevHouseholdId =
       typeof userSnap.data()?.householdId === 'string' ? userSnap.data()!.householdId : null;
@@ -722,6 +727,10 @@ export const deleteUserAccount = onCall(async (request) => {
     if (hhSnap.exists) {
       const hhData = hhSnap.data() || {};
       const memberUids: string[] = Array.isArray(hhData.memberUids) ? hhData.memberUids : [];
+      // Security (N4): never touch a household unless the authenticated user is actually a member
+      if (!memberUids.includes(uid)) {
+        // Skip workspace cleanup for non-member / retired household references
+      } else {
       const remainingUids = memberUids.filter((id) => id !== uid);
 
       if (remainingUids.length === 0) {
@@ -773,6 +782,7 @@ export const deleteUserAccount = onCall(async (request) => {
             memberEmails: remainingEmails,
           })
         );
+      }
       }
     }
   }
