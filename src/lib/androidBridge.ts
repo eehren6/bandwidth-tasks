@@ -15,6 +15,8 @@ export interface WidgetNoteItem {
 
 export interface SyncWidgetPayload {
   metricLabel?: string;
+  widgetTitle?: string;
+  widgetListId?: string;
   usedPercent?: number;
   capacityPercent?: number;
   alphaPercent?: number;

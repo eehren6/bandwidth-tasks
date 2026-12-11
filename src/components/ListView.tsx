@@ -53,12 +53,12 @@ export const ListView: React.FC<ListViewProps> = ({
   );
 
   const activeTasks = sortTaskItems(
-    listTasks.filter((t) => t.status === 'todo' && !t.isSomeday),
+    listTasks.filter((t) => t.status === 'todo' && !t.archived && !t.isSomeday),
     list.defaultSort,
     currentUser.bandwidth
   );
   const somedayTasks = sortTaskItems(
-    listTasks.filter((t) => t.status === 'todo' && Boolean(t.isSomeday)),
+    listTasks.filter((t) => t.status === 'todo' && !t.archived && Boolean(t.isSomeday)),
     list.defaultSort,
     currentUser.bandwidth
   );

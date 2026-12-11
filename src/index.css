@@ -564,15 +564,22 @@ input[type='range']:focus-visible {
   gap: 6px;
   border-radius: var(--radius-pill);
   border: 1px solid transparent;
-  padding: 8px 16px;
+  padding: 8px 18px;
   font-size: 13px;
   font-weight: 600;
   line-height: 1.2;
   white-space: nowrap;
   flex-shrink: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   overflow-wrap: normal;
   word-break: normal;
   transition: background 0.15s, border-color 0.15s, transform 0.1s;
+}
+
+.btn:has(.material-symbols-rounded:first-child) {
+  padding-left: 14px;
+  padding-right: 18px;
 }
 
 .btn-filled {
@@ -606,7 +613,7 @@ input[type='range']:focus-visible {
 .btn-text {
   background: transparent;
   color: var(--md-primary);
-  padding: 6px 12px;
+  padding: 6px 14px;
 }
 
 .btn-text:hover {
@@ -616,7 +623,7 @@ input[type='range']:focus-visible {
 .btn-danger-text {
   background: transparent;
   color: var(--md-error);
-  padding: 6px 12px;
+  padding: 6px 14px;
 }
 
 .btn-danger-text:hover {
@@ -624,8 +631,13 @@ input[type='range']:focus-visible {
 }
 
 .btn-sm {
-  padding: 5px 12px;
+  padding: 6px 14px;
   font-size: 12px;
+}
+
+.btn-sm:has(.material-symbols-rounded:first-child) {
+  padding-left: 11px;
+  padding-right: 15px;
 }
 
 .icon-btn {
@@ -650,7 +662,7 @@ input[type='range']:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 5px 11px;
+  padding: 6px 13px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--md-outline-variant);
   background: var(--md-surface-container-lowest);
@@ -660,9 +672,15 @@ input[type='range']:focus-visible {
   line-height: 1.25;
   white-space: nowrap;
   max-width: 100%;
+  box-sizing: border-box;
   overflow-wrap: normal;
   word-break: normal;
   transition: background 0.14s, border-color 0.14s, color 0.14s;
+}
+
+.chip:has(.material-symbols-rounded:first-child) {
+  padding-left: 10px;
+  padding-right: 14px;
 }
 
 .chip:hover {
@@ -771,7 +789,7 @@ input[type='range']:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 8px;
+  padding: 3px 10px;
   border-radius: var(--radius-pill);
   background: var(--md-surface-container);
   color: var(--md-on-surface-variant);
@@ -1054,7 +1072,12 @@ input[type='range']:focus-visible {
   color: var(--md-on-surface);
   font-size: 14px;
   outline: none;
+  box-sizing: border-box;
   transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.m3-select {
+  padding-right: 32px;
 }
 
 .m3-input:focus,
@@ -1317,8 +1340,13 @@ input[type='range']:focus-visible {
   }
 
   .dialog-footer .btn {
-    padding: 8px 12px;
+    padding: 8px 15px;
     font-size: 13px;
+  }
+
+  .dialog-footer .btn:has(.material-symbols-rounded:first-child) {
+    padding-left: 12px;
+    padding-right: 16px;
   }
 }
 

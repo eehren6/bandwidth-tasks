@@ -88,6 +88,8 @@ export interface Task {
   completedAt: string | null;
   /** When set, hides a completed task from Today's Completed list while preserving daily Bandwidth & History */
   clearedFromTodayAt?: string | null;
+  /** When true, archives a missed recurring task so it stays in past-day Bandwidth/History without cluttering Overdue or All Tasks */
+  archived?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -228,6 +230,8 @@ export interface DashboardSettings {
   manualTodaySortEnabled?: boolean;
   /** Persisted task ID order for Today when manualTodaySortEnabled is on */
   todayTaskOrder?: string[];
+  /** List ID shown in the main Android home-screen widget ('today' or null = Today view) */
+  widgetListId?: string | null;
 }
 
 export type MorningBriefingMode = 'in_app_banner' | 'email' | 'both' | 'off';

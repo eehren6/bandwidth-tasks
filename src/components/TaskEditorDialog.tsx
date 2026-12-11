@@ -17,7 +17,7 @@ import { calculateDefaultBandwidth, COMPLEXITY_META } from '../lib/bandwidth';
 import { getTaskPriority, PRIORITY_META, PRIORITY_ORDER } from '../lib/taskSorting';
 import { getMetricTerminology } from '../config/terminology';
 import { formatRecurrenceSummary } from '../lib/recurrence';
-import { formatCreatedDateTime, formatDateTimeShort, getTodayString } from '../lib/dateUtils';
+import { formatCreatedDateTime, formatDateTimeShort, getTodayString, getTomorrowString } from '../lib/dateUtils';
 import { openExternalUrl, shareTextOut } from '../lib/androidBridge';
 import { formatTaskForShare } from '../lib/shareFormat';
 import { deleteNoteImageFromStorage, uploadNoteImage } from '../lib/storage';
@@ -827,6 +827,17 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
               >
                 <Icon name="today" size={14} />
                 Today
+              </button>
+              <button
+                type="button"
+                className={`chip ${!isSomeday && scheduledDate === getTomorrowString() ? 'selected' : ''}`}
+                onClick={() => {
+                  setIsSomeday(false);
+                  setScheduledDate(getTomorrowString());
+                }}
+              >
+                <Icon name="event" size={14} />
+                Tomorrow
               </button>
               <button
                 type="button"

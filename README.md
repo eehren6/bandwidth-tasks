@@ -32,7 +32,7 @@ A cross-platform **Android, Web, and Windows** task & notes app built around dai
 
 ### 5. Cross-Platform Apps & Widgets
 - **Real-Time Sync**: Changes stay synced live across Android, Web/PWA, and Windows.
-- **Native Android App**: **Share to Task or Note** from any app (text, links, images) and **Share Out** task/note descriptions & custom fields to any app, resizable **Bandwidth Today** widget + compact **Individual Note** home-screen widget, high-priority **Quick-Add** notification bar, and 1-tap in-app updates.
+- **Native Android App**: **Share to Task or Note** from any app (text, links, images) and **Share Out** task/note descriptions & custom fields to any app, resizable **Bandwidth** home-screen widget (displaying **Today** or any chosen List with direct deep-linking) + compact **Individual Note** widget, high-priority **Quick-Add** notification bar, and 1-tap in-app updates.
 - **Windows Floating Desktop Widget**: Transparent, always-on-top desktop widget with System Tray menu and `Ctrl+Shift+Space` shortcut.
 
 > Want every detail? See the **[Full Feature Guide](FEATURES.md)**.

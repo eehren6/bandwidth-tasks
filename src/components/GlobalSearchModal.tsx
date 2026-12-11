@@ -34,7 +34,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({
   }, [visibleLists, q]);
 
   const matchingTasks = useMemo(() => {
-    if (!q) return visibleTasks.filter((t) => t.status === 'todo').slice(0, 6);
+    if (!q) return visibleTasks.filter((t) => t.status === 'todo' && !t.archived).slice(0, 6);
     return visibleTasks
       .filter((t) => {
         const tagNames = tags

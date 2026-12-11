@@ -27,6 +27,8 @@ public class BandwidthWidgetProvider extends AppWidgetProvider {
     public static final String KEY_TASKS_JSON = "tasks_json";
     public static final String KEY_ALPHA_PERCENT = "widget_alpha";
     public static final String KEY_DARK_MODE = "dark_mode";
+    public static final String KEY_WIDGET_TITLE = "widget_title";
+    public static final String KEY_WIDGET_LIST_ID = "widget_list_id";
 
     private static final int[] TASK_ROW_IDS = new int[] {
         R.id.widget_task_1,
@@ -61,6 +63,8 @@ public class BandwidthWidgetProvider extends AppWidgetProvider {
     ) {
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         String metricLabel = prefs.getString(KEY_METRIC_LABEL, "Bandwidth");
+        String widgetTitle = prefs.getString(KEY_WIDGET_TITLE, "");
+        String widgetListId = prefs.getString(KEY_WIDGET_LIST_ID, "");
         int usedPercent = prefs.getInt(KEY_USED_PERCENT, 0);
         int capacityPercent = Math.max(10, prefs.getInt(KEY_CAPACITY_PERCENT, 100));
         int alphaPercent = Math.max(25, Math.min(100, prefs.getInt(KEY_ALPHA_PERCENT, 88)));
@@ -80,7 +84,10 @@ public class BandwidthWidgetProvider extends AppWidgetProvider {
         int primaryText = darkMode ? Color.parseColor("#E3E3E3") : Color.parseColor("#1F1F1F");
         int secondaryText = darkMode ? Color.parseColor("#B0B5BA") : Color.parseColor("#5F6368");
 
-        views.setTextViewText(R.id.widget_title, "Today · " + metricLabel);
+        String resolvedTitle = (widgetTitle != null && !widgetTitle.trim().isEmpty())
+            ? widgetTitle.trim()
+            : ("Today · " + metricLabel);
+        views.setTextViewText(R.id.widget_title, resolvedTitle);
         views.setTextColor(R.id.widget_title, secondaryText);
 
         views.setTextViewText(R.id.widget_percent, usedPercent + "% / " + capacityPercent + "%");
@@ -118,8 +125,12 @@ public class BandwidthWidgetProvider extends AppWidgetProvider {
         views.setViewVisibility(R.id.widget_empty, shown == 0 ? View.VISIBLE : View.GONE);
         views.setTextColor(R.id.widget_empty, secondaryText);
 
-        // Tap card -> open app
+        // Tap card -> open configured list or Today view
         Intent openIntent = new Intent(context, MainActivity.class);
+        String openAction = (widgetListId != null && !widgetListId.trim().isEmpty())
+            ? ("open_list:" + widgetListId.trim())
+            : "open_today";
+        openIntent.putExtra(MainActivity.EXTRA_QUICK_ACTION, openAction);
         openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent pendingOpen = PendingIntent.getActivity(
             context,
@@ -129,9 +140,12 @@ public class BandwidthWidgetProvider extends AppWidgetProvider {
         );
         views.setOnClickPendingIntent(R.id.widget_root, pendingOpen);
 
-        // Tap "+" -> open quick-add task
+        // Tap "+" -> open quick-add task (pre-selecting configured list when set)
         Intent addIntent = new Intent(context, MainActivity.class);
-        addIntent.putExtra(MainActivity.EXTRA_QUICK_ACTION, "new_task");
+        String addAction = (widgetListId != null && !widgetListId.trim().isEmpty())
+            ? ("new_task_list:" + widgetListId.trim())
+            : "new_task";
+        addIntent.putExtra(MainActivity.EXTRA_QUICK_ACTION, addAction);
         addIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent pendingAdd = PendingIntent.getActivity(
             context,

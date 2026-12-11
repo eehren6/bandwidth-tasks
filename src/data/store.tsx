@@ -19,6 +19,8 @@ import {
 import { HouseholdStateSnapshot } from './seedData';
 import { applyMaterialYouTheme } from '../lib/theme';
 import { sortTaskLists } from '../lib/taskSorting';
+import { rolloverExpiredRecurringTasks } from '../lib/taskTransitions';
+import { getTodayString } from '../lib/dateUtils';
 import { TickTickImportPreview } from '../lib/ticktickImport';
 import { isFirebaseConfigured } from '../lib/firebase';
 import {
@@ -330,6 +332,44 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     },
     [isLiveFirebase]
   );
+
+  // Auto-archive missed fixed-schedule recurring tasks on the date they recur
+  // and spawn the current cycle's occurrence idempotently.
+  useEffect(() => {
+    if (!tasksHydrated || !currentUser.uid) return;
+    const todayStr = getTodayString();
+    const nowIso = new Date().toISOString();
+    const { archivedTasks, spawnedTasks } = rolloverExpiredRecurringTasks(
+      snapshotRef.current.tasks,
+      todayStr,
+      nowIso,
+      currentUser.uid
+    );
+    if (archivedTasks.length === 0 && spawnedTasks.length === 0) return;
+
+    const archivedById = new Map(archivedTasks.map((t) => [t.id, t]));
+    setSnapshot((prev) => {
+      const existingIds = new Set(prev.tasks.map((t) => t.id));
+      const nextTasks = prev.tasks.map((t) => archivedById.get(t.id) ?? t);
+      for (const spawned of spawnedTasks) {
+        if (!existingIds.has(spawned.id)) {
+          nextTasks.push(spawned);
+        }
+      }
+      return { ...prev, tasks: nextTasks };
+    });
+
+    for (const archived of archivedTasks) {
+      void patchDoc('tasks', archived.id, {
+        archived: true,
+        recurrenceSeriesId: archived.recurrenceSeriesId ?? archived.id,
+        updatedAt: archived.updatedAt,
+      });
+    }
+    for (const spawned of spawnedTasks) {
+      void syncDoc('tasks', spawned.id, spawned);
+    }
+  }, [tasksHydrated, currentUser.uid, snapshot.tasks, patchDoc, syncDoc]);
 
   const authWorkspace = useAuthWorkspaceActions({
     isLiveFirebase,

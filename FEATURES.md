@@ -50,7 +50,7 @@ A detailed look at everything included in **Bandwidth** across Android, Web/PWA,
 - **Native Android App (`android/`)**:
   - Edge-to-edge layout with proper system-bar and keyboard handling.
   - **Share In & Share Out**: Share links, text, or images from any Android app (or Web Share Target) directly into a **New Task** or **New Note**, and tap the **Share** button inside any Task or Note window to send its description, subtasks, or custom fields to any messaging or email app.
-  - **Home-Screen Widgets**: Resizable **Bandwidth Today** widget with a live **25%–100%** background opacity slider in Settings, plus a compact **Bandwidth Note** widget for pinning any individual note (displaying its name and a `+` shortcut for 1-tap editing).
+  - **Home-Screen Widgets**: Resizable **Bandwidth Today** widget with a **Main Widget Display List** selector (choose **Today** or any List — tapping the widget opens that view and `+` pre-selects that list) plus a live **25%–100%** background opacity slider in Settings, alongside a compact **Bandwidth Note** widget for pinning any individual note (displaying its name and a `+` shortcut for 1-tap editing).
   - **Quick-Add Notification Bar**: Optional high-priority pinned notification with `+ Task` and `+ Note` shortcuts.
   - **1-Tap In-App Updates**: Automatically detects new releases and installs updates directly from Settings.
 - **Windows Floating Desktop Widget (`desktop/`)**: Frameless, transparent Electron widget with adjustable opacity, always-on-top pin, System Tray menu, and global `Ctrl+Shift+Space` shortcut.

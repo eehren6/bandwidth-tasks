@@ -12,7 +12,6 @@ import {
   getCalendarEventBandwidth,
   getCompletedTaskBandwidth,
   getDailyCapacity,
-  isActionableTask,
 } from './bandwidth';
 import { parseLocalDate, toLocalDateString } from './dateUtils';
 
@@ -147,9 +146,15 @@ export function computeHistoryAnalytics(params: {
     }
   }
 
-  // Personal completed tasks only (strictly private to uid)
+  // Personal completed tasks only (strictly private to uid; preserve even if archived)
   const allCompletedTasks = tasks
-    .filter((t) => t.status === 'done' && t.assigneeId === uid && isActionableTask(t))
+    .filter(
+      (t) =>
+        t.status === 'done' &&
+        t.assigneeId === uid &&
+        t.assignmentStatus !== 'pending' &&
+        t.assignmentStatus !== 'declined'
+    )
     .sort((a, b) => (b.completedAt || b.updatedAt).localeCompare(a.completedAt || a.updatedAt));
 
   const tasksByDate = new Map<string, Task[]>();

@@ -41,6 +41,7 @@ export const AllTasksView: React.FC<AllTasksViewProps> = ({ onEditTask, onOpenNe
     const filtered = visibleTasks.filter((t) => {
       if (t.status !== 'todo' || t.isSomeday) return false;
       // Incoming pending & declined tasks are surfaced in PendingAssignmentsBanner above
+      if (t.archived) return false;
       if (t.assigneeId === currentUser.uid && !isActionableTask(t)) return false;
 
       if (filter === 'mine' && t.assigneeId !== currentUser.uid) return false;

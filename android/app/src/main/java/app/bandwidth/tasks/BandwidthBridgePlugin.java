@@ -116,6 +116,20 @@ public class BandwidthBridgePlugin extends Plugin {
                 call.getString("metricLabel", "Bandwidth")
             );
         }
+        if (call.hasOption("widgetTitle")) {
+            String titleVal = call.getString("widgetTitle", "");
+            editor.putString(
+                BandwidthWidgetProvider.KEY_WIDGET_TITLE,
+                titleVal != null ? titleVal : ""
+            );
+        }
+        if (call.hasOption("widgetListId")) {
+            String listIdVal = call.getString("widgetListId", "");
+            editor.putString(
+                BandwidthWidgetProvider.KEY_WIDGET_LIST_ID,
+                listIdVal != null ? listIdVal : ""
+            );
+        }
         if (call.hasOption("usedPercent")) {
             editor.putInt(
                 BandwidthWidgetProvider.KEY_USED_PERCENT,

@@ -90,10 +90,10 @@ export function calculateDefaultBandwidth(
 }
 
 /**
- * Returns true when a task is active/actionable (excludes incoming pending or declined assignments).
+ * Returns true when a task is active/actionable (excludes archived tasks and incoming pending or declined assignments).
  */
-export function isActionableTask(task: Pick<Task, 'assignmentStatus'>): boolean {
-  return task.assignmentStatus !== 'pending' && task.assignmentStatus !== 'declined';
+export function isActionableTask(task: Pick<Task, 'assignmentStatus' | 'archived'>): boolean {
+  return !task.archived && task.assignmentStatus !== 'pending' && task.assignmentStatus !== 'declined';
 }
 
 /**

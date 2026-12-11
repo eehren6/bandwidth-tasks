@@ -1372,6 +1372,49 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <div>
+                <div style={{ fontWeight: 600, fontSize: 13.5 }}>Main Widget Display List</div>
+                <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+                  Choose whether your home-screen widget shows Today or a specific List (tapping the widget opens that view)
+                </div>
+              </div>
+              <select
+                aria-label="Main Widget Display List"
+                className="m3-select"
+                style={{ width: 'auto', minWidth: 180 }}
+                value={currentUser.dashboard.widgetListId || ''}
+                onChange={(e) => {
+                  const nextId = e.target.value || null;
+                  updateDashboardSettings({ widgetListId: nextId });
+                  const chosen = nextId ? visibleLists.find((l) => l.id === nextId) : null;
+                  pushToast(
+                    chosen
+                      ? `Main widget set to "${chosen.name}"`
+                      : 'Main widget set to Today'
+                  );
+                }}
+              >
+                <option value="">Today (Default)</option>
+                {visibleLists.map((list) => (
+                  <option key={list.id} value={list.id}>
+                    {list.name}
+                    {list.isPrivate ? ' (Private)' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 6,
+              paddingTop: 6,
+              borderTop: '1px solid var(--md-outline-variant)',
+            }}
+          >
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
               <span>Widget Background Opacity</span>
               <strong>{widgetAlpha}%</strong>

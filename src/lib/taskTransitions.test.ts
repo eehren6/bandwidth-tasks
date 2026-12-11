@@ -8,6 +8,7 @@ import {
   buildDeclinedTaskPatch,
   completeOrReopenTask,
   isSameRecurrenceSeries,
+  rolloverExpiredRecurringTasks,
 } from './taskTransitions';
 
 function makeSampleTask(overrides: Partial<Task> = {}): Task {
@@ -512,5 +513,93 @@ describe('taskTransitions', () => {
     );
     expect(promoted.updated.isSomeday).toBe(false);
     expect(promoted.updated.scheduledDate).toBe('2026-12-04');
+  });
+});
+
+describe('rolloverExpiredRecurringTasks (auto-archive on recurrence date)', () => {
+  it('archives a missed daily task once its next recurrence date arrives and spawns today', () => {
+    const yesterdayDaily = makeSampleTask({
+      id: 'task-daily-1',
+      ownerId: 'user-alex',
+      assigneeId: 'user-alex',
+      assignmentStatus: 'accepted',
+      scheduledDate: '2026-12-10',
+      recurrence: { mode: 'fixed', interval: 1, unit: 'days' },
+    });
+    const res = rolloverExpiredRecurringTasks(
+      [yesterdayDaily],
+      '2026-12-11',
+      '2026-12-11T08:00:00.000Z',
+      'user-alex'
+    );
+    expect(res.archivedTasks).toHaveLength(1);
+    expect(res.archivedTasks[0].archived).toBe(true);
+    expect(res.archivedTasks[0].scheduledDate).toBe('2026-12-10');
+    expect(res.spawnedTasks).toHaveLength(1);
+    expect(res.spawnedTasks[0].id).toBe('task-task-daily-1_2026-12-11');
+    expect(res.spawnedTasks[0].scheduledDate).toBe('2026-12-11');
+    expect(res.spawnedTasks[0].archived).toBe(false);
+  });
+
+  it('keeps a missed weekly task visible in Overdue until its next recurrence date arrives', () => {
+    const mondayWeekly = makeSampleTask({
+      id: 'task-weekly-1',
+      ownerId: 'user-alex',
+      assigneeId: 'user-alex',
+      assignmentStatus: 'accepted',
+      scheduledDate: '2026-12-07',
+      recurrence: { mode: 'fixed', interval: 1, unit: 'weeks' },
+    });
+    // Wednesday: next recurrence is 2026-12-14 -> NOT archived yet
+    const midWeek = rolloverExpiredRecurringTasks(
+      [mondayWeekly],
+      '2026-12-09',
+      '2026-12-09T08:00:00.000Z',
+      'user-alex'
+    );
+    expect(midWeek.archivedTasks).toHaveLength(0);
+    expect(midWeek.spawnedTasks).toHaveLength(0);
+
+    // Next Monday (2026-12-14): archives 2026-12-07 and spawns 2026-12-14
+    const nextMon = rolloverExpiredRecurringTasks(
+      [mondayWeekly],
+      '2026-12-14',
+      '2026-12-14T08:00:00.000Z',
+      'user-alex'
+    );
+    expect(nextMon.archivedTasks).toHaveLength(1);
+    expect(nextMon.spawnedTasks).toHaveLength(1);
+    expect(nextMon.spawnedTasks[0].scheduledDate).toBe('2026-12-14');
+  });
+
+  it('skips intermediate missed cycles and avoids duplicating an existing current occurrence', () => {
+    const oldDaily = makeSampleTask({
+      id: 'task-daily-old',
+      recurrenceSeriesId: 'series-1',
+      ownerId: 'user-alex',
+      assigneeId: 'user-alex',
+      assignmentStatus: 'accepted',
+      scheduledDate: '2026-12-07',
+      recurrence: { mode: 'fixed', interval: 1, unit: 'days' },
+    });
+    const res = rolloverExpiredRecurringTasks(
+      [oldDaily],
+      '2026-12-11',
+      '2026-12-11T08:00:00.000Z',
+      'user-alex'
+    );
+    expect(res.archivedTasks).toHaveLength(1);
+    expect(res.spawnedTasks).toHaveLength(1);
+    expect(res.spawnedTasks[0].scheduledDate).toBe('2026-12-11');
+
+    // Re-running with today's occurrence already present only archives oldDaily without duplicating
+    const rerun = rolloverExpiredRecurringTasks(
+      [oldDaily, res.spawnedTasks[0]],
+      '2026-12-11',
+      '2026-12-11T09:00:00.000Z',
+      'user-alex'
+    );
+    expect(rerun.archivedTasks).toHaveLength(1);
+    expect(rerun.spawnedTasks).toHaveLength(0);
   });
 });

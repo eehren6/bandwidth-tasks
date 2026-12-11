@@ -48,6 +48,7 @@ export function normalizeTask(raw: Partial<Task> & { id?: string }, fallbackId =
     gmailSource: raw.gmailSource ?? null,
     completedAt: raw.completedAt ?? null,
     clearedFromTodayAt: raw.clearedFromTodayAt ?? null,
+    archived: Boolean(raw.archived),
     createdAt: raw.createdAt || new Date(0).toISOString(),
     updatedAt: raw.updatedAt || new Date(0).toISOString(),
   };
@@ -103,6 +104,10 @@ export function normalizeUserProfile(
       todayTaskOrder: Array.isArray(raw.dashboard?.todayTaskOrder)
         ? raw.dashboard!.todayTaskOrder.filter((id): id is string => typeof id === 'string')
         : [],
+      widgetListId:
+        typeof raw.dashboard?.widgetListId === 'string' && raw.dashboard.widgetListId.trim()
+          ? raw.dashboard.widgetListId.trim()
+          : null,
       ...(raw.dashboard || {}),
     },
     bandwidth: {

@@ -485,3 +485,103 @@ export function applyRecurringTaskDelete(
     createdTasks: [],
   };
 }
+
+/**
+ * Auto-archives missed past fixed-schedule recurring tasks once their next recurrence
+ * date has arrived (`nextDate <= todayStr`), keeping their original `scheduledDate` intact
+ * for past-day Bandwidth/History while spawning the current cycle's occurrence idempotently.
+ */
+export function rolloverExpiredRecurringTasks(
+  allTasks: Task[],
+  todayStr: string,
+  nowIso: string,
+  currentUserUid: string
+): {
+  archivedTasks: Task[];
+  spawnedTasks: Task[];
+} {
+  const archivedTasks: Task[] = [];
+  const spawnedTasks: Task[] = [];
+  const existingIds = new Set(allTasks.map((t) => t.id));
+
+  for (const task of allTasks) {
+    if (task.status !== 'todo' || task.archived || task.isSomeday) continue;
+    if (task.assignmentStatus === 'pending' || task.assignmentStatus === 'declined') continue;
+    if (!task.recurrence || task.recurrence.mode !== 'fixed') continue;
+    if (!task.scheduledDate || task.scheduledDate >= todayStr) continue;
+
+    // Only auto-archive tasks the current user owns or is assigned to (avoids cross-user write storms)
+    if (task.assigneeId !== currentUserUid && task.ownerId !== currentUserUid) continue;
+
+    const anchoredRule = withAnchorDay(task.recurrence, task.scheduledDate);
+    const firstNext = getNextOccurrenceDate(task.scheduledDate, todayStr, anchoredRule);
+    if (!firstNext || firstNext > todayStr) {
+      // Next recurrence date has not arrived yet — keep visible in Overdue until it recurs
+      continue;
+    }
+
+    const seriesId = task.recurrenceSeriesId || task.id;
+    archivedTasks.push({
+      ...task,
+      archived: true,
+      recurrenceSeriesId: seriesId,
+      updatedAt: nowIso,
+    });
+
+    // Advance through any intermediate missed cycles so we land on the latest occurrence <= todayStr
+    let targetDate = firstNext;
+    for (let step = 0; step < 400; step++) {
+      const following = getNextOccurrenceDate(targetDate, todayStr, anchoredRule);
+      if (!following || following <= targetDate || following > todayStr) break;
+      targetDate = following;
+    }
+
+    const nextId = buildRecurringOccurrenceId(seriesId, targetDate);
+    const alreadyHasCurrentOrFuture = allTasks.some(
+      (other) =>
+        other.id !== task.id &&
+        !other.archived &&
+        isSameRecurrenceSeries(other, task) &&
+        typeof other.scheduledDate === 'string' &&
+        other.scheduledDate >= targetDate
+    );
+
+    if (!existingIds.has(nextId) && !alreadyHasCurrentOrFuture) {
+      existingIds.add(nextId);
+      const isCrossMember = task.assigneeId !== currentUserUid;
+      spawnedTasks.push({
+        ...task,
+        id: nextId,
+        ownerId: currentUserUid,
+        status: 'todo',
+        archived: false,
+        scheduledDate: targetDate,
+        actualBandwidthPct: null,
+        completedAt: null,
+        clearedFromTodayAt: null,
+        googleCalendarEventId: null,
+        googleCalendarSyncedAt: null,
+        recurrence: anchoredRule,
+        recurrenceSeriesId: seriesId,
+        subtasks: task.subtasks.map((s) => ({ ...s, done: false })),
+        reminders: shiftRemindersForNextOccurrence(task.reminders, task.scheduledDate, targetDate),
+        ...(isCrossMember
+          ? {
+              assignmentStatus: 'pending' as const,
+              assignedByUid: currentUserUid,
+              declinedByUid: null,
+              declineReason: null,
+            }
+          : {
+              assignmentStatus: 'accepted' as const,
+              declinedByUid: null,
+              declineReason: null,
+            }),
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+    }
+  }
+
+  return { archivedTasks, spawnedTasks };
+}

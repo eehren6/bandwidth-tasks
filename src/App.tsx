@@ -118,6 +118,7 @@ const WorkspaceApp: React.FC = () => {
   const [quickEditNote, setQuickEditNote] = useState<Note | null>(null);
   const [quickCreateNoteOpen, setQuickCreateNoteOpen] = useState(false);
   const [pendingOpenNoteId, setPendingOpenNoteId] = useState<string | null>(null);
+  const [pendingOpenListId, setPendingOpenListId] = useState<string | null>(null);
   const [notePrefill, setNotePrefill] = useState<{
     sessionKey: number;
     title?: string;
@@ -182,6 +183,26 @@ const WorkspaceApp: React.FC = () => {
           existingTask: null,
           prefill: { scheduledDate: getTodayString() },
         }));
+      } else if (action.startsWith('new_task_list:')) {
+        const targetListId = action.slice('new_task_list:'.length).trim();
+        setEditor((prev) => ({
+          open: true,
+          sessionKey: (prev.sessionKey || 0) + 1,
+          existingTask: null,
+          prefill: {
+            scheduledDate: getTodayString(),
+            ...(targetListId ? { listId: targetListId } : {}),
+          },
+        }));
+      } else if (action === 'open_today') {
+        setActiveView({ type: 'today' });
+      } else if (action.startsWith('open_list:')) {
+        const targetListId = action.slice('open_list:'.length).trim();
+        if (targetListId) {
+          setPendingOpenListId(targetListId);
+        } else {
+          setActiveView({ type: 'today' });
+        }
       } else if (action === 'new_note') {
         setActiveView({ type: 'notes' });
         setQuickCreateNoteOpen(true);
@@ -256,19 +277,49 @@ const WorkspaceApp: React.FC = () => {
     }
   }, [pendingOpenNoteId, visibleNotes, authLoading, needsLogin, tasksHydrated]);
 
-  // Keep native Android home-screen widgets in sync with Today's tasks, Bandwidth & Notes
+  // Open a specific list when launched from the Android main widget configured for a list
+  useEffect(() => {
+    if (!pendingOpenListId || authLoading || needsLogin || !tasksHydrated) return;
+    const found = visibleLists.find((l) => l.id === pendingOpenListId);
+    if (found) {
+      setActiveView({ type: 'list', listId: found.id });
+    } else {
+      setActiveView({ type: 'today' });
+    }
+    setPendingOpenListId(null);
+  }, [pendingOpenListId, visibleLists, authLoading, needsLogin, tasksHydrated]);
+
+  // Keep native Android home-screen widgets in sync with Today's tasks (or chosen list), Bandwidth & Notes
   useEffect(() => {
     if (!isNativeAndroid() || authLoading || needsLogin) return;
     const today = getTodayString();
-    const myTodayTasks = visibleTasks
-      .filter(
-        (t) =>
-          t.assigneeId === currentUser.uid &&
-          t.scheduledDate === today &&
-          t.assignmentStatus !== 'pending' &&
-          t.assignmentStatus !== 'declined'
-      )
-      .sort((a, b) => (a.status === b.status ? 0 : a.status === 'todo' ? -1 : 1));
+    const configuredWidgetListId = currentUser.dashboard.widgetListId || null;
+    const widgetList = configuredWidgetListId
+      ? visibleLists.find((l) => l.id === configuredWidgetListId) || null
+      : null;
+
+    const widgetTasks = widgetList
+      ? visibleTasks
+          .filter(
+            (t) =>
+              t.listId === widgetList.id &&
+              t.status === 'todo' &&
+              !t.archived &&
+              !t.isSomeday &&
+              t.assignmentStatus !== 'pending' &&
+              t.assignmentStatus !== 'declined'
+          )
+          .sort((a, b) => (a.scheduledDate || '9999-99-99').localeCompare(b.scheduledDate || '9999-99-99'))
+      : visibleTasks
+          .filter(
+            (t) =>
+              t.assigneeId === currentUser.uid &&
+              t.scheduledDate === today &&
+              !t.archived &&
+              t.assignmentStatus !== 'pending' &&
+              t.assignmentStatus !== 'declined'
+          )
+          .sort((a, b) => (a.status === b.status ? 0 : a.status === 'todo' ? -1 : 1));
 
     const myOverride = dailyOverrides.find((o) => o.uid === currentUser.uid && o.date === today);
     const summary = computeDailyBandwidthSummary({
@@ -297,12 +348,15 @@ const WorkspaceApp: React.FC = () => {
         color: n.color ?? null,
       }));
 
+    const metricLabel = currentUser.bandwidth.metricName || 'Bandwidth';
     syncAndroidWidget({
-      metricLabel: currentUser.bandwidth.metricName || 'Bandwidth',
+      metricLabel,
+      widgetTitle: widgetList ? `${widgetList.name} · ${metricLabel}` : `Today · ${metricLabel}`,
+      widgetListId: widgetList ? widgetList.id : '',
       usedPercent: summary.totalExpectedPct,
       capacityPercent: summary.capacityPct,
       darkMode: isDark,
-      tasks: myTodayTasks.slice(0, 5).map((t) => ({
+      tasks: widgetTasks.slice(0, 5).map((t) => ({
         title: t.title,
         bandwidth: getEffectiveTaskBandwidth(t, currentUser.bandwidth),
         completed: t.status === 'done',
@@ -339,7 +393,7 @@ const WorkspaceApp: React.FC = () => {
       body: briefing.headlineBody,
       requestPermission: shouldRequestPermission,
     });
-  }, [visibleTasks, visibleNotes, calendarEvents, dailyOverrides, currentUser, authLoading, needsLogin]);
+  }, [visibleTasks, visibleLists, visibleNotes, calendarEvents, dailyOverrides, currentUser, authLoading, needsLogin]);
 
   // N9: One-time silent migration for existing web push users to the dedicated FCM SW scope
   useEffect(() => {

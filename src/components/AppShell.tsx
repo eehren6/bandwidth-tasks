@@ -191,7 +191,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         <nav style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: 1 }}>
           {visibleLists.map((list) => {
             const count = visibleTasks.filter(
-              (t) => t.listId === list.id && t.status === 'todo'
+              (t) => t.listId === list.id && t.status === 'todo' && !t.archived && !t.isSomeday
             ).length;
             const isActive = activeView.type === 'list' && activeView.listId === list.id;
             return (
