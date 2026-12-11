@@ -1,10 +1,11 @@
 import React from 'react';
-import { useAppStore } from '../data/store';
+import { useAppActions, useAppState } from '../data/store';
 import { openExternalUrl } from '../lib/androidBridge';
 import { Icon } from './Icon';
 
 export const LoginScreen: React.FC = () => {
-  const { signInWithGoogle, enterPreviewMode, authLoading } = useAppStore();
+  const { authLoading } = useAppState();
+  const { signInWithGoogle, enterPreviewMode } = useAppActions();
 
   return (
     <div

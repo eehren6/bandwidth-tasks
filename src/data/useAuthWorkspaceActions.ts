@@ -259,6 +259,35 @@ export function useAuthWorkspaceActions({
     [isLiveFirebase, firebaseUser, pushToast]
   );
 
+  const rotateInviteCode = useCallback(async (): Promise<string | null> => {
+    if (!isLiveFirebase || !firebaseUser) {
+      pushToast('Preview mode is active — invite code rotation is available when signed in.');
+      return null;
+    }
+    const functions = getFirebaseFunctions();
+    if (!functions) {
+      pushToast('Workspace service unavailable — please check your connection');
+      return null;
+    }
+    try {
+      const rotateFn = httpsCallable<Record<string, never>, { ok: boolean; inviteCode: string }>(
+        functions,
+        'rotateWorkspaceInviteCode'
+      );
+      const res = await rotateFn({});
+      const nextCode = res.data?.inviteCode || null;
+      if (nextCode) {
+        pushToast(`Invite code rotated to ${nextCode} — previous code expired`);
+      }
+      return nextCode;
+    } catch (err) {
+      captureAppError(err, { area: 'rotate_invite_code' });
+      const msg = err instanceof Error ? err.message : 'Could not rotate invite code right now';
+      pushToast(msg);
+      return null;
+    }
+  }, [isLiveFirebase, firebaseUser, pushToast]);
+
   const resetDemoData = useCallback(() => {
     const fresh = createSeedData();
     setSnapshot(fresh);
@@ -274,6 +303,7 @@ export function useAuthWorkspaceActions({
     signOutGoogle,
     deleteMyAccount,
     joinHouseholdByCode,
+    rotateInviteCode,
     resetDemoData,
   };
 }

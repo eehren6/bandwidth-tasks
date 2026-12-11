@@ -179,12 +179,14 @@ export function completeOrReopenTask(
   }
 
   const seriesId = target.recurrenceSeriesId || (target.recurrence ? target.id : null);
+  const completerUid = currentUserUid || target.ownerId;
+  const shouldAcceptOnComplete = Boolean(target.assigneeId && completerUid === target.assigneeId);
 
   const completedTask: Task = {
     ...target,
     ...(seriesId ? { recurrenceSeriesId: seriesId } : {}),
     status: 'done',
-    assignmentStatus: 'accepted',
+    ...(shouldAcceptOnComplete ? { assignmentStatus: 'accepted' as const } : {}),
     completedAt: nowIso,
     updatedAt: nowIso,
   };

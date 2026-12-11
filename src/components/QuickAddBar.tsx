@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useAppStore } from '../data/store';
+import { useAppActions, useAppState } from '../data/store';
 import { calculateDefaultBandwidth, COMPLEXITY_META } from '../lib/bandwidth';
 import { PRIORITY_META, PRIORITY_ORDER } from '../lib/taskSorting';
 import { ComplexityLevel, TaskPriority } from '../types/models';
@@ -39,7 +39,8 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
   placeholder,
   onOpenFullEditor,
 }) => {
-  const { currentUser, allMembers, tags, createTask } = useAppStore();
+  const { currentUser, allMembers, tags } = useAppState();
+  const { createTask } = useAppActions();
   const liveToday = useTodayDate();
   const resolvedDefaultDate = defaultDate === undefined ? liveToday : defaultDate;
   const [rawText, setRawText] = useState('');

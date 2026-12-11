@@ -202,6 +202,34 @@ describe('taskTransitions', () => {
     expect(res.nextRecurringTask?.recurrenceSeriesId).toBe('task-legacy');
   });
 
+  it('N12: preserves assignmentStatus when a non-assignee (e.g. owner) completes a pending or declined task', () => {
+    const pendingTask = makeSampleTask({
+      id: 'task-pending',
+      ownerId: 'user-eli',
+      assigneeId: 'user-michal',
+      assignmentStatus: 'pending',
+    });
+    const resByOwner = completeOrReopenTask(
+      pendingTask,
+      '2026-11-30',
+      '2026-11-30T14:00:00.000Z',
+      () => 'unused',
+      'user-eli'
+    );
+    expect(resByOwner.completedTask?.status).toBe('done');
+    expect(resByOwner.completedTask?.assignmentStatus).toBe('pending');
+
+    const resByAssignee = completeOrReopenTask(
+      pendingTask,
+      '2026-11-30',
+      '2026-11-30T14:00:00.000Z',
+      () => 'unused',
+      'user-michal'
+    );
+    expect(resByAssignee.completedTask?.status).toBe('done');
+    expect(resByAssignee.completedTask?.assignmentStatus).toBe('accepted');
+  });
+
   it('edits only this recurring occurrence and spawns next repeat from original template', () => {
     const dailyRule = { mode: 'fixed' as const, interval: 1, unit: 'days' as const };
     const pastDone = makeSampleTask({

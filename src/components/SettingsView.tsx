@@ -19,7 +19,6 @@ import {
   isNativeAndroid,
   openExternalUrl,
   setAndroidQuickAddNotification,
-  syncAndroidMorningBriefing,
   syncAndroidWidget,
 } from '../lib/androidBridge';
 import {
@@ -146,6 +145,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
     signOutGoogle,
     deleteMyAccount,
     joinHouseholdByCode,
+    rotateInviteCode,
     calendarConnected,
     calendarSyncing,
     lastCalendarSyncAt,
@@ -160,6 +160,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
   } = useAppStore();
 
   const [joinCode, setJoinCode] = useState('');
+  const [rotatingCode, setRotatingCode] = useState(false);
   const [newMemberName, setNewMemberName] = useState('');
   const [newMemberEmail, setNewMemberEmail] = useState('');
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -839,19 +840,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
                   type="button"
                   className={`chip ${active ? 'selected' : ''}`}
                   onClick={() => {
+                    const prevMode = currentUser.morningBriefing?.mode ?? 'in_app_banner';
+                    if (
+                      isNativeAndroid() &&
+                      prevMode === 'off' &&
+                      (modeVal === 'in_app_banner' || modeVal === 'both')
+                    ) {
+                      try {
+                        localStorage.removeItem(`bw_briefing_perm_asked_${currentUser.uid}`);
+                      } catch {
+                        // Ignore storage errors
+                      }
+                    }
                     updateMorningBriefingSettings({
                       mode: modeVal,
                       timezone: getLocalTimezone(),
                     });
-                    if (isNativeAndroid() && (modeVal === 'in_app_banner' || modeVal === 'both')) {
-                      void syncAndroidMorningBriefing({
-                        enabled: true,
-                        time: currentUser.morningBriefing?.time || '09:00',
-                        title: 'Good morning!',
-                        body: 'Tap to view your daily briefing.',
-                        requestPermission: true,
-                      });
-                    }
                   }}
                 >
                   <Icon name={icon} size={15} />
@@ -1035,11 +1039,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
             </div>
           </div>
 
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <button type="button" className="btn btn-tonal btn-sm" onClick={copyInviteCode}>
               <Icon name="content_copy" size={15} />
               Invite: {household.inviteCode}
             </button>
+            {mode === 'firebase' && (
+              <button
+                type="button"
+                className="btn btn-outlined btn-sm"
+                disabled={rotatingCode}
+                title="Generate a fresh 10-character invite code and expire the previous code"
+                onClick={async () => {
+                  setRotatingCode(true);
+                  await rotateInviteCode();
+                  setRotatingCode(false);
+                }}
+              >
+                <Icon name="refresh" size={15} />
+                {rotatingCode ? 'Rotating…' : 'Rotate Code'}
+              </button>
+            )}
             {mode === 'firebase' ? (
               <button type="button" className="btn btn-outlined btn-sm" onClick={signOutGoogle}>
                 Sign Out

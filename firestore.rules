@@ -16,6 +16,22 @@ service cloud.firestore {
         uid in get(/databases/$(database)/documents/households/$(householdId)).data.memberUids;
     }
 
+    function isValidAssignmentStatusTransition(existingData, nextData) {
+      return nextData.get('assignmentStatus', null) == existingData.get('assignmentStatus', null) ||
+        (
+          nextData.get('assignmentStatus', null) == 'accepted' &&
+          request.auth.uid == nextData.get('assigneeId', null)
+        ) ||
+        (
+          nextData.get('assignmentStatus', null) == 'declined' &&
+          request.auth.uid == existingData.get('assigneeId', null)
+        ) ||
+        (
+          nextData.get('assignmentStatus', null) == 'pending' &&
+          nextData.get('assigneeId', null) != existingData.get('assigneeId', null)
+        );
+    }
+
     // Invite codes: create-only by workspace members; joins go exclusively through joinWorkspaceByCode callable
     match /invites/{inviteCode} {
       allow get: if isSignedIn() && isWorkspaceMember(resource.data.householdId);
@@ -51,7 +67,7 @@ service cloud.firestore {
         request.auth.uid in resource.data.memberUids;
     }
 
-    // User profile: readable by self or workspace members, writable only by self with immutable uid
+    // User profile: readable by self or workspace members, writable only by self with immutable uid & householdId; delete is server-only
     match /users/{uid} {
       allow read: if isSignedIn() && (
         request.auth.uid == uid ||
@@ -59,12 +75,18 @@ service cloud.firestore {
       );
       allow create: if isSignedIn() &&
         request.auth.uid == uid &&
-        request.resource.data.uid == uid;
+        request.resource.data.uid == uid && (
+          request.resource.data.get('householdId', null) == null ||
+          (
+            request.resource.data.householdId is string &&
+            isWorkspaceMember(request.resource.data.householdId)
+          )
+        );
       allow update: if isSignedIn() &&
         request.auth.uid == uid &&
         request.resource.data.uid == uid &&
         request.resource.data.get('householdId', null) == resource.data.get('householdId', null);
-      allow delete: if isSignedIn() && request.auth.uid == uid;
+      allow delete: if false;
     }
 
     // Custom Lists: statically provable for (householdId + isPrivate == false) and (ownerId == uid)
@@ -97,13 +119,14 @@ service cloud.firestore {
         request.resource.data.householdId == resource.data.householdId;
     }
 
-    // Tasks: statically provable for shared queries (householdId + isPrivate == false) and owned/assigned queries
+    // Tasks: statically provable for workspace-scoped shared, owned, and assigned queries; departed members lose access
     match /tasks/{taskId} {
-      allow read: if isSignedIn() && (
-        resource.data.ownerId == request.auth.uid ||
-        resource.data.assigneeId == request.auth.uid ||
-        (isWorkspaceMember(resource.data.householdId) && resource.data.isPrivate == false)
-      );
+      allow read: if isSignedIn() &&
+        isWorkspaceMember(resource.data.householdId) && (
+          resource.data.ownerId == request.auth.uid ||
+          resource.data.assigneeId == request.auth.uid ||
+          resource.data.isPrivate == false
+        );
       allow create: if isSignedIn() &&
         isWorkspaceMember(request.resource.data.householdId) &&
         request.resource.data.ownerId == request.auth.uid &&
@@ -118,14 +141,11 @@ service cloud.firestore {
           )
         );
       allow update: if isSignedIn() &&
+        isWorkspaceMember(resource.data.householdId) &&
         request.resource.data.householdId == resource.data.householdId &&
         request.resource.data.ownerId == resource.data.ownerId &&
         request.resource.data.get('googleCalendarEventId', null) == resource.data.get('googleCalendarEventId', null) &&
-        (
-          request.resource.data.get('assignmentStatus', null) != 'accepted' ||
-          resource.data.get('assignmentStatus', null) == 'accepted' ||
-          request.auth.uid == request.resource.data.get('assigneeId', null)
-        ) &&
+        isValidAssignmentStatusTransition(resource.data, request.resource.data) &&
         (
           request.resource.data.get('assigneeId', null) == resource.data.get('assigneeId', null) ||
           request.resource.data.get('assigneeId', null) == null ||
@@ -133,13 +153,14 @@ service cloud.firestore {
         ) && (
           resource.data.ownerId == request.auth.uid ||
           resource.data.assigneeId == request.auth.uid ||
-          (isWorkspaceMember(resource.data.householdId) && resource.data.isPrivate == false)
+          resource.data.isPrivate == false
         );
-      allow delete: if isSignedIn() && (
-        resource.data.ownerId == request.auth.uid ||
-        resource.data.assigneeId == request.auth.uid ||
-        (isWorkspaceMember(resource.data.householdId) && resource.data.isPrivate == false)
-      );
+      allow delete: if isSignedIn() &&
+        isWorkspaceMember(resource.data.householdId) && (
+          resource.data.ownerId == request.auth.uid ||
+          resource.data.assigneeId == request.auth.uid ||
+          resource.data.isPrivate == false
+        );
     }
 
     // Notes: shared across workspace unless marked Private (owner-only), immutable householdId & ownerId

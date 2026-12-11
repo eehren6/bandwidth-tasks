@@ -155,8 +155,8 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
   const [recMode, setRecMode] = useState<RecurrenceMode>(existingTask?.recurrence?.mode ?? 'fixed');
   const [recInterval, setRecInterval] = useState<number>(existingTask?.recurrence?.interval ?? 1);
   const [recUnit, setRecUnit] = useState<RecurrenceUnit>(existingTask?.recurrence?.unit ?? 'weeks');
-  const [recWeekdays, setRecWeekdays] = useState<number[]>(
-    existingTask?.recurrence?.weekdays ?? [1, 3, 5]
+  const [recWeekdays, setRecWeekdays] = useState<number[] | undefined>(
+    existingTask?.recurrence ? existingTask.recurrence.weekdays : [1, 3, 5]
   );
   const [recEndDate, setRecEndDate] = useState<string>(existingTask?.recurrence?.endDate ?? '');
 
@@ -207,13 +207,14 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
     : null;
 
   const toggleWeekday = (dayIdx: number) => {
-    setRecWeekdays((prev) =>
-      prev.includes(dayIdx)
-        ? prev.length > 1
-          ? prev.filter((d) => d !== dayIdx)
-          : prev
-        : [...prev, dayIdx].sort((a, b) => a - b)
-    );
+    setRecWeekdays((prev) => {
+      const current = prev ?? [];
+      return current.includes(dayIdx)
+        ? current.length > 1
+          ? current.filter((d) => d !== dayIdx)
+          : current
+        : [...current, dayIdx].sort((a, b) => a - b);
+    });
   };
 
   const addSubtask = () => {
@@ -1076,7 +1077,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
                 {recMode === 'fixed' && recUnit === 'weeks' && (
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     {WEEKDAY_BUTTONS.map((day) => {
-                      const active = recWeekdays.includes(day.idx);
+                      const active = (recWeekdays ?? []).includes(day.idx);
                       return (
                         <button
                           key={day.idx}

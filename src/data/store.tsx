@@ -80,6 +80,7 @@ export interface AppActionsContextValue {
   signOutGoogle: () => Promise<void>;
   deleteMyAccount: () => Promise<{ ok: boolean; error?: string }>;
   joinHouseholdByCode: (code: string) => Promise<boolean>;
+  rotateInviteCode: () => Promise<string | null>;
   resetDemoData: () => void;
 
   // Task CRUD & assignment actions
@@ -345,6 +346,7 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   });
 
   const taskActions = useTaskActions({
+    isLiveFirebase,
     currentUserUid: currentUser.uid,
     currentUserDisplayName: currentUser.displayName,
     activeHouseholdId,
@@ -448,6 +450,7 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       signOutGoogle: authWorkspace.signOutGoogle,
       deleteMyAccount: authWorkspace.deleteMyAccount,
       joinHouseholdByCode: authWorkspace.joinHouseholdByCode,
+      rotateInviteCode: authWorkspace.rotateInviteCode,
       resetDemoData: authWorkspace.resetDemoData,
       createTask: taskActions.createTask,
       updateTask: taskActions.updateTask,
@@ -498,6 +501,7 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       authWorkspace.signOutGoogle,
       authWorkspace.deleteMyAccount,
       authWorkspace.joinHouseholdByCode,
+      authWorkspace.rotateInviteCode,
       authWorkspace.resetDemoData,
       taskActions.createTask,
       taskActions.updateTask,

@@ -9,11 +9,14 @@ import {
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
+  query,
   setDoc,
   updateDoc,
+  where,
 } from 'firebase/firestore';
 
 const PROJECT_ID = 'bandwidth-tasks-rules-test';
@@ -410,7 +413,7 @@ test('calendarSecrets, oauthStates, and joinRateLimits are completely inaccessib
   await assertFails(setDoc(doc(aliceDb, 'joinRateLimits', 'alice'), { attempts: [] }));
 });
 
-test('account deletion rules allow self user delete and solo household delete only', async () => {
+test('account deletion rules block client user delete and allow solo household delete only (N14)', async () => {
   await seedWorkspace();
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
@@ -431,7 +434,220 @@ test('account deletion rules allow self user delete and solo household delete on
   // Alice cannot delete Bob's user profile
   await assertFails(deleteDoc(doc(aliceDb, 'users', 'bob')));
 
-  // Solo household and own user profile can be deleted by self
+  // Solo household can still be deleted by self, but users/{uid} delete is server-only (N14)
   await assertSucceeds(deleteDoc(doc(eveDb, 'households', 'hh-solo')));
-  await assertSucceeds(deleteDoc(doc(eveDb, 'users', 'eve')));
+  await assertFails(deleteDoc(doc(eveDb, 'users', 'eve')));
+});
+
+test('users/{uid} create enforces own household membership or null householdId (N14)', async () => {
+  await seedWorkspace();
+  const charlieDb = testEnv.authenticatedContext('charlie').firestore();
+  const daveDb = testEnv.authenticatedContext('dave').firestore();
+
+  // Foreign householdId on create is denied
+  await assertFails(
+    setDoc(doc(charlieDb, 'users', 'charlie'), {
+      uid: 'charlie',
+      householdId: 'hh-1',
+      displayName: 'Charlie',
+    })
+  );
+
+  // Creating own profile with householdId: null succeeds
+  await assertSucceeds(
+    setDoc(doc(charlieDb, 'users', 'charlie'), {
+      uid: 'charlie',
+      householdId: null,
+      displayName: 'Charlie',
+    })
+  );
+
+  // Creating own household first, then profile referencing that household succeeds
+  await assertSucceeds(
+    setDoc(doc(daveDb, 'households', 'hh-dave'), {
+      id: 'hh-dave',
+      name: 'Dave Home',
+      inviteCode: 'DAVECODE123',
+      memberUids: ['dave'],
+      memberEmails: ['dave@example.com'],
+    })
+  );
+  await assertSucceeds(
+    setDoc(doc(daveDb, 'users', 'dave'), {
+      uid: 'dave',
+      householdId: 'hh-dave',
+      displayName: 'Dave',
+    })
+  );
+});
+
+test('tasks assignmentStatus transitions enforce N12 and N13 invariants', async () => {
+  await seedWorkspace();
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, 'tasks', 't-pending-bob'), {
+      householdId: 'hh-1',
+      ownerId: 'alice',
+      assigneeId: 'bob',
+      assignmentStatus: 'pending',
+      status: 'todo',
+      isPrivate: false,
+      title: 'Pending for Bob',
+    });
+    await setDoc(doc(db, 'tasks', 't-legacy'), {
+      householdId: 'hh-1',
+      ownerId: 'alice',
+      assigneeId: 'bob',
+      status: 'todo',
+      isPrivate: false,
+      title: 'Legacy task without assignmentStatus',
+    });
+    await setDoc(doc(db, 'tasks', 't-accepted-bob'), {
+      householdId: 'hh-1',
+      ownerId: 'alice',
+      assigneeId: 'bob',
+      assignmentStatus: 'accepted',
+      status: 'todo',
+      isPrivate: false,
+      title: 'Accepted by Bob',
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext('alice').firestore();
+  const bobDb = testEnv.authenticatedContext('bob').firestore();
+
+  // N12: Owner completing a pending task assigned to Bob without changing assignmentStatus succeeds
+  await assertSucceeds(
+    updateDoc(doc(aliceDb, 'tasks', 't-pending-bob'), { status: 'done' })
+  );
+
+  // N13: Non-assignee attempting deleteField() on assignmentStatus fails
+  await assertFails(
+    updateDoc(doc(aliceDb, 'tasks', 't-pending-bob'), { assignmentStatus: deleteField() })
+  );
+
+  // N13: Non-assignee editing title on a legacy task with missing assignmentStatus succeeds
+  await assertSucceeds(
+    updateDoc(doc(aliceDb, 'tasks', 't-legacy'), { title: 'Updated legacy title' })
+  );
+
+  // N13: Non-assignee trying to decline fails
+  await assertFails(
+    updateDoc(doc(aliceDb, 'tasks', 't-pending-bob'), {
+      assignmentStatus: 'declined',
+      assigneeId: 'alice',
+    })
+  );
+
+  // N13: Assignee declining a pending task (pending -> declined, returning assigneeId to owner) succeeds
+  await assertSucceeds(
+    updateDoc(doc(bobDb, 'tasks', 't-pending-bob'), {
+      assignmentStatus: 'declined',
+      assigneeId: 'alice',
+    })
+  );
+
+  // N13: Owner reassigning a declined task (declined -> pending with assigneeId change) succeeds
+  await assertSucceeds(
+    updateDoc(doc(aliceDb, 'tasks', 't-pending-bob'), {
+      assignmentStatus: 'pending',
+      assigneeId: 'bob',
+    })
+  );
+
+  // N13: Flipping accepted -> pending without changing assigneeId fails
+  await assertFails(
+    updateDoc(doc(aliceDb, 'tasks', 't-accepted-bob'), {
+      assignmentStatus: 'pending',
+    })
+  );
+});
+
+test('tasks queries require workspace membership and departed members lose all access (N3)', async () => {
+  await seedWorkspace();
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, 'tasks', 't-bob-assigned'), {
+      householdId: 'hh-1',
+      ownerId: 'alice',
+      assigneeId: 'bob',
+      assignmentStatus: 'accepted',
+      isPrivate: false,
+      title: 'Assigned to Bob',
+    });
+    await setDoc(doc(db, 'tasks', 't-bob-owned'), {
+      householdId: 'hh-1',
+      ownerId: 'bob',
+      assigneeId: 'bob',
+      isPrivate: true,
+      title: 'Owned by Bob',
+    });
+    await setDoc(doc(db, 'tasks', 't-alice-owned'), {
+      householdId: 'hh-1',
+      ownerId: 'alice',
+      assigneeId: 'alice',
+      isPrivate: true,
+      title: 'Owned by Alice',
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext('alice').firestore();
+  const bobDb = testEnv.authenticatedContext('bob').firestore();
+
+  // Active members can run workspace-scoped ownerId and assigneeId listener queries
+  await assertSucceeds(
+    getDocs(
+      query(
+        collection(bobDb, 'tasks'),
+        where('householdId', '==', 'hh-1'),
+        where('assigneeId', '==', 'bob')
+      )
+    )
+  );
+  await assertSucceeds(
+    getDocs(
+      query(
+        collection(aliceDb, 'tasks'),
+        where('householdId', '==', 'hh-1'),
+        where('ownerId', '==', 'alice')
+      )
+    )
+  );
+
+  // Bob departs hh-1 (removes himself from memberUids)
+  await assertSucceeds(
+    updateDoc(doc(bobDb, 'households', 'hh-1'), {
+      memberUids: ['alice'],
+      memberEmails: ['alice@example.com'],
+    })
+  );
+
+  // Departed member Bob is denied single-doc read/update/delete even when assigneeId or ownerId == 'bob'
+  await assertFails(getDoc(doc(bobDb, 'tasks', 't-bob-assigned')));
+  await assertFails(updateDoc(doc(bobDb, 'tasks', 't-bob-assigned'), { title: 'Stale edit' }));
+  await assertFails(deleteDoc(doc(bobDb, 'tasks', 't-bob-assigned')));
+
+  await assertFails(getDoc(doc(bobDb, 'tasks', 't-bob-owned')));
+  await assertFails(updateDoc(doc(bobDb, 'tasks', 't-bob-owned'), { title: 'Stale owned edit' }));
+  await assertFails(deleteDoc(doc(bobDb, 'tasks', 't-bob-owned')));
+
+  // Departed member Bob is also denied listener queries on tasks in hh-1
+  await assertFails(
+    getDocs(
+      query(
+        collection(bobDb, 'tasks'),
+        where('householdId', '==', 'hh-1'),
+        where('assigneeId', '==', 'bob')
+      )
+    )
+  );
+  await assertFails(
+    getDocs(
+      query(
+        collection(bobDb, 'tasks'),
+        where('householdId', '==', 'hh-1'),
+        where('ownerId', '==', 'bob')
+      )
+    )
+  );
 });

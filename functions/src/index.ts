@@ -1,3 +1,4 @@
+import * as crypto from 'node:crypto';
 import * as admin from 'firebase-admin';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { onRequest, onCall, HttpsError } from 'firebase-functions/v2/https';
@@ -36,6 +37,17 @@ async function commitInChunks(
  */
 const JOIN_RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
 const JOIN_RATE_LIMIT_MAX_ATTEMPTS = 10;
+const INVITE_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const MIN_SECURE_INVITE_CHARS = 10;
+
+function generateSecureInviteCode(): string {
+  const bytes = crypto.randomBytes(MIN_SECURE_INVITE_CHARS);
+  let code = '';
+  for (let i = 0; i < MIN_SECURE_INVITE_CHARS; i++) {
+    code += INVITE_CODE_ALPHABET[bytes[i] % INVITE_CODE_ALPHABET.length];
+  }
+  return `BW-${code}`;
+}
 
 export const joinWorkspaceByCode = onCall(async (request) => {
   if (!request.auth) {
@@ -50,6 +62,15 @@ export const joinWorkspaceByCode = onCall(async (request) => {
 
   if (!code) {
     throw new HttpsError('invalid-argument', 'Please provide an invite code.');
+  }
+
+  // N5: Retire legacy 4-character invite codes — require 10+ random characters (e.g. BW-XXXXXXXXXX)
+  const strippedCode = code.startsWith('BW-') ? code.slice(3) : code;
+  if (strippedCode.length < MIN_SECURE_INVITE_CHARS) {
+    throw new HttpsError(
+      'failed-precondition',
+      'This legacy short invite code has expired. Ask a workspace member to tap "Rotate Code" in Settings to generate a secure 10-character code.'
+    );
   }
 
   // Per-user rate limit to prevent invite-code brute forcing
@@ -345,6 +366,14 @@ export const bridgeApi = onRequest({ secrets: [BRIDGE_SECRET], cors: false }, as
     res.status(400).json({ error: 'User profile has no active workspace' });
     return;
   }
+  const hhSnap = await db.collection('households').doc(householdId).get();
+  const hhMembers = new Set<string>(
+    Array.isArray(hhSnap.data()?.memberUids) ? (hhSnap.data()!.memberUids as string[]) : []
+  );
+  if (!hhMembers.has(uid)) {
+    res.status(403).json({ error: 'User is not a member of their configured workspace' });
+    return;
+  }
   const nowIso = new Date().toISOString();
   const safePayload = payload && typeof payload === 'object' ? payload : {};
 
@@ -360,13 +389,20 @@ export const bridgeApi = onRequest({ secrets: [BRIDGE_SECRET], cors: false }, as
     }
 
     const taskId = `task-gmail-${Date.now().toString(36)}`;
+    const requestedAssigneeUid =
+      typeof safePayload.assigneeUid === 'string' && safePayload.assigneeUid.trim()
+        ? safePayload.assigneeUid.trim()
+        : uid;
+    const validAssigneeUid = hhMembers.has(requestedAssigneeUid) ? requestedAssigneeUid : uid;
     const newTask = {
       id: taskId,
       householdId,
       listId,
       isPrivate: Boolean(safePayload.isPrivate),
       ownerId: uid,
-      assigneeId: safePayload.assigneeUid || uid,
+      assigneeId: validAssigneeUid,
+      assignmentStatus: validAssigneeUid === uid ? 'accepted' : 'pending',
+      assignedByUid: validAssigneeUid === uid ? null : uid,
       title: String(safePayload.title || 'Gmail Follow-up').trim(),
       notes: String(safePayload.notes || ''),
       tagIds: Array.isArray(safePayload.tagIds) ? safePayload.tagIds : [],
@@ -802,6 +838,53 @@ export const deleteUserAccount = onCall(async (request) => {
   return { ok: true };
 });
 
+/**
+ * 7. Rotate Workspace Invite Code (N5)
+ * Generates a fresh 10-character code, updates households/{id}.inviteCode,
+ * writes /invites/{newCode}, and deletes /invites/{oldCode} atomically.
+ */
+export const rotateWorkspaceInviteCode = onCall(async (request) => {
+  if (!request.auth) {
+    throw new HttpsError('unauthenticated', 'You must be signed in to rotate your workspace invite code.');
+  }
+  const uid = request.auth.uid;
+  const userSnap = await db.collection('users').doc(uid).get();
+  const householdId = typeof userSnap.data()?.householdId === 'string' ? userSnap.data()!.householdId : '';
+  if (!householdId) {
+    throw new HttpsError('failed-precondition', 'No active workspace found for your account.');
+  }
+
+  const hhRef = db.collection('households').doc(householdId);
+  const newCode = generateSecureInviteCode();
+  const newInviteRef = db.collection('invites').doc(newCode);
+
+  await db.runTransaction(async (tx) => {
+    const hhSnap = await tx.get(hhRef);
+    if (!hhSnap.exists) {
+      throw new HttpsError('not-found', 'Workspace not found.');
+    }
+    const hhData = hhSnap.data() || {};
+    const memberUids: string[] = Array.isArray(hhData.memberUids) ? hhData.memberUids : [];
+    if (!memberUids.includes(uid)) {
+      throw new HttpsError('permission-denied', 'You are not a member of this workspace.');
+    }
+    const oldCode = typeof hhData.inviteCode === 'string' ? hhData.inviteCode.trim() : '';
+    const workspaceName = typeof hhData.name === 'string' && hhData.name ? hhData.name : 'Shared Workspace';
+
+    tx.update(hhRef, { inviteCode: newCode });
+    tx.set(newInviteRef, {
+      code: newCode,
+      householdId,
+      name: workspaceName,
+    });
+    if (oldCode && oldCode !== newCode) {
+      tx.delete(db.collection('invites').doc(oldCode));
+    }
+  });
+
+  return { ok: true, inviteCode: newCode };
+});
+
 export {
   startGoogleCalendarOAuth,
   googleCalendarOAuthCallback,
@@ -811,3 +894,5 @@ export {
   scheduledGoogleCalendarSync,
   onTaskWrittenCalendarSync,
 } from './calendarSync';
+
+export { onTaskWrittenRecurringSpawn } from './recurringTasks';

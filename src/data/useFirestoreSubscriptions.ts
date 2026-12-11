@@ -331,7 +331,7 @@ export function useFirestoreSubscriptions({
       );
       householdCleanups.push(
         onSnapshot(
-          query(collection(db, 'tasks'), where('ownerId', '==', firebaseUser.uid)),
+          query(collection(db, 'tasks'), where('householdId', '==', hhId), where('ownerId', '==', firebaseUser.uid)),
           (qs) => {
             ownedTasks.clear();
             qs.docs.forEach((d) => ownedTasks.set(d.id, normalizeTask(d.data() as Partial<Task>, d.id)));
@@ -347,7 +347,7 @@ export function useFirestoreSubscriptions({
       );
       householdCleanups.push(
         onSnapshot(
-          query(collection(db, 'tasks'), where('assigneeId', '==', firebaseUser.uid)),
+          query(collection(db, 'tasks'), where('householdId', '==', hhId), where('assigneeId', '==', firebaseUser.uid)),
           (qs) => {
             assignedTasks.clear();
             qs.docs.forEach((d) => assignedTasks.set(d.id, normalizeTask(d.data() as Partial<Task>, d.id)));

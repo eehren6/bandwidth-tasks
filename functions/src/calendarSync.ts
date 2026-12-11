@@ -130,7 +130,15 @@ export async function syncUserGoogleCalendar(
     throw new Error('User profile not found');
   }
   const user = userSnap.data() || {};
-  const householdId = String(user.householdId || `hh-${uid}`);
+  const rawHouseholdId = typeof user.householdId === 'string' ? user.householdId.trim() : '';
+  const hhSnap = rawHouseholdId ? await db.collection('households').doc(rawHouseholdId).get() : null;
+  const hhMembers: string[] = Array.isArray(hhSnap?.data()?.memberUids)
+    ? (hhSnap!.data()!.memberUids as string[])
+    : [];
+  if (!rawHouseholdId || !hhMembers.includes(uid)) {
+    throw new Error('User is not an active member of their configured workspace');
+  }
+  const householdId = rawHouseholdId;
   const timeZone = overrideTimezone?.trim() || getUserTimeZone(user);
   const defaultComplexity = user.bandwidth?.defaultCalendarComplexity || 'medium';
 
@@ -270,8 +278,12 @@ export async function syncUserGoogleCalendar(
     writeOps.push((batch) => batch.set(db.collection('calendarEvents').doc(docId), evData));
   }
 
-  // 2-way task sync for this user's scheduled tasks
-  const tasksSnap = await db.collection('tasks').where('assigneeId', '==', uid).get();
+  // 2-way task sync for this user's scheduled tasks inside their active workspace
+  const tasksSnap = await db
+    .collection('tasks')
+    .where('householdId', '==', householdId)
+    .where('assigneeId', '==', uid)
+    .get();
   let pushedCount = 0;
   let pulledCount = 0;
 
@@ -637,7 +649,13 @@ export const googleCalendarOAuthCallback = onRequest(
           : null;
         const expectedEmail = (authUser.email || '').trim().toLowerCase();
         const actualEmail = (userInfo?.email || '').trim().toLowerCase();
-        if (!expectedEmail || !actualEmail || userInfo?.verified_email === false || actualEmail !== expectedEmail) {
+        if (
+          !expectedEmail ||
+          !authUser.emailVerified ||
+          !actualEmail ||
+          userInfo?.verified_email !== true ||
+          actualEmail !== expectedEmail
+        ) {
           await fetch(
             `${GOOGLE_REVOKE_URL}?token=${encodeURIComponent(tokenData.refresh_token || tokenData.access_token)}`,
             { method: 'POST' }
@@ -1034,6 +1052,15 @@ export const pushTaskToGoogleCalendar = onCall(
     const task = { id: taskSnap.id, ...(taskSnap.data() as Omit<TaskDoc, 'id'>) };
     if (task.assigneeId !== uid) {
       throw new HttpsError('permission-denied', 'You can only push tasks assigned to you.');
+    }
+    const taskHhSnap = task.householdId
+      ? await db.collection('households').doc(task.householdId).get()
+      : null;
+    const taskHhMembers: string[] = Array.isArray(taskHhSnap?.data()?.memberUids)
+      ? (taskHhSnap!.data()!.memberUids as string[])
+      : [];
+    if (!task.householdId || !taskHhMembers.includes(uid)) {
+      throw new HttpsError('permission-denied', 'You are not a member of this task workspace.');
     }
     if (!task.scheduledDate) {
       throw new HttpsError('failed-precondition', 'Schedule a date on this task before adding it to Google Calendar.');

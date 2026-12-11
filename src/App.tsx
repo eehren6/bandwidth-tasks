@@ -14,7 +14,9 @@ import {
   buildMorningBriefing,
   shouldShowMorningBriefingToday,
 } from './lib/morningBriefing';
-import { showLocalBrowserNotification } from './lib/notifications';
+import { migrateLegacyPushSubscription, showLocalBrowserNotification } from './lib/notifications';
+import { arrayRemove, arrayUnion, doc, setDoc, updateDoc } from 'firebase/firestore';
+import { getFirebaseDb } from './lib/firebase';
 import { setMonitoringUser } from './lib/monitoring';
 import {
   AndroidSharePayload,
@@ -95,6 +97,7 @@ interface EditorState {
 
 const WorkspaceApp: React.FC = () => {
   const {
+    mode,
     visibleLists,
     visibleTasks,
     visibleNotes,
@@ -317,13 +320,68 @@ const WorkspaceApp: React.FC = () => {
       overrides: dailyOverrides,
       bandwidthSettings: currentUser.bandwidth,
     });
+    let shouldRequestPermission = false;
+    if (mbEnabled) {
+      const permKey = `bw_briefing_perm_asked_${currentUser.uid}`;
+      try {
+        if (!localStorage.getItem(permKey)) {
+          shouldRequestPermission = true;
+          localStorage.setItem(permKey, '1');
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    }
     void syncAndroidMorningBriefing({
       enabled: mbEnabled,
       time: mb?.time || '09:00',
       title: briefing.headlineTitle,
       body: briefing.headlineBody,
+      requestPermission: shouldRequestPermission,
     });
   }, [visibleTasks, visibleNotes, calendarEvents, dailyOverrides, currentUser, authLoading, needsLogin]);
+
+  // N9: One-time silent migration for existing web push users to the dedicated FCM SW scope
+  useEffect(() => {
+    if (authLoading || needsLogin || mode !== 'firebase' || isNativeAndroid()) return;
+    if (!currentUser.notificationsEnabled) return;
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+
+    const migrationKey = `bw_fcm_scope_v2_${currentUser.uid}`;
+    try {
+      if (localStorage.getItem(migrationKey)) return;
+    } catch {
+      return;
+    }
+
+    let cancelled = false;
+    void (async () => {
+      const { newToken, oldToken } = await migrateLegacyPushSubscription();
+      if (cancelled) return;
+      const db = getFirebaseDb();
+      if (db && newToken) {
+        await setDoc(
+          doc(db, 'users', currentUser.uid),
+          { fcmTokens: arrayUnion(newToken) },
+          { merge: true }
+        ).catch(() => undefined);
+        if (oldToken && oldToken !== newToken) {
+          await updateDoc(doc(db, 'users', currentUser.uid), {
+            fcmTokens: arrayRemove(oldToken),
+          }).catch(() => undefined);
+        }
+        try {
+          localStorage.setItem(migrationKey, '1');
+        } catch {
+          // Ignore storage errors
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authLoading, needsLogin, mode, currentUser.uid, currentUser.notificationsEnabled]);
 
   // Trigger in-app Morning Briefing once per day after configured local time
   useEffect(() => {

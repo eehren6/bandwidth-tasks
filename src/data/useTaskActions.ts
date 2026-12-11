@@ -20,6 +20,7 @@ import {
 } from './storeHelpers';
 
 export interface UseTaskActionsArgs {
+  isLiveFirebase: boolean;
   currentUserUid: string;
   currentUserDisplayName: string;
   activeHouseholdId: string;
@@ -35,6 +36,7 @@ export interface UseTaskActionsArgs {
 const SKIP_CALENDAR_META = new Set(['googleCalendarEventId', 'googleCalendarSyncedAt']);
 
 export function useTaskActions({
+  isLiveFirebase,
   currentUserUid,
   currentUserDisplayName,
   activeHouseholdId,
@@ -421,8 +423,9 @@ export function useTaskActions({
 
       if (reopenPatch) {
         updateTask(taskId, reopenPatch);
-        // If reopening a recurring task, remove the untouched spawned next occurrence if present
-        if (target.recurrence) {
+        // In live Firebase mode, onTaskWrittenRecurringSpawn cleans up the untouched spawned doc server-side (N2 Option A).
+        // In local Preview/Demo mode, remove the untouched spawned next occurrence locally.
+        if (!isLiveFirebase && target.recurrence) {
           const seriesId = target.recurrenceSeriesId || target.id;
           const completedDay = target.completedAt
             ? toLocalDateString(new Date(target.completedAt))
@@ -444,14 +447,19 @@ export function useTaskActions({
       }
       if (!completedTask) return;
 
+      // In live Firebase mode, onTaskWrittenRecurringSpawn creates the next recurring occurrence
+      // server-side (preserving original ownerId + 'accepted' status and eliminating multi-device races).
+      const shouldSpawnLocally = !isLiveFirebase && Boolean(nextRecurringTask);
       const alreadyHasNext = Boolean(
-        nextRecurringTask && snapshotRef.current.tasks.some((t) => t.id === nextRecurringTask.id)
+        shouldSpawnLocally &&
+          nextRecurringTask &&
+          snapshotRef.current.tasks.some((t) => t.id === nextRecurringTask.id)
       );
 
       setSnapshot((prev) => ({
         ...prev,
         tasks: [
-          ...(nextRecurringTask && !alreadyHasNext ? [nextRecurringTask] : []),
+          ...(shouldSpawnLocally && nextRecurringTask && !alreadyHasNext ? [nextRecurringTask] : []),
           ...prev.tasks.map((t) => (t.id === taskId ? completedTask : t)),
         ],
       }));
@@ -464,7 +472,7 @@ export function useTaskActions({
         })
       );
       if (nextRecurringTask) {
-        if (!alreadyHasNext) {
+        if (shouldSpawnLocally && !alreadyHasNext) {
           void syncDoc('tasks', nextRecurringTask.id, nextRecurringTask);
         }
         pushToast(`Completed! Next occurrence scheduled for ${nextRecurringTask.scheduledDate}`);
@@ -479,7 +487,7 @@ export function useTaskActions({
         });
       }
     },
-    [currentUserUid, snapshotRef, setSnapshot, syncDoc, patchDoc, removeDoc, pushToast, updateTask]
+    [isLiveFirebase, currentUserUid, snapshotRef, setSnapshot, syncDoc, patchDoc, removeDoc, pushToast, updateTask]
   );
 
   const pushTaskToTomorrow = useCallback(
