@@ -128,6 +128,10 @@ export interface AppActionsContextValue {
   updateSelectedCalendars: (calendarIds: string[]) => Promise<void>;
   updateTaskCalendarId: (calendarId: string) => Promise<void>;
   pushTaskToCalendar: (taskId: string) => Promise<boolean>;
+  addIcsCalendarFeed: (url: string, name?: string) => Promise<boolean>;
+  removeIcsCalendarFeed: (feedId: string) => Promise<boolean>;
+  toggleIcsCalendarFeed: (feedId: string, enabled: boolean) => Promise<boolean>;
+  syncIcsFeedsNow: (interactive?: boolean) => Promise<boolean>;
   toggleCalendarEventIncluded: (eventId: string) => void;
   updateCalendarEventComplexity: (eventId: string, complexity: ComplexityLevel) => void;
   setDailyCapacityOverride: (dateStr: string, capacityPct: number | null, label?: string) => void;
@@ -521,6 +525,10 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       updateSelectedCalendars: calendarProfile.updateSelectedCalendars,
       updateTaskCalendarId: calendarProfile.updateTaskCalendarId,
       pushTaskToCalendar: calendarProfile.pushTaskToCalendar,
+      addIcsCalendarFeed: calendarProfile.addIcsCalendarFeed,
+      removeIcsCalendarFeed: calendarProfile.removeIcsCalendarFeed,
+      toggleIcsCalendarFeed: calendarProfile.toggleIcsCalendarFeed,
+      syncIcsFeedsNow: calendarProfile.syncIcsFeedsNow,
       toggleCalendarEventIncluded: calendarProfile.toggleCalendarEventIncluded,
       updateCalendarEventComplexity: calendarProfile.updateCalendarEventComplexity,
       setDailyCapacityOverride: calendarProfile.setDailyCapacityOverride,
@@ -572,6 +580,10 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       calendarProfile.updateSelectedCalendars,
       calendarProfile.updateTaskCalendarId,
       calendarProfile.pushTaskToCalendar,
+      calendarProfile.addIcsCalendarFeed,
+      calendarProfile.removeIcsCalendarFeed,
+      calendarProfile.toggleIcsCalendarFeed,
+      calendarProfile.syncIcsFeedsNow,
       calendarProfile.toggleCalendarEventIncluded,
       calendarProfile.updateCalendarEventComplexity,
       calendarProfile.setDailyCapacityOverride,

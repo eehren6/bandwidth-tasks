@@ -20,8 +20,9 @@ A cross-platform **Android, Web, and Windows** task & notes app built around dai
 - **1-Tap Accept / Decline**: Assign tasks or notes via avatar chips; recipients can **Accept** (adding it to their day) or **Decline** with an optional note and Undo, while returned tasks appear in a dedicated **Declined Assignments** card.
 - **Privacy & Updates**: Opt-in group visibility, private lists/tasks/notes, optional Watchers, and automatic notifications for accepts, declines, and completions.
 
-### 3. Google Calendar Sync & History Analytics
-- **Google Calendar 2-Way Sync (Blaze Cloud Functions)**: Permanent offline OAuth with automatic 15-minute background sync, real-time task push (creates/updates/deletes events and marks completed tasks with `✓`), timestamp-based 2-way conflict resolution, optional auto-sync on app start, and a multi-calendar picker in Settings.
+### 3. Calendar Sync (Google & Apple `.ics`) & History Analytics
+- **Google Calendar 2-Way Sync (Blaze Cloud Functions)**: Permanent offline OAuth with automatic 15-minute background sync, real-time task push (Automatic or per-task **Add to Cal** button; completed tasks get a `✓` prefix), timestamp-based 2-way conflict resolution, optional auto-sync on app start, and a multi-calendar picker in Settings.
+- **Apple Calendar & External `.ics` (`webcal://`) Feeds**: Paste any Apple iCloud Public Calendar or external `.ics` feed link to pull read-only appointments into daily Bandwidth every 15 minutes (server-side SSRF-hardened fetcher, stored privately in `calendarSecrets`).
 - **7D / 30D / 90D Bandwidth History**: Quick access from the top bar to KPI cards, an interactive stacked Tasks + Calendar chart, and breakdowns by List and Complexity.
 
 ### 4. Quick Capture, Tasks & Rich Notes

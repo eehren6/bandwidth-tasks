@@ -15,12 +15,16 @@ import { getFirebaseDb } from '../lib/firebase';
 import { isNativeAndroid, openExternalUrl } from '../lib/androidBridge';
 import { registerPushToken, showLocalBrowserNotification } from '../lib/notifications';
 import {
+  addServerIcsCalendarFeed,
   clearStoredCalendarToken,
   disconnectServerGoogleCalendar,
   getBrowserTimeZone,
   pushSingleTaskToServerCalendar,
+  removeServerIcsCalendarFeed,
   startServerGoogleCalendarOAuth,
   syncServerGoogleCalendar,
+  syncServerIcsCalendarFeeds,
+  toggleServerIcsCalendarFeed,
 } from '../lib/googleCalendar';
 import { captureAppError } from '../lib/monitoring';
 import { flattenNestedPatch } from './storeHelpers';
@@ -318,6 +322,138 @@ export function useCalendarProfileActions({
     [isLiveFirebase, firebaseUser, currentUser.calendarBackendConnected, snapshotRef, setSnapshot, pushToast]
   );
 
+  const addIcsCalendarFeed = useCallback(
+    async (url: string, name?: string): Promise<boolean> => {
+      if (!isLiveFirebase || !firebaseUser) {
+        pushToast('Sign in with Google first to connect external calendar feeds');
+        return false;
+      }
+      setCalendarSyncing(true);
+      try {
+        const res = await addServerIcsCalendarFeed(url, name, getBrowserTimeZone());
+        setLastCalendarSyncAt(res.lastSyncedAt || new Date().toISOString());
+        const existingProfile = snapshotRef.current.users[currentUser.uid] || currentUser;
+        setSnapshot((prev) => ({
+          ...prev,
+          users: {
+            ...prev.users,
+            [currentUser.uid]: {
+              ...existingProfile,
+              icsCalendarFeeds: res.feeds,
+              lastCalendarSyncAt: res.lastSyncedAt,
+            },
+          },
+        }));
+        pushToast(
+          `Connected "${res.feed?.name || name || 'Calendar Feed'}" (${res.eventCount} events synced)`
+        );
+        return true;
+      } catch (err) {
+        captureAppError(err, { area: 'ics_feed_add' });
+        const msg = err instanceof Error ? err.message : 'Could not add calendar feed';
+        pushToast(msg);
+        return false;
+      } finally {
+        setCalendarSyncing(false);
+      }
+    },
+    [isLiveFirebase, firebaseUser, currentUser, snapshotRef, setSnapshot, pushToast]
+  );
+
+  const removeIcsCalendarFeed = useCallback(
+    async (feedId: string): Promise<boolean> => {
+      if (!isLiveFirebase || !firebaseUser) return false;
+      setCalendarSyncing(true);
+      try {
+        const res = await removeServerIcsCalendarFeed(feedId);
+        const existingProfile = snapshotRef.current.users[currentUser.uid] || currentUser;
+        setSnapshot((prev) => ({
+          ...prev,
+          users: {
+            ...prev.users,
+            [currentUser.uid]: {
+              ...existingProfile,
+              icsCalendarFeeds: res.feeds,
+            },
+          },
+          calendarEvents: prev.calendarEvents.filter(
+            (ev) => !(ev.source === 'ics' && ev.feedId === feedId)
+          ),
+        }));
+        pushToast('Removed calendar feed');
+        return true;
+      } catch (err) {
+        captureAppError(err, { area: 'ics_feed_remove' });
+        pushToast(err instanceof Error ? err.message : 'Could not remove calendar feed');
+        return false;
+      } finally {
+        setCalendarSyncing(false);
+      }
+    },
+    [isLiveFirebase, firebaseUser, currentUser, snapshotRef, setSnapshot, pushToast]
+  );
+
+  const toggleIcsCalendarFeed = useCallback(
+    async (feedId: string, enabled: boolean): Promise<boolean> => {
+      if (!isLiveFirebase || !firebaseUser) return false;
+      setCalendarSyncing(true);
+      try {
+        const res = await toggleServerIcsCalendarFeed(feedId, enabled, getBrowserTimeZone());
+        setLastCalendarSyncAt(res.lastSyncedAt || new Date().toISOString());
+        const existingProfile = snapshotRef.current.users[currentUser.uid] || currentUser;
+        setSnapshot((prev) => ({
+          ...prev,
+          users: {
+            ...prev.users,
+            [currentUser.uid]: {
+              ...existingProfile,
+              icsCalendarFeeds: res.feeds,
+              lastCalendarSyncAt: res.lastSyncedAt,
+            },
+          },
+        }));
+        pushToast(enabled ? `Calendar feed enabled (${res.eventCount} events)` : 'Calendar feed paused');
+        return true;
+      } catch (err) {
+        captureAppError(err, { area: 'ics_feed_toggle' });
+        pushToast(err instanceof Error ? err.message : 'Could not update calendar feed');
+        return false;
+      } finally {
+        setCalendarSyncing(false);
+      }
+    },
+    [isLiveFirebase, firebaseUser, currentUser, snapshotRef, setSnapshot, pushToast]
+  );
+
+  const syncIcsFeedsNow = useCallback(
+    async (interactive = false): Promise<boolean> => {
+      if (!isLiveFirebase || !firebaseUser) return false;
+      const feeds = currentUser.icsCalendarFeeds || [];
+      if (!feeds.some((f) => f.enabled)) {
+        if (interactive) pushToast('Add an Apple or .ics calendar feed in Settings first');
+        return false;
+      }
+      setCalendarSyncing(true);
+      try {
+        const res = await syncServerIcsCalendarFeeds(getBrowserTimeZone());
+        setLastCalendarSyncAt(res.lastSyncedAt || new Date().toISOString());
+        if (interactive) {
+          pushToast(`Synced ${res.feedCount} calendar ${res.feedCount === 1 ? 'feed' : 'feeds'} (${res.eventCount} events)`);
+        }
+        return true;
+      } catch (err) {
+        captureAppError(err, { area: 'ics_feed_sync' });
+        if (interactive) {
+          pushToast(err instanceof Error ? err.message : 'Calendar feed sync failed');
+        }
+        return false;
+      } finally {
+        setCalendarSyncing(false);
+      }
+    },
+    [isLiveFirebase, firebaseUser, currentUser.icsCalendarFeeds, pushToast]
+  );
+
   const startupCalendarSyncAttemptedUidRef = useRef<string | null>(null);
   useEffect(() => {
     if (!isLiveFirebase || !firebaseUser) {
@@ -328,12 +464,18 @@ export function useCalendarProfileActions({
     if (startupCalendarSyncAttemptedUidRef.current === currentUser.uid) return;
     startupCalendarSyncAttemptedUidRef.current = currentUser.uid;
 
-    if (!currentUser.calendarSyncEnabled || !currentUser.calendarAutoSyncOnStart) return;
+    if (!currentUser.calendarAutoSyncOnStart) return;
 
-    if (currentUser.calendarBackendConnected) {
-      void syncGoogleCalendarNow(false);
-    } else {
-      pushToast('Google Calendar disconnected — connect in Settings to resume sync');
+    if (currentUser.calendarSyncEnabled) {
+      if (currentUser.calendarBackendConnected) {
+        void syncGoogleCalendarNow(false);
+      } else {
+        pushToast('Google Calendar disconnected — connect in Settings to resume sync');
+      }
+    }
+
+    if ((currentUser.icsCalendarFeeds || []).some((f) => f.enabled)) {
+      void syncIcsFeedsNow(false);
     }
   }, [
     isLiveFirebase,
@@ -343,7 +485,9 @@ export function useCalendarProfileActions({
     currentUser.calendarSyncEnabled,
     currentUser.calendarAutoSyncOnStart,
     currentUser.calendarBackendConnected,
+    currentUser.icsCalendarFeeds,
     syncGoogleCalendarNow,
+    syncIcsFeedsNow,
     pushToast,
   ]);
 
@@ -532,6 +676,10 @@ export function useCalendarProfileActions({
     updateSelectedCalendars,
     updateTaskCalendarId,
     pushTaskToCalendar,
+    addIcsCalendarFeed,
+    removeIcsCalendarFeed,
+    toggleIcsCalendarFeed,
+    syncIcsFeedsNow,
     toggleCalendarEventIncluded,
     updateCalendarEventComplexity,
     setDailyCapacityOverride,

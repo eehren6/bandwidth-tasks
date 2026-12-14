@@ -48,6 +48,7 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
     calendarSyncing,
     connectGoogleCalendar,
     syncGoogleCalendarNow,
+    syncIcsFeedsNow,
     moveTaskToDate,
     clearCompletedToday,
     toggleCalendarEventIncluded,
@@ -322,13 +323,13 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
         </section>
       )}
 
-      {/* Google Calendar Events affecting Bandwidth */}
+      {/* Calendar Events affecting Bandwidth (Google Calendar + Apple / .ics feeds) */}
       {currentUser.dashboard.showCalendarEvents && myTodayEvents.length > 0 && (
         <section className="m3-card">
           <div className="section-header">
             <h3 className="section-title">
               <Icon name="calendar_month" size={20} style={{ color: 'var(--md-tertiary)' }} />
-              Google Calendar Events Today
+              Calendar Events Today
             </h3>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <span style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
@@ -336,29 +337,40 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
                   ? 'Counted toward daily capacity'
                   : 'Excluded in settings'}
               </span>
-              {mode === 'firebase' && (calendarConnected || currentUser.calendarSyncEnabled) && (
-                <button
-                  type="button"
-                  className="btn btn-outlined btn-sm"
-                  disabled={calendarSyncing}
-                  onClick={() =>
-                    void (
-                      currentUser.calendarBackendConnected
-                        ? syncGoogleCalendarNow(true)
-                        : connectGoogleCalendar()
-                    )
-                  }
-                  title="Sync Google Calendar events and scheduled tasks"
-                >
-                  <Icon name="sync" size={15} />
-                  {calendarSyncing ? 'Syncing…' : 'Sync'}
-                </button>
-              )}
+              {mode === 'firebase' &&
+                (calendarConnected ||
+                  currentUser.calendarSyncEnabled ||
+                  (currentUser.icsCalendarFeeds || []).some((f) => f.enabled)) && (
+                  <button
+                    type="button"
+                    className="btn btn-outlined btn-sm"
+                    disabled={calendarSyncing}
+                    onClick={() => {
+                      const hasGoogle = calendarConnected || currentUser.calendarSyncEnabled;
+                      const hasIcs = (currentUser.icsCalendarFeeds || []).some((f) => f.enabled);
+                      if (hasGoogle) {
+                        void (
+                          currentUser.calendarBackendConnected
+                            ? syncGoogleCalendarNow(true)
+                            : connectGoogleCalendar()
+                        );
+                      }
+                      if (hasIcs) {
+                        void syncIcsFeedsNow(!hasGoogle);
+                      }
+                    }}
+                    title="Sync connected calendars"
+                  >
+                    <Icon name="sync" size={15} />
+                    {calendarSyncing ? 'Syncing…' : 'Sync'}
+                  </button>
+                )}
             </div>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {myTodayEvents.map((ev) => {
               const evPct = getCalendarEventBandwidth(ev, currentUser.bandwidth);
+              const canOpenExternal = ev.source !== 'ics' || Boolean(ev.htmlLink);
               return (
                 <div
                   key={ev.id}
@@ -376,25 +388,41 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
                   }}
                 >
                   <div
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => void openExternalUrl(getCalendarEventOpenUrl(ev))}
-                    onKeyDown={(e) => {
-                      if (e.target !== e.currentTarget) return;
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        void openExternalUrl(getCalendarEventOpenUrl(ev));
-                      }
-                    }}
-                    title={`Open "${ev.title}" in ${ev.calendarName || 'Calendar'}`}
-                    aria-label={`Open "${ev.title}" in ${ev.calendarName || 'Calendar'}`}
+                    role={canOpenExternal ? 'button' : undefined}
+                    tabIndex={canOpenExternal ? 0 : undefined}
+                    onClick={
+                      canOpenExternal
+                        ? () => void openExternalUrl(getCalendarEventOpenUrl(ev))
+                        : undefined
+                    }
+                    onKeyDown={
+                      canOpenExternal
+                        ? (e) => {
+                            if (e.target !== e.currentTarget) return;
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              void openExternalUrl(getCalendarEventOpenUrl(ev));
+                            }
+                          }
+                        : undefined
+                    }
+                    title={
+                      canOpenExternal
+                        ? `Open "${ev.title}" in ${ev.calendarName || 'Calendar'}`
+                        : `${ev.title} (${ev.calendarName || 'Calendar Feed'})`
+                    }
+                    aria-label={
+                      canOpenExternal
+                        ? `Open "${ev.title}" in ${ev.calendarName || 'Calendar'}`
+                        : undefined
+                    }
                     style={{
                       display: 'flex',
                       alignItems: 'center',
                       gap: 10,
                       minWidth: 0,
                       flex: '1 1 180px',
-                      cursor: 'pointer',
+                      cursor: canOpenExternal ? 'pointer' : 'default',
                       borderRadius: 8,
                     }}
                   >
@@ -411,14 +439,17 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
                         }}
                       >
                         <span style={{ overflowWrap: 'anywhere' }}>{ev.title}</span>
-                        <Icon
-                          name="open_in_new"
-                          size={13}
-                          style={{ color: 'var(--md-on-surface-variant)', flexShrink: 0 }}
-                        />
+                        {canOpenExternal && (
+                          <Icon
+                            name="open_in_new"
+                            size={13}
+                            style={{ color: 'var(--md-on-surface-variant)', flexShrink: 0 }}
+                          />
+                        )}
                       </div>
                       <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
                         {formatTime12h(ev.startTime)} – {formatTime12h(ev.endTime)} ({ev.durationMinutes}m)
+                        {ev.calendarName ? ` · ${ev.calendarName}` : ''}
                       </div>
                     </div>
                   </div>

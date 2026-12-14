@@ -1,7 +1,13 @@
 import { GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
 import { httpsCallable } from 'firebase/functions';
 import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
-import { AvailableCalendarInfo, CalendarEventItem, ComplexityLevel, Task } from '../types/models';
+import {
+  AvailableCalendarInfo,
+  CalendarEventItem,
+  ComplexityLevel,
+  IcsCalendarFeedInfo,
+  Task,
+} from '../types/models';
 import { getFirebaseAuth, getFirebaseFunctions } from './firebase';
 import { isNativeAndroid } from './androidBridge';
 import { isActionableTask } from './bandwidth';
@@ -577,4 +583,85 @@ export async function pushSingleTaskToServerCalendar(
   >(functions, 'pushTaskToGoogleCalendar');
   const res = await fn({ taskId, timezone: timezone || getBrowserTimeZone() });
   return res.data.googleCalendarEventId;
+}
+
+export interface ServerIcsSyncResponse {
+  ok: boolean;
+  feedCount: number;
+  eventCount: number;
+  lastSyncedAt: string;
+  feeds: IcsCalendarFeedInfo[];
+  feed?: IcsCalendarFeedInfo;
+}
+
+export async function addServerIcsCalendarFeed(
+  url: string,
+  name?: string,
+  timezone?: string
+): Promise<ServerIcsSyncResponse> {
+  const functions = getFirebaseFunctions();
+  if (!functions) {
+    throw new Error('Firebase Functions is not configured');
+  }
+  const fn = httpsCallable<
+    { url: string; name?: string; timezone?: string },
+    ServerIcsSyncResponse
+  >(functions, 'addIcsCalendarFeed');
+  const res = await fn({
+    url,
+    ...(name?.trim() ? { name: name.trim() } : {}),
+    timezone: timezone || getBrowserTimeZone(),
+  });
+  return res.data;
+}
+
+export async function removeServerIcsCalendarFeed(
+  feedId: string
+): Promise<{ ok: boolean; feeds: IcsCalendarFeedInfo[] }> {
+  const functions = getFirebaseFunctions();
+  if (!functions) {
+    throw new Error('Firebase Functions is not configured');
+  }
+  const fn = httpsCallable<{ feedId: string }, { ok: boolean; feeds: IcsCalendarFeedInfo[] }>(
+    functions,
+    'removeIcsCalendarFeed'
+  );
+  const res = await fn({ feedId });
+  return res.data;
+}
+
+export async function toggleServerIcsCalendarFeed(
+  feedId: string,
+  enabled: boolean,
+  timezone?: string
+): Promise<ServerIcsSyncResponse> {
+  const functions = getFirebaseFunctions();
+  if (!functions) {
+    throw new Error('Firebase Functions is not configured');
+  }
+  const fn = httpsCallable<
+    { feedId: string; enabled: boolean; timezone?: string },
+    ServerIcsSyncResponse
+  >(functions, 'toggleIcsCalendarFeed');
+  const res = await fn({
+    feedId,
+    enabled,
+    timezone: timezone || getBrowserTimeZone(),
+  });
+  return res.data;
+}
+
+export async function syncServerIcsCalendarFeeds(
+  timezone?: string
+): Promise<ServerIcsSyncResponse> {
+  const functions = getFirebaseFunctions();
+  if (!functions) {
+    throw new Error('Firebase Functions is not configured');
+  }
+  const fn = httpsCallable<{ timezone?: string }, ServerIcsSyncResponse>(
+    functions,
+    'syncIcsCalendarFeeds'
+  );
+  const res = await fn({ timezone: timezone || getBrowserTimeZone() });
+  return res.data;
 }

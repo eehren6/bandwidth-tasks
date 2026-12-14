@@ -142,6 +142,7 @@ export function normalizeUserProfile(
     ...(typeof raw.taskCalendarId === 'string' && raw.taskCalendarId
       ? { taskCalendarId: raw.taskCalendarId }
       : {}),
+    ...(Array.isArray(raw.icsCalendarFeeds) ? { icsCalendarFeeds: raw.icsCalendarFeeds } : {}),
     ...(typeof raw.lastCalendarSyncAt === 'string' ? { lastCalendarSyncAt: raw.lastCalendarSyncAt } : {}),
     ...(typeof raw.timezone === 'string' && raw.timezone ? { timezone: raw.timezone } : {}),
     gmailSyncEnabled: Boolean(raw.gmailSyncEnabled),

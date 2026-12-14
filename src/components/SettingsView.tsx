@@ -154,6 +154,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
     syncGoogleCalendarNow,
     updateSelectedCalendars,
     updateTaskCalendarId,
+    addIcsCalendarFeed,
+    removeIcsCalendarFeed,
+    toggleIcsCalendarFeed,
+    syncIcsFeedsNow,
     enableNotifications,
     resetDemoData,
     pushToast,
@@ -166,6 +170,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [deletingAccount, setDeletingAccount] = useState(false);
+  const [icsFeedName, setIcsFeedName] = useState('');
+  const [icsFeedUrl, setIcsFeedUrl] = useState('');
 
   // Native Android Widget & Persistent Quick-Add Notification controls
   const nativeAndroid = isNativeAndroid();
@@ -1597,21 +1603,32 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
               gap: 12,
               paddingTop: 8,
               borderTop: '1px solid var(--md-outline-variant)',
-              opacity: mode === 'demo' || (!calendarConnected && !currentUser.calendarSyncEnabled) ? 0.6 : 1,
+              opacity:
+                mode === 'demo' ||
+                (!calendarConnected &&
+                  !currentUser.calendarSyncEnabled &&
+                  !(currentUser.icsCalendarFeeds || []).some((f) => f.enabled))
+                  ? 0.6
+                  : 1,
             }}
           >
             <div>
               <div style={{ fontWeight: 600, fontSize: 13.5 }}>Auto-sync on app start</div>
               <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
-                Immediately refresh Google Calendar when opening the app (in addition to automatic 15-min background sync)
+                Immediately refresh connected calendars when opening the app (in addition to automatic 15-min background sync)
               </div>
             </div>
             <button
               type="button"
               role="switch"
-              aria-label="Auto-sync Google Calendar on app start"
+              aria-label="Auto-sync calendars on app start"
               aria-checked={Boolean(currentUser.calendarAutoSyncOnStart)}
-              disabled={mode === 'demo' || (!calendarConnected && !currentUser.calendarSyncEnabled)}
+              disabled={
+                mode === 'demo' ||
+                (!calendarConnected &&
+                  !currentUser.calendarSyncEnabled &&
+                  !(currentUser.icsCalendarFeeds || []).some((f) => f.enabled))
+              }
               className={`m3-switch ${currentUser.calendarAutoSyncOnStart ? 'on' : ''}`}
               onClick={() =>
                 updateCurrentUserProfile({
@@ -1830,6 +1847,175 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
             <code>integrations/apps-script/Code.gs</code>) is also available for 24/7 Apps Script sync &amp; Gmail
             add-on support.
           </p>
+        </div>
+
+        {/* Apple Calendar & External .ics / webcal:// Feeds */}
+        <div className="m3-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 10,
+            }}
+          >
+            <div>
+              <div style={{ fontWeight: 700, fontSize: 14, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <Icon name="rss_feed" size={18} style={{ color: 'var(--md-tertiary)' }} />
+                Apple Calendar &amp; External .ics Feeds
+              </div>
+              <div style={{ fontSize: 12.5, color: 'var(--md-on-surface-variant)', marginTop: 2 }}>
+                Pull read-only appointments from Apple iCloud, Outlook, or any <code>webcal://</code> / <code>.ics</code>{' '}
+                link into daily Bandwidth (auto-refreshes every 15 min).
+              </div>
+            </div>
+            {mode === 'firebase' && (currentUser.icsCalendarFeeds || []).some((f) => f.enabled) && (
+              <button
+                type="button"
+                className="btn btn-tonal btn-sm"
+                disabled={calendarSyncing}
+                onClick={() => void syncIcsFeedsNow(true)}
+              >
+                <Icon name="sync" size={16} />
+                {calendarSyncing ? 'Syncing…' : 'Sync Feeds'}
+              </button>
+            )}
+          </div>
+
+          <div
+            style={{
+              fontSize: 12,
+              color: 'var(--md-on-surface-variant)',
+              padding: '8px 10px',
+              borderRadius: 10,
+              background: 'var(--md-surface-container)',
+            }}
+          >
+            <strong>Apple Calendar setup:</strong> Open Apple Calendar → tap <strong>(i)</strong> next to a calendar →
+            toggle on <strong>Public Calendar</strong> → tap <strong>Share Link</strong> → paste below. Your link is
+            stored server-side and never shared with other workspace members.
+          </div>
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!icsFeedUrl.trim()) {
+                pushToast('Paste a webcal:// or https:// .ics calendar link first');
+                return;
+              }
+              const ok = await addIcsCalendarFeed(icsFeedUrl.trim(), icsFeedName.trim() || undefined);
+              if (ok) {
+                setIcsFeedUrl('');
+                setIcsFeedName('');
+              }
+            }}
+            style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
+          >
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <input
+                type="text"
+                className="m3-input"
+                aria-label="Calendar feed name"
+                placeholder="Label (optional, e.g. Apple Family)"
+                value={icsFeedName}
+                onChange={(e) => setIcsFeedName(e.target.value)}
+                disabled={mode === 'demo' || calendarSyncing}
+                style={{ flex: '1 1 160px' }}
+              />
+              <input
+                type="text"
+                className="m3-input"
+                aria-label="Calendar feed URL"
+                placeholder="webcal://p123-caldav.icloud.com/published/..."
+                value={icsFeedUrl}
+                onChange={(e) => setIcsFeedUrl(e.target.value)}
+                disabled={mode === 'demo' || calendarSyncing}
+                style={{ flex: '2 1 240px' }}
+              />
+              <button
+                type="submit"
+                className="btn btn-filled btn-sm"
+                disabled={mode === 'demo' || calendarSyncing || !icsFeedUrl.trim()}
+              >
+                <Icon name="add_link" size={16} />
+                {calendarSyncing ? 'Adding…' : 'Add & Sync'}
+              </button>
+            </div>
+          </form>
+
+          {Array.isArray(currentUser.icsCalendarFeeds) && currentUser.icsCalendarFeeds.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {currentUser.icsCalendarFeeds.map((feed) => (
+                <div
+                  key={feed.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    flexWrap: 'wrap',
+                    padding: '10px 12px',
+                    borderRadius: 12,
+                    background: 'var(--md-surface-container-lowest)',
+                    border: '1px solid var(--md-outline-variant)',
+                    opacity: feed.enabled ? 1 : 0.65,
+                  }}
+                >
+                  <div style={{ minWidth: 0, flex: '1 1 180px' }}>
+                    <div style={{ fontWeight: 600, fontSize: 13.5, display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span>{feed.name}</span>
+                      {feed.lastError && (
+                        <span
+                          className="meta-badge"
+                          style={{
+                            background: 'var(--md-error-container)',
+                            color: 'var(--md-on-error-container)',
+                          }}
+                        >
+                          Sync error
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+                      {feed.host}
+                      {feed.lastSyncedAt
+                        ? ` · Synced ${new Date(feed.lastSyncedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+                        : ''}
+                    </div>
+                    {feed.lastError && (
+                      <div style={{ fontSize: 11.5, color: 'var(--md-error)', marginTop: 2 }}>
+                        {feed.lastError}
+                      </div>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-label={`Toggle ${feed.name} feed`}
+                      aria-checked={feed.enabled}
+                      disabled={calendarSyncing}
+                      className={`m3-switch ${feed.enabled ? 'on' : ''}`}
+                      onClick={() => void toggleIcsCalendarFeed(feed.id, !feed.enabled)}
+                    >
+                      <span className="m3-switch-thumb" />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label={`Remove ${feed.name} feed`}
+                      disabled={calendarSyncing}
+                      onClick={() => void removeIcsCalendarFeed(feed.id)}
+                      title={`Remove ${feed.name}`}
+                    >
+                      <Icon name="delete_outline" size={18} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </section>
       )}

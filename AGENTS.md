@@ -15,6 +15,7 @@
 - Portable Git (`MinGit`) literal path: `C:\Users\Owner\AppData\Local\Microsoft\WinGet\Packages\Git.MinGit_Microsoft.Winget.Source_8wekyb3d8bbwe\cmd\git.exe`.
 - GitHub CLI literal path: `& "C:\Program Files\GitHub CLI\gh.exe"` (logged in as `eehren6`; always quote because of the space in `Program Files`).
 - **Auto-approvable unsandboxed commands**: `firebase.cmd` (needs `~/.config/configstore/firebase-tools.json` + network) and Git write commands (`git add` / `commit` / `push`, which write `.git/index.lock`) require `BypassSandbox: true` on Windows. Always run them as single-line commands using the literal binary path (no `$env:`, `$gh`, or multi-line chained scripts) so the user's "Yes, and always allow" approval sticks across turns.
+- **Feature-Branch Workflow (Never Commit Directly to `main`)**: Always create a descriptive branch off `main` (e.g., `feat/<topic>`, `fix/<topic>`, `chore/<topic>`) before editing code, committing, or pushing — never commit or push feature/fix work directly to `main`. Verify with tests and `npm.cmd run lint`, push the branch and open a PR (or await explicit user approval before merging into `main`), and do not deploy unmerged branch changes to live production Firebase Hosting/Functions unless the user explicitly asks.
 
 ## Firebase & Firestore Conventions
 - Project ID: `bandwidth-tasks-app` (live PWA at `https://bandwidth-tasks-app.web.app`).

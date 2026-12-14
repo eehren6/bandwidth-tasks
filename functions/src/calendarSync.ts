@@ -48,6 +48,7 @@ import {
   signState,
   verifyState,
 } from './calendarOAuth';
+import { syncUserIcsFeeds } from './icsSync';
 
 export type { AvailableCalendarInfo };
 export { stripCompletedPrefix, formatTaskEventTitle };
@@ -258,6 +259,7 @@ export async function syncUserGoogleCalendar(
         excludeFromBandwidth: existing?.excludeFromBandwidth ?? false,
         calendarName: calName,
         calendarId: calId,
+        source: 'google',
         isAppManagedTask: false,
         googleEventId: ev.id,
         htmlLink: ev.htmlLink ?? existing?.htmlLink ?? null,
@@ -265,10 +267,10 @@ export async function syncUserGoogleCalendar(
     }
   }
 
-  // Diff external calendar events inside the sync window
+  // Diff external calendar events inside the sync window (never delete ICS feed events)
   const writeOps: Array<(batch: FirebaseFirestore.WriteBatch) => void> = [];
   for (const [docId, oldEv] of existingById.entries()) {
-    if (oldEv.isAppManagedTask) continue;
+    if (oldEv.isAppManagedTask || oldEv.source === 'ics') continue;
     const oldDate = String(oldEv.date || '');
     if (oldDate >= startDateStr && oldDate <= endDateStr && !nextExternalEvents.has(docId)) {
       writeOps.push((batch) => batch.delete(db.collection('calendarEvents').doc(docId)));
@@ -767,7 +769,18 @@ export const disconnectGoogleCalendarServer = onCall(
           method: 'POST',
         }).catch(() => undefined);
       }
-      await secretRef.delete();
+      const rawData = snap.data() as Record<string, unknown>;
+      const hasIcsFeeds = Array.isArray(rawData.icsFeeds) && rawData.icsFeeds.length > 0;
+      if (hasIcsFeeds) {
+        await secretRef.update({
+          refreshToken: admin.firestore.FieldValue.delete(),
+          accessToken: admin.firestore.FieldValue.delete(),
+          expiresAt: admin.firestore.FieldValue.delete(),
+          updatedAt: new Date().toISOString(),
+        });
+      } else {
+        await secretRef.delete();
+      }
     }
 
     await db.collection('users').doc(uid).set(
@@ -799,12 +812,31 @@ export const scheduledGoogleCalendarSync = onSchedule(
     const secretsSnap = await db.collection('calendarSecrets').get();
     for (const secretDoc of secretsSnap.docs) {
       const uid = secretDoc.id;
-      try {
-        const userSnap = await db.collection('users').doc(uid).get();
-        if (!userSnap.exists || !userSnap.data()?.calendarSyncEnabled) continue;
-        await syncUserGoogleCalendar(uid, clientId, clientSecret);
-      } catch (err) {
-        console.error(`Scheduled calendar sync failed for user ${uid}:`, err);
+      const secretData = secretDoc.data() || {};
+      const hasGoogleTokens = Boolean(secretData.refreshToken || secretData.accessToken);
+      const hasIcsFeeds =
+        Array.isArray(secretData.icsFeeds) &&
+        secretData.icsFeeds.some(
+          (f: unknown) => Boolean(f && typeof f === 'object' && (f as { enabled?: boolean }).enabled !== false)
+        );
+
+      if (hasGoogleTokens) {
+        try {
+          const userSnap = await db.collection('users').doc(uid).get();
+          if (userSnap.exists && userSnap.data()?.calendarSyncEnabled) {
+            await syncUserGoogleCalendar(uid, clientId, clientSecret);
+          }
+        } catch (err) {
+          console.error(`Scheduled Google calendar sync failed for user ${uid}:`, err);
+        }
+      }
+
+      if (hasIcsFeeds) {
+        try {
+          await syncUserIcsFeeds(uid);
+        } catch (err) {
+          console.error(`Scheduled ICS feed sync failed for user ${uid}:`, err);
+        }
       }
     }
   }

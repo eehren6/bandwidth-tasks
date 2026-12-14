@@ -895,4 +895,11 @@ export {
   onTaskWrittenCalendarSync,
 } from './calendarSync';
 
+export {
+  addIcsCalendarFeed,
+  removeIcsCalendarFeed,
+  toggleIcsCalendarFeed,
+  syncIcsCalendarFeeds,
+} from './icsSync';
+
 export { onTaskWrittenRecurringSpawn } from './recurringTasks';
