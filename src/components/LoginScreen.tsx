@@ -49,7 +49,7 @@ export const LoginScreen: React.FC = () => {
         </div>
 
         <div>
-          <h1 style={{ fontSize: 24, fontWeight: 700 }}>Bandwidth</h1>
+          <h1 style={{ fontSize: 24, fontWeight: 700 }}>Bandwidth Tasks</h1>
           <p
             style={{
               margin: '8px 0 0',
@@ -58,8 +58,8 @@ export const LoginScreen: React.FC = () => {
               lineHeight: 1.5,
             }}
           >
-            Plan your day by energy &amp; time, share tasks with up to 5 Google accounts, and keep
-            notes in sync across Android, Windows, and Web.
+            Plan your day by energy &amp; time, optionally sync with Google Calendar, share tasks
+            with up to 5 Google accounts, and keep notes in sync across Android, Windows, and Web.
           </p>
         </div>
 
