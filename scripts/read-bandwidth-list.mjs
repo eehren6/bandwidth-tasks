@@ -197,15 +197,31 @@ async function runFirestoreQuery(projectId, accessToken, structuredQuery) {
   return rows.filter((r) => r && r.document).map((r) => decodeDocument(r.document));
 }
 
+const ALLOWED_ATTACHMENT_HOSTS = new Set([
+  'firebasestorage.googleapis.com',
+  'storage.googleapis.com',
+]);
+const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+const ATTACHMENT_FETCH_TIMEOUT_MS = 15000;
+
+function isHttpUrl(val) {
+  return /^https?:\/\//i.test(String(val || ''));
+}
+
 function sanitizeFilename(name, fallback = 'attachment') {
   const cleaned = String(name || '')
     .trim()
     .replace(/[^a-zA-Z0-9._-]+/g, '_')
-    .replace(/^_+|_+$/g, '');
+    .replace(/^[._]+|[._]+$/g, '')
+    .slice(0, 80);
   return cleaned || fallback;
 }
 
 function extensionFromMime(mimeType) {
+  const baseMime = String(mimeType || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
   const map = {
     'image/png': '.png',
     'image/jpeg': '.jpg',
@@ -215,11 +231,58 @@ function extensionFromMime(mimeType) {
     'application/pdf': '.pdf',
     'text/plain': '.txt',
   };
-  return map[String(mimeType || '').toLowerCase()] || '';
+  return map[baseMime] || '';
+}
+
+async function fetchAllowedAttachment(src) {
+  let parsed;
+  try {
+    parsed = new URL(src);
+  } catch {
+    throw new Error('Invalid attachment URL');
+  }
+  if (parsed.protocol !== 'https:') {
+    throw new Error(`Blocked non-HTTPS attachment URL (${parsed.protocol})`);
+  }
+  if (!ALLOWED_ATTACHMENT_HOSTS.has(parsed.hostname.toLowerCase())) {
+    throw new Error(`Blocked attachment host (${parsed.hostname})`);
+  }
+
+  const res = await fetch(parsed.toString(), {
+    redirect: 'error',
+    signal: AbortSignal.timeout(ATTACHMENT_FETCH_TIMEOUT_MS),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+  const contentLength = Number(res.headers.get('content-length') || 0);
+  if (contentLength > MAX_ATTACHMENT_BYTES) {
+    throw new Error(`Attachment exceeds ${MAX_ATTACHMENT_BYTES} byte cap`);
+  }
+
+  if (!res.body) {
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > MAX_ATTACHMENT_BYTES) {
+      throw new Error(`Attachment exceeds ${MAX_ATTACHMENT_BYTES} byte cap`);
+    }
+    return buf;
+  }
+
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of res.body) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > MAX_ATTACHMENT_BYTES) {
+      throw new Error(`Attachment exceeds ${MAX_ATTACHMENT_BYTES} byte cap`);
+    }
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks, total);
 }
 
 async function saveTaskAttachments(tasks, outDir) {
-  fs.mkdirSync(outDir, { recursive: true });
+  const resolvedOutDir = path.resolve(outDir);
+  fs.mkdirSync(resolvedOutDir, { recursive: true });
   for (const task of tasks) {
     if (!Array.isArray(task.attachments) || task.attachments.length === 0) continue;
     const saved = [];
@@ -229,25 +292,29 @@ async function saveTaskAttachments(tasks, outDir) {
       const baseName = sanitizeFilename(att.name, `attachment_${i + 1}`);
       const ext = path.extname(baseName) ? '' : extensionFromMime(att.mimeType);
       const fileName = `${sanitizeFilename(task.id, 'task')}_${i + 1}_${baseName}${ext}`;
-      const destPath = path.resolve(outDir, fileName);
+      const destPath = path.resolve(resolvedOutDir, fileName);
       const entry = { ...att };
 
       try {
+        if (!destPath.startsWith(resolvedOutDir + path.sep)) {
+          throw new Error('Attachment destination escaped output directory');
+        }
         const src = String(att.dataUrl || '');
-        if (src.startsWith('data:')) {
+        if (/^data:/i.test(src)) {
           const commaIdx = src.indexOf(',');
           if (commaIdx === -1) throw new Error('Malformed data URL');
           const header = src.slice(0, commaIdx);
           const payload = src.slice(commaIdx + 1);
-          const buf = header.includes(';base64')
+          const buf = /;base64/i.test(header)
             ? Buffer.from(payload, 'base64')
             : Buffer.from(decodeURIComponent(payload), 'utf8');
+          if (buf.length > MAX_ATTACHMENT_BYTES) {
+            throw new Error(`Attachment exceeds ${MAX_ATTACHMENT_BYTES} byte cap`);
+          }
           fs.writeFileSync(destPath, buf);
           entry.savedPath = destPath;
-        } else if (src.startsWith('https://') || src.startsWith('http://')) {
-          const res = await fetch(src);
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const buf = Buffer.from(await res.arrayBuffer());
+        } else if (isHttpUrl(src)) {
+          const buf = await fetchAllowedAttachment(src);
           fs.writeFileSync(destPath, buf);
           entry.savedPath = destPath;
         } else {
@@ -303,12 +370,13 @@ export function formatTasksMarkdown(list, tasks, tagMap = new Map()) {
 
     if (Array.isArray(task.attachments) && task.attachments.length > 0) {
       for (const att of task.attachments) {
+        if (!att || typeof att !== 'object') continue;
         const mime = att.mimeType ? ` (${att.mimeType})` : '';
         if (att.savedPath) {
           lines.push(`  - Attachment: \`${att.name || 'attachment'}\`${mime} -> \`${att.savedPath}\``);
         } else if (att.saveError) {
           lines.push(`  - Attachment: \`${att.name || 'attachment'}\`${mime} _(save failed: ${att.saveError})_`);
-        } else if (att.dataUrl && String(att.dataUrl).startsWith('http')) {
+        } else if (isHttpUrl(att.dataUrl)) {
           lines.push(`  - Attachment: \`${att.name || 'attachment'}\`${mime} (${att.dataUrl})`);
         } else {
           lines.push(
@@ -418,6 +486,20 @@ async function main() {
     );
   }
 
+  const tagsQuery = {
+    from: [{ collectionId: 'tags' }],
+    limit: 500,
+  };
+  if (targetList.householdId) {
+    tagsQuery.where = {
+      fieldFilter: {
+        field: { fieldPath: 'householdId' },
+        op: 'EQUAL',
+        value: { stringValue: String(targetList.householdId) },
+      },
+    };
+  }
+
   const [tasks, allTags] = await Promise.all([
     runFirestoreQuery(projectId, accessToken, {
       from: [{ collectionId: 'tasks' }],
@@ -430,10 +512,7 @@ async function main() {
       },
       limit: 500,
     }),
-    runFirestoreQuery(projectId, accessToken, {
-      from: [{ collectionId: 'tags' }],
-      limit: 500,
-    }),
+    runFirestoreQuery(projectId, accessToken, tagsQuery),
   ]);
 
   const tagMap = new Map();
@@ -477,17 +556,19 @@ async function main() {
             complexity: t.complexity || null,
             subtasks: Array.isArray(t.subtasks) ? t.subtasks : [],
             attachments: Array.isArray(t.attachments)
-              ? t.attachments.map((att) => ({
-                  id: att.id || null,
-                  name: att.name || '',
-                  mimeType: att.mimeType || '',
-                  addedAt: att.addedAt || null,
-                  storagePath: att.storagePath || null,
-                  url: att.dataUrl && String(att.dataUrl).startsWith('http') ? att.dataUrl : null,
-                  hasInlineData: Boolean(att.dataUrl && String(att.dataUrl).startsWith('data:')),
-                  savedPath: att.savedPath || null,
-                  saveError: att.saveError || null,
-                }))
+              ? t.attachments
+                  .filter((att) => att && typeof att === 'object')
+                  .map((att) => ({
+                    id: att.id || null,
+                    name: att.name || '',
+                    mimeType: att.mimeType || '',
+                    addedAt: att.addedAt || null,
+                    storagePath: att.storagePath || null,
+                    url: isHttpUrl(att.dataUrl) ? att.dataUrl : null,
+                    hasInlineData: Boolean(att.dataUrl && /^data:/i.test(String(att.dataUrl))),
+                    savedPath: att.savedPath || null,
+                    saveError: att.saveError || null,
+                  }))
               : [],
             gmailSource: t.gmailSource || null,
             createdAt: t.createdAt || null,
