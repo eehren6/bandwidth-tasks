@@ -196,6 +196,9 @@ export function useCalendarProfileActions({
     clearStoredCalendarToken();
     setCalendarTokenVersion((v) => v + 1);
     const existingProfile = snapshotRef.current.users[currentUser.uid] || currentUser;
+    const googleEventsToRemove = snapshotRef.current.calendarEvents.filter(
+      (ev) => ev.uid === currentUser.uid && ev.source !== 'ics'
+    );
     const updatedProfile = {
       ...existingProfile,
       calendarSyncEnabled: false,
@@ -204,6 +207,9 @@ export function useCalendarProfileActions({
     setSnapshot((prev) => ({
       ...prev,
       users: { ...prev.users, [currentUser.uid]: updatedProfile },
+      calendarEvents: prev.calendarEvents.filter(
+        (ev) => !(ev.uid === currentUser.uid && ev.source !== 'ics')
+      ),
     }));
     void patchDoc('users', currentUser.uid, {
       calendarSyncEnabled: false,
@@ -211,9 +217,14 @@ export function useCalendarProfileActions({
     });
     if (isLiveFirebase) {
       void disconnectServerGoogleCalendar().catch(() => undefined);
+      // Also remove loaded Google Calendar event docs immediately so onSnapshot
+      // never flashes stale listings if the server disconnect is still in flight.
+      googleEventsToRemove.forEach((ev) => {
+        void removeDoc('calendarEvents', ev.id);
+      });
     }
-    pushToast('Disconnected Google Calendar');
-  }, [isLiveFirebase, currentUser, snapshotRef, setCalendarTokenVersion, setSnapshot, patchDoc, pushToast]);
+    pushToast('Disconnected Google Calendar and cleared synced events');
+  }, [isLiveFirebase, currentUser, snapshotRef, setCalendarTokenVersion, setSnapshot, patchDoc, removeDoc, pushToast]);
 
   const updateSelectedCalendars = useCallback(
     async (calendarIds: string[]) => {
@@ -411,6 +422,11 @@ export function useCalendarProfileActions({
               lastCalendarSyncAt: res.lastSyncedAt,
             },
           },
+          calendarEvents: enabled
+            ? prev.calendarEvents
+            : prev.calendarEvents.filter(
+                (ev) => !(ev.source === 'ics' && ev.feedId === feedId)
+              ),
         }));
         pushToast(enabled ? `Calendar feed enabled (${res.eventCount} events)` : 'Calendar feed paused');
         return true;

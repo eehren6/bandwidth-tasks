@@ -82,97 +82,162 @@ export const TaskCard: React.FC<TaskCardProps> = ({
   };
 
   return (
-    <article className={`task-card ${isDone ? 'done' : ''}`}>
-      {dragHandle}
-      <button
-        type="button"
-        role="checkbox"
-        aria-checked={isDone}
-        className={`task-check-btn ${isDone ? 'checked' : ''}`}
-        onClick={(e) => {
-          if (!isDone) {
-            const rect = e.currentTarget.getBoundingClientRect();
-            const cx = rect.width > 0 ? rect.left + rect.width / 2 : e.clientX;
-            const cy = rect.height > 0 ? rect.top + rect.height / 2 : e.clientY;
-            fireMiniConfetti(cx, cy);
-          }
-          toggleTaskComplete(task.id);
-        }}
-        aria-label={isDone ? `Mark "${task.title}" as incomplete` : `Mark "${task.title}" as complete`}
-      >
-        {isDone && <Icon name="check" size={15} />}
-      </button>
+    <article className={`task-card ${isDone ? 'done' : ''} ${dragHandle ? 'has-drag-handle' : ''}`}>
+      <div className="task-card-top">
+        {dragHandle}
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={isDone}
+          className={`task-check-btn ${isDone ? 'checked' : ''}`}
+          onClick={(e) => {
+            if (!isDone) {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const cx = rect.width > 0 ? rect.left + rect.width / 2 : e.clientX;
+              const cy = rect.height > 0 ? rect.top + rect.height / 2 : e.clientY;
+              fireMiniConfetti(cx, cy);
+            }
+            toggleTaskComplete(task.id);
+          }}
+          aria-label={isDone ? `Mark "${task.title}" as incomplete` : `Mark "${task.title}" as complete`}
+        >
+          {isDone && <Icon name="check" size={15} />}
+        </button>
 
-      <div
-        className="task-body"
-        role="button"
-        tabIndex={0}
-        aria-label={`Edit task: ${task.title}`}
-        onClick={() => onEdit(task)}
-        onKeyDown={(e) => {
-          if (e.target !== e.currentTarget) return;
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            onEdit(task);
-          }
-        }}
-      >
-        <div className="task-title-row">
-          <span className="task-title">{task.title}</span>
-          {taskPriority !== 'none' && (
-            <span
-              className="meta-badge"
-              style={{
-                background: PRIORITY_META[taskPriority].bg,
-                color: PRIORITY_META[taskPriority].color,
-                fontWeight: 700,
-              }}
-              title={`${PRIORITY_META[taskPriority].label} priority`}
-            >
-              <Icon name="flag" size={12} filled />
-              {PRIORITY_META[taskPriority].shortLabel}
-            </span>
-          )}
-          {task.isPrivate && (
-            <span className="meta-badge private" title="Private to your account">
-              <Icon name="lock" size={12} />
-              Private
-            </span>
-          )}
-          {task.assignmentStatus === 'pending' && task.assigneeId !== currentUser.uid && (
-            <span className="meta-badge" title="Waiting for assignee to accept">
-              <Icon name="hourglass_empty" size={12} />
-              Awaiting {assignee?.displayName || 'assignee'}
-            </span>
-          )}
-          {task.assignmentStatus === 'declined' && (
-            <span
-              className="meta-badge"
-              style={{
-                background: 'var(--md-error-container)',
-                color: 'var(--md-on-error-container)',
-              }}
-              title={task.declineReason || 'Declined by assignee'}
-            >
-              <Icon name="person_off" size={12} />
-              {task.declineReason || 'Declined'}
-            </span>
-          )}
-          {task.watcherUids && task.watcherUids.length > 0 && (
-            <span
-              className="meta-badge"
-              title={`Notifies ${task.watcherUids
-                .map((uid) => allMembers.find((m) => m.uid === uid)?.displayName || 'watcher')
-                .join(', ')} when completed`}
-            >
-              <Icon name="visibility" size={12} />
-              {task.watcherUids
-                .map((uid) => allMembers.find((m) => m.uid === uid)?.displayName?.split(' ')[0] || 'Watcher')
-                .join(', ')}
-            </span>
-          )}
+        <div
+          className="task-body"
+          role="button"
+          tabIndex={0}
+          aria-label={`Edit task: ${task.title}`}
+          onClick={() => onEdit(task)}
+          onKeyDown={(e) => {
+            if (e.target !== e.currentTarget) return;
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              onEdit(task);
+            }
+          }}
+        >
+          <div className="task-title-row">
+            <span className="task-title">{task.title}</span>
+            {taskPriority !== 'none' && (
+              <span
+                className="meta-badge"
+                style={{
+                  background: PRIORITY_META[taskPriority].bg,
+                  color: PRIORITY_META[taskPriority].color,
+                  fontWeight: 700,
+                }}
+                title={`${PRIORITY_META[taskPriority].label} priority`}
+              >
+                <Icon name="flag" size={12} filled />
+                {PRIORITY_META[taskPriority].shortLabel}
+              </span>
+            )}
+            {task.isPrivate && (
+              <span className="meta-badge private" title="Private to your account">
+                <Icon name="lock" size={12} />
+                Private
+              </span>
+            )}
+            {task.assignmentStatus === 'pending' && task.assigneeId !== currentUser.uid && (
+              <span className="meta-badge" title="Waiting for assignee to accept">
+                <Icon name="hourglass_empty" size={12} />
+                Awaiting {assignee?.displayName || 'assignee'}
+              </span>
+            )}
+            {task.assignmentStatus === 'declined' && (
+              <span
+                className="meta-badge"
+                style={{
+                  background: 'var(--md-error-container)',
+                  color: 'var(--md-on-error-container)',
+                }}
+                title={task.declineReason || 'Declined by assignee'}
+              >
+                <Icon name="person_off" size={12} />
+                {task.declineReason || 'Declined'}
+              </span>
+            )}
+            {task.watcherUids && task.watcherUids.length > 0 && (
+              <span
+                className="meta-badge"
+                title={`Notifies ${task.watcherUids
+                  .map((uid) => allMembers.find((m) => m.uid === uid)?.displayName || 'watcher')
+                  .join(', ')} when completed`}
+              >
+                <Icon name="visibility" size={12} />
+                {task.watcherUids
+                  .map((uid) => allMembers.find((m) => m.uid === uid)?.displayName?.split(' ')[0] || 'Watcher')
+                  .join(', ')}
+              </span>
+            )}
+          </div>
         </div>
 
+        {/* Right side: Assignee + Bandwidth Pill + Quick Reschedule */}
+        <div className="task-actions">
+          {assignee && (
+            <span
+              className="avatar-circle sm"
+              style={{ background: assignee.avatarColor }}
+              title={`Assigned to ${assignee.displayName}`}
+            >
+              {assignee.initials}
+            </span>
+          )}
+
+          {isDone ? (
+            <button
+              type="button"
+              className="bw-pill used"
+              onClick={openActualEditor}
+              title="Click to adjust actual Bandwidth used"
+            >
+              <Icon name="check_circle" size={14} filled />
+              {displayPct}%
+            </button>
+          ) : (
+            <button
+              type="button"
+              className={`bw-pill ${displayPct >= 30 ? 'heavy' : ''}`}
+              onClick={() => onEdit(task)}
+              title={
+                task.bandwidthOverridePct !== null
+                  ? 'Custom Bandwidth override (click to edit)'
+                  : 'Auto-calculated from Time & Complexity (click to adjust)'
+              }
+            >
+              {displayPct}%
+            </button>
+          )}
+
+          {!isDone && (highlightOverdue || task.isSomeday) && (
+            <button
+              type="button"
+              className="btn btn-tonal btn-sm"
+              onClick={() => moveTaskToDate(task.id, getTodayString())}
+              title={task.isSomeday ? 'Move Someday task to Today' : 'Move overdue task to Today'}
+            >
+              Today
+            </button>
+          )}
+
+          {!isDone && !highlightOverdue && !task.isSomeday && (
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => pushTaskToTomorrow(task.id)}
+              aria-label="Push to tomorrow"
+              title="Push to tomorrow"
+            >
+              <Icon name="event_upcoming" size={18} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="task-card-details" onClick={() => onEdit(task)}>
         <div className="task-meta-row">
           {showListBadge && list && (
             <span className="meta-badge">
@@ -458,67 +523,6 @@ export const TaskCard: React.FC<TaskCardProps> = ({
               Cancel
             </button>
           </form>
-        )}
-      </div>
-
-      {/* Right side: Assignee + Bandwidth Pill + Quick Reschedule */}
-      <div className="task-actions">
-        {assignee && (
-          <span
-            className="avatar-circle sm"
-            style={{ background: assignee.avatarColor }}
-            title={`Assigned to ${assignee.displayName}`}
-          >
-            {assignee.initials}
-          </span>
-        )}
-
-        {isDone ? (
-          <button
-            type="button"
-            className="bw-pill used"
-            onClick={openActualEditor}
-            title="Click to adjust actual Bandwidth used"
-          >
-            <Icon name="check_circle" size={14} filled />
-            {displayPct}%
-          </button>
-        ) : (
-          <button
-            type="button"
-            className={`bw-pill ${displayPct >= 30 ? 'heavy' : ''}`}
-            onClick={() => onEdit(task)}
-            title={
-              task.bandwidthOverridePct !== null
-                ? 'Custom Bandwidth override (click to edit)'
-                : 'Auto-calculated from Time & Complexity (click to adjust)'
-            }
-          >
-            {displayPct}%
-          </button>
-        )}
-
-        {!isDone && (highlightOverdue || task.isSomeday) && (
-          <button
-            type="button"
-            className="btn btn-tonal btn-sm"
-            onClick={() => moveTaskToDate(task.id, getTodayString())}
-            title={task.isSomeday ? 'Move Someday task to Today' : 'Move overdue task to Today'}
-          >
-            Today
-          </button>
-        )}
-
-        {!isDone && !highlightOverdue && !task.isSomeday && (
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => pushTaskToTomorrow(task.id)}
-            aria-label="Push to tomorrow"
-            title="Push to tomorrow"
-          >
-            <Icon name="event_upcoming" size={18} />
-          </button>
         )}
       </div>
     </article>

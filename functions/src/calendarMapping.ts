@@ -282,3 +282,12 @@ export function taskSyncFieldsUnchanged(before: TaskDoc, after: TaskDoc): boolea
     (before.assignmentStatus || 'accepted') === (after.assignmentStatus || 'accepted')
   );
 }
+
+/**
+ * Returns true if a stored calendarEvents document came from Google Calendar
+ * (including legacy docs written before the `source` field existed) and should
+ * be removed when disconnecting Google Calendar. Preserves separate ICS feeds.
+ */
+export function isGoogleCalendarEventDoc(data: { source?: unknown } | undefined | null): boolean {
+  return data?.source !== 'ics';
+}
