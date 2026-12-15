@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ComplexityLevel,
   ListSortMode,
@@ -343,20 +343,48 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
   };
 
   const [activeSection, setActiveSection] = useState<SettingsSectionId>('profile');
+  const sectionRefs = useRef<Partial<Record<SettingsSectionId, HTMLDivElement | null>>>({});
+  const jumpLockUntilRef = useRef<number>(0);
+
+  const jumpToSection = (sectionId: SettingsSectionId) => {
+    setActiveSection(sectionId);
+    jumpLockUntilRef.current = Date.now() + 700;
+    const el = sectionRefs.current[sectionId];
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  useEffect(() => {
+    if (typeof IntersectionObserver === 'undefined') return;
+    const elements = SETTINGS_SECTIONS.map((s) => sectionRefs.current[s.id]).filter(
+      (el): el is HTMLDivElement => Boolean(el)
+    );
+    if (elements.length === 0) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (Date.now() < jumpLockUntilRef.current) return;
+        const visible = entries
+          .filter((entry) => entry.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        if (visible.length > 0) {
+          const id = visible[0].target.getAttribute('data-settings-section') as SettingsSectionId | null;
+          if (id) setActiveSection(id);
+        }
+      },
+      { rootMargin: '-96px 0px -55% 0px', threshold: 0 }
+    );
+    elements.forEach((el) => observer.observe(el));
+    return () => observer.disconnect();
+  }, []);
 
   return (
     <div className="content-container">
-      {/* Settings Section Navigation */}
+      {/* Settings Section Jump Navigation (sticky single-screen view) */}
       <nav
         role="tablist"
         aria-label="Settings sections"
-        className="m3-card elevated"
-        style={{
-          display: 'flex',
-          gap: 8,
-          flexWrap: 'wrap',
-          padding: '10px 12px',
-        }}
+        className="m3-card elevated settings-jump-nav"
       >
         {SETTINGS_SECTIONS.map((sec) => {
           const isSelected = activeSection === sec.id;
@@ -369,7 +397,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
               role="tab"
               aria-selected={isSelected}
               className={`chip ${isSelected ? 'selected' : ''}`}
-              onClick={() => setActiveSection(sec.id)}
+              onClick={() => jumpToSection(sec.id)}
             >
               <Icon name={sec.icon} size={16} filled={isSelected} />
               <span>{label}</span>
@@ -378,8 +406,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
         })}
       </nav>
 
-      {/* 1. Profile & Privacy */}
-      {activeSection === 'profile' && (
+      <div
+        id="settings-section-profile"
+        data-settings-section="profile"
+        ref={(el) => {
+          sectionRefs.current.profile = el;
+        }}
+        className="settings-section-group"
+      >
+        <div className="settings-section-heading">
+          <Icon name="group" size={16} />
+          <span>Profile &amp; Workspace</span>
+        </div>
       <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <span
@@ -464,154 +502,388 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
           </button>
         </div>
       </section>
-      )}
 
-      {/* 2. Export Workspace CSV & Import from TickTick */}
-      {activeSection === 'data' && (
-      <>
       <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <Icon name="download" size={22} style={{ color: 'var(--md-primary)' }} />
+            <Icon name="group" size={22} style={{ color: 'var(--md-primary)' }} />
             <div>
-              <h2 style={{ fontSize: 18 }}>Export Workspace Data (CSV)</h2>
+              <h2 style={{ fontSize: 18 }}>
+                Workspace Members ({allMembers.length} / {MAX_WORKSPACE_MEMBERS})
+              </h2>
               <div style={{ fontSize: 12.5, color: 'var(--md-on-surface-variant)' }}>
-                Download all your visible tasks, notes, subtasks, custom fields, lists, and tags in a single CSV spreadsheet
+                Flexible for solo, couple, household, or small team up to {MAX_WORKSPACE_MEMBERS} Google accounts
               </div>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <button type="button" className="btn btn-tonal btn-sm" onClick={copyInviteCode}>
+              <Icon name="content_copy" size={15} />
+              Invite: {household.inviteCode}
+            </button>
+            {mode === 'firebase' && (
+              <button
+                type="button"
+                className="btn btn-outlined btn-sm"
+                disabled={rotatingCode}
+                title="Generate a fresh 10-character invite code and expire the previous code"
+                onClick={async () => {
+                  setRotatingCode(true);
+                  await rotateInviteCode();
+                  setRotatingCode(false);
+                }}
+              >
+                <Icon name="refresh" size={15} />
+                {rotatingCode ? 'Rotating…' : 'Rotate Code'}
+              </button>
+            )}
+            {mode === 'firebase' ? (
+              <button type="button" className="btn btn-outlined btn-sm" onClick={signOutGoogle}>
+                Sign Out
+              </button>
+            ) : (
+              <button type="button" className="btn btn-filled btn-sm" onClick={signInWithGoogle}>
+                <Icon name="login" size={16} />
+                {firebaseReady ? 'Sign in with Google' : 'Connect Firebase'}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Member list */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {allMembers.map((member) => (
+            <div
+              key={member.uid}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 10,
+                padding: '8px 12px',
+                borderRadius: 12,
+                background: 'var(--md-surface-container-low)',
+                border: '1px solid var(--md-outline-variant)',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: '1 1 170px', minWidth: 0 }}>
+                <span
+                  className="avatar-circle"
+                  style={{ background: member.avatarColor, flexShrink: 0 }}
+                >
+                  {member.initials}
+                </span>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div
+                    style={{
+                      fontWeight: 600,
+                      fontSize: 13.5,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {member.displayName} {member.uid === currentUser.uid ? '(You)' : ''}
+                  </div>
+                  <div
+                    title={member.email}
+                    style={{
+                      fontSize: 12,
+                      color: 'var(--md-on-surface-variant)',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {member.email}
+                  </div>
+                </div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0, marginLeft: 'auto' }}>
+                <span className="meta-badge" style={{ whiteSpace: 'nowrap' }}>
+                  <Icon name={member.shareTasksWithGroup ? 'visibility' : 'visibility_off'} size={13} />
+                  {member.shareTasksWithGroup ? 'Tasks visible' : 'Tasks private'}
+                </span>
+                {mode === 'demo' && member.uid !== currentUser.uid && (
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    style={{ width: 28, height: 28 }}
+                    onClick={() => removeDemoMember(member.uid)}
+                    aria-label={`Remove ${member.displayName}`}
+                    title={`Remove ${member.displayName}`}
+                  >
+                    <Icon name="person_remove" size={16} />
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Add up to 5 members in Preview Mode */}
+        {mode === 'demo' && allMembers.length < MAX_WORKSPACE_MEMBERS && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (addDemoMember(newMemberName, newMemberEmail)) {
+                setNewMemberName('');
+                setNewMemberEmail('');
+              }
+            }}
+            style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}
+          >
+            <input
+              type="text"
+              className="m3-input"
+              style={{ flex: 1, minWidth: 140 }}
+              placeholder="Add member name (e.g. Jordan)"
+              value={newMemberName}
+              onChange={(e) => setNewMemberName(e.target.value)}
+            />
+            <input
+              type="email"
+              className="m3-input"
+              style={{ flex: 1, minWidth: 160 }}
+              placeholder="Email (optional)"
+              value={newMemberEmail}
+              onChange={(e) => setNewMemberEmail(e.target.value)}
+            />
+            <button type="submit" className="btn btn-tonal">
+              <Icon name="person_add" size={16} />
+              Add Member
+            </button>
+          </form>
+        )}
+
+        {/* Join via invite code */}
+        {mode === 'firebase' && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const joined = await joinHouseholdByCode(joinCode);
+              if (joined) {
+                setJoinCode('');
+              }
+            }}
+            style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}
+          >
+            <input
+              type="text"
+              className="m3-input"
+              style={{ flex: '1 1 160px', minWidth: 0 }}
+              placeholder="Invite code (e.g. BW-R276)"
+              value={joinCode}
+              onChange={(e) => setJoinCode(e.target.value)}
+            />
+            <button type="submit" className="btn btn-outlined" style={{ flexShrink: 0 }}>
+              Join
+            </button>
+          </form>
+        )}
+      </section>
+
+      <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <Icon name="policy" size={22} style={{ color: 'var(--md-primary)' }} />
+          <div>
+            <h2 style={{ fontSize: 18 }}>Privacy, Terms &amp; Account Deletion</h2>
+            <div style={{ fontSize: 12.5, color: 'var(--md-on-surface-variant)' }}>
+              Review legal policies or permanently remove your account and data
+            </div>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+          <button
+            type="button"
+            className="btn btn-outlined btn-sm"
+            onClick={() => openExternalUrl('https://bandwidth-tasks-app.web.app/privacy.html')}
+          >
+            <Icon name="privacy_tip" size={16} />
+            Privacy Policy
+          </button>
+          <button
+            type="button"
+            className="btn btn-outlined btn-sm"
+            onClick={() => openExternalUrl('https://bandwidth-tasks-app.web.app/terms.html')}
+          >
+            <Icon name="description" size={16} />
+            Terms of Service
+          </button>
+        </div>
+
+        <div
+          className="m3-card"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 12,
+            borderColor: 'var(--md-error-container)',
+            background: 'color-mix(in srgb, var(--md-error-container) 22%, var(--md-surface-container-lowest))',
+          }}
+        >
+          <div style={{ flex: '1 1 220px' }}>
+            <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--md-error)' }}>
+              Delete Account &amp; Data
+            </div>
+            <div style={{ fontSize: 12.5, color: 'var(--md-on-surface-variant)' }}>
+              Permanently deletes your personal Bandwidth data, private items, Google Calendar link,
+              and profile (plus your workspace if you are the sole member).
             </div>
           </div>
           <button
             type="button"
-            className="btn btn-filled btn-sm"
-            disabled={exportingCsv}
-            onClick={() => void handleExportCsv()}
-          >
-            <Icon name="file_download" size={16} />
-            {exportingCsv ? 'Exporting…' : 'Export CSV'}
-          </button>
-        </div>
-
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <span className="meta-badge">{visibleTasks.length} tasks</span>
-          <span className="meta-badge">{visibleNotes.length} notes</span>
-          <span className="meta-badge">{visibleLists.length} lists</span>
-          <span className="meta-badge">{tags.length} tags</span>
-        </div>
-
-        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
-          <input
-            type="checkbox"
-            checked={exportIncludeCompleted}
-            onChange={(e) => setExportIncludeCompleted(e.target.checked)}
-          />
-          Include completed tasks in export
-        </label>
-      </section>
-
-      <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <Icon name="upload_file" size={22} style={{ color: 'var(--md-primary)' }} />
-            <div>
-              <h2 style={{ fontSize: 18 }}>Import from TickTick</h2>
-              <div style={{ fontSize: 12.5, color: 'var(--md-on-surface-variant)' }}>
-                Export your CSV in TickTick (Settings → Backup &amp; Restore → Generate Backup) and load it here
-              </div>
-            </div>
-          </div>
-          <label className="btn btn-filled btn-sm" style={{ cursor: 'pointer' }}>
-            <Icon name="folder_open" size={16} />
-            Choose TickTick CSV
-            <input type="file" accept=".csv,text/csv" onChange={handleTickTickFile} style={{ display: 'none' }} />
-          </label>
-        </div>
-
-        <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 13 }}>
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
-            <input
-              type="checkbox"
-              checked={includeCompleted}
-              onChange={(e) => setIncludeCompleted(e.target.checked)}
-            />
-            Include completed tasks
-          </label>
-          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
-            <input
-              type="checkbox"
-              checked={mapPriority}
-              onChange={(e) => setMapPriority(e.target.checked)}
-            />
-            Map TickTick Priority → Complexity
-          </label>
-        </div>
-
-        {tickTickPreview && (
-          <div className="m3-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ fontWeight: 700, fontSize: 13.5 }}>
-              Preview: {tickTickFileName}
-            </div>
-            {tickTickPreview.warnings.length > 0 ? (
-              <div className="bw-banner error">{tickTickPreview.warnings[0]}</div>
-            ) : (
-              <>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                  <span className="meta-badge">{tickTickPreview.tasks.length} tasks</span>
-                  <span className="meta-badge">{tickTickPreview.notes.length} notes</span>
-                  <span className="meta-badge">{tickTickPreview.listNames.length} lists</span>
-                  <span className="meta-badge">{tickTickPreview.tagNames.length} tags</span>
-                  {tickTickPreview.skippedCompletedCount > 0 && (
-                    <span className="meta-badge">
-                      {tickTickPreview.skippedCompletedCount} completed skipped
-                    </span>
-                  )}
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                  <button
-                    type="button"
-                    className="btn btn-text btn-sm"
-                    onClick={() => {
-                      setTickTickCsvText('');
-                      setTickTickFileName('');
-                    }}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-filled btn-sm"
-                    onClick={runTickTickImport}
-                    disabled={tickTickPreview.tasks.length === 0 && tickTickPreview.notes.length === 0}
-                  >
-                    <Icon name="download_done" size={16} />
-                    Import into Workspace
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-        )}
-
-        {importSummaryMsg && (
-          <div
-            style={{
-              padding: '10px 14px',
-              borderRadius: 12,
-              background: 'var(--md-success-container)',
-              color: 'var(--md-on-success-container)',
-              fontSize: 13,
-              fontWeight: 600,
+            className="btn btn-danger-text btn-sm"
+            onClick={() => {
+              setDeleteConfirmText('');
+              setDeleteDialogOpen(true);
             }}
           >
-            {importSummaryMsg}
-          </div>
-        )}
+            <Icon name="delete_forever" size={16} />
+            Delete Account
+          </button>
+        </div>
       </section>
-      </>
-      )}
+      </div>
 
-      {/* 3. Material You Theme Studio */}
-      {activeSection === 'appearance' && (
-      <>
+      <div
+        id="settings-section-bandwidth"
+        data-settings-section="bandwidth"
+        ref={(el) => {
+          sectionRefs.current.bandwidth = el;
+        }}
+        className="settings-section-group"
+      >
+        <div className="settings-section-heading">
+          <Icon name="speed" size={16} />
+          <span>{currentUser.bandwidth.metricName || 'Bandwidth'}</span>
+        </div>
+      <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <Icon name="speed" size={22} style={{ color: 'var(--md-primary)' }} />
+          <div>
+            <h2 style={{ fontSize: 18 }}>Personal {currentUser.bandwidth.metricName} Engine</h2>
+            <div style={{ fontSize: 12.5, color: 'var(--md-on-surface-variant)' }}>
+              Fine-tune daily active hours, weekday capacity, multipliers, or rename the metric
+            </div>
+          </div>
+        </div>
+
+        <div className="grid-3">
+          <div className="field-group">
+            <label className="field-label">Metric Display Name</label>
+            <input
+              type="text"
+              className="m3-input"
+              value={currentUser.bandwidth.metricName}
+              onChange={(e) => updateBandwidthSettings({ metricName: e.target.value })}
+              placeholder="Bandwidth"
+            />
+          </div>
+          <div className="field-group">
+            <label className="field-label">Active Hours = 100% Day</label>
+            <NumericDraftInput
+              min={2}
+              max={16}
+              step={0.5}
+              value={currentUser.bandwidth.dailyActiveHours}
+              onCommit={(val) => updateBandwidthSettings({ dailyActiveHours: val })}
+            />
+          </div>
+          <div className="field-group">
+            <label className="field-label">Amber Warning Threshold (%)</label>
+            <NumericDraftInput
+              min={50}
+              max={100}
+              step={1}
+              value={currentUser.bandwidth.warningThresholdPct}
+              onCommit={(val) => updateBandwidthSettings({ warningThresholdPct: Math.round(val) })}
+            />
+          </div>
+        </div>
+
+        <div className="field-group">
+          <label className="field-label">Default Capacity % by Day of Week</label>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(80px, 1fr))', gap: 8 }}>
+            {WEEKDAYS.map((day, idx) => (
+              <div key={day} className="m3-card" style={{ padding: 8, textAlign: 'center' }}>
+                <div style={{ fontSize: 11.5, fontWeight: 700, marginBottom: 4 }}>{day}</div>
+                <NumericDraftInput
+                  min={10}
+                  max={200}
+                  step={5}
+                  style={{ padding: '4px 6px', textAlign: 'center', fontSize: 13 }}
+                  value={currentUser.bandwidth.weekdayCapacity[idx]}
+                  onCommit={(val) => handleWeekdayCapChange(idx, Math.round(val))}
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="field-group">
+          <label className="field-label">Complexity Multipliers</label>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 8 }}>
+            {(['low', 'medium', 'high', 'draining'] as ComplexityLevel[]).map((lvl) => (
+              <div key={lvl} className="m3-card" style={{ padding: 10 }}>
+                <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>
+                  {COMPLEXITY_META[lvl].label}
+                </div>
+                <NumericDraftInput
+                  step={0.05}
+                  min={0.25}
+                  max={4}
+                  style={{ padding: '5px 8px' }}
+                  value={currentUser.bandwidth.complexityMultipliers[lvl]}
+                  onCommit={(val) => handleMultiplierChange(lvl, val)}
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+          <div>
+            <div style={{ fontWeight: 600, fontSize: 13.5 }}>Count Google Calendar Events in Daily Load</div>
+            <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+              Automatically deduct synced calendar meetings from your daily headroom
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-label="Count Google Calendar Events in Daily Load"
+            aria-checked={currentUser.bandwidth.includeCalendarEvents}
+            className={`m3-switch ${currentUser.bandwidth.includeCalendarEvents ? 'on' : ''}`}
+            onClick={() =>
+              updateBandwidthSettings({
+                includeCalendarEvents: !currentUser.bandwidth.includeCalendarEvents,
+              })
+            }
+          >
+            <span className="m3-switch-thumb" />
+          </button>
+        </div>
+      </section>
+      </div>
+
+      <div
+        id="settings-section-appearance"
+        data-settings-section="appearance"
+        ref={(el) => {
+          sectionRefs.current.appearance = el;
+        }}
+        className="settings-section-group"
+      >
+        <div className="settings-section-heading">
+          <Icon name="palette" size={16} />
+          <span>Appearance &amp; Layout</span>
+        </div>
       <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <Icon name="palette" size={22} style={{ color: 'var(--md-primary)' }} />
@@ -800,11 +1072,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
           </select>
         </div>
       </section>
-      </>
-      )}
+      </div>
 
-      {/* 4b. Daily Morning Briefing */}
-      {activeSection === 'notifications' && (
+      <div
+        id="settings-section-notifications"
+        data-settings-section="notifications"
+        ref={(el) => {
+          sectionRefs.current.notifications = el;
+        }}
+        className="settings-section-group"
+      >
+        <div className="settings-section-heading">
+          <Icon name="notifications_active" size={16} />
+          <span>Alerts &amp; Android</span>
+        </div>
       <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -916,459 +1197,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
           </div>
         )}
       </section>
-      )}
 
-      {/* 5. Personal Bandwidth Engine Configuration */}
-      {activeSection === 'bandwidth' && (
-      <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <Icon name="speed" size={22} style={{ color: 'var(--md-primary)' }} />
-          <div>
-            <h2 style={{ fontSize: 18 }}>Personal {currentUser.bandwidth.metricName} Engine</h2>
-            <div style={{ fontSize: 12.5, color: 'var(--md-on-surface-variant)' }}>
-              Fine-tune daily active hours, weekday capacity, multipliers, or rename the metric
-            </div>
-          </div>
-        </div>
-
-        <div className="grid-3">
-          <div className="field-group">
-            <label className="field-label">Metric Display Name</label>
-            <input
-              type="text"
-              className="m3-input"
-              value={currentUser.bandwidth.metricName}
-              onChange={(e) => updateBandwidthSettings({ metricName: e.target.value })}
-              placeholder="Bandwidth"
-            />
-          </div>
-          <div className="field-group">
-            <label className="field-label">Active Hours = 100% Day</label>
-            <NumericDraftInput
-              min={2}
-              max={16}
-              step={0.5}
-              value={currentUser.bandwidth.dailyActiveHours}
-              onCommit={(val) => updateBandwidthSettings({ dailyActiveHours: val })}
-            />
-          </div>
-          <div className="field-group">
-            <label className="field-label">Amber Warning Threshold (%)</label>
-            <NumericDraftInput
-              min={50}
-              max={100}
-              step={1}
-              value={currentUser.bandwidth.warningThresholdPct}
-              onCommit={(val) => updateBandwidthSettings({ warningThresholdPct: Math.round(val) })}
-            />
-          </div>
-        </div>
-
-        <div className="field-group">
-          <label className="field-label">Default Capacity % by Day of Week</label>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(80px, 1fr))', gap: 8 }}>
-            {WEEKDAYS.map((day, idx) => (
-              <div key={day} className="m3-card" style={{ padding: 8, textAlign: 'center' }}>
-                <div style={{ fontSize: 11.5, fontWeight: 700, marginBottom: 4 }}>{day}</div>
-                <NumericDraftInput
-                  min={10}
-                  max={200}
-                  step={5}
-                  style={{ padding: '4px 6px', textAlign: 'center', fontSize: 13 }}
-                  value={currentUser.bandwidth.weekdayCapacity[idx]}
-                  onCommit={(val) => handleWeekdayCapChange(idx, Math.round(val))}
-                />
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="field-group">
-          <label className="field-label">Complexity Multipliers</label>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 8 }}>
-            {(['low', 'medium', 'high', 'draining'] as ComplexityLevel[]).map((lvl) => (
-              <div key={lvl} className="m3-card" style={{ padding: 10 }}>
-                <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>
-                  {COMPLEXITY_META[lvl].label}
-                </div>
-                <NumericDraftInput
-                  step={0.05}
-                  min={0.25}
-                  max={4}
-                  style={{ padding: '5px 8px' }}
-                  value={currentUser.bandwidth.complexityMultipliers[lvl]}
-                  onCommit={(val) => handleMultiplierChange(lvl, val)}
-                />
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-          <div>
-            <div style={{ fontWeight: 600, fontSize: 13.5 }}>Count Google Calendar Events in Daily Load</div>
-            <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
-              Automatically deduct synced calendar meetings from your daily headroom
-            </div>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-label="Count Google Calendar Events in Daily Load"
-            aria-checked={currentUser.bandwidth.includeCalendarEvents}
-            className={`m3-switch ${currentUser.bandwidth.includeCalendarEvents ? 'on' : ''}`}
-            onClick={() =>
-              updateBandwidthSettings({
-                includeCalendarEvents: !currentUser.bandwidth.includeCalendarEvents,
-              })
-            }
-          >
-            <span className="m3-switch-thumb" />
-          </button>
-        </div>
-      </section>
-      )}
-
-      {/* 6. Workspace Members (up to 5) */}
-      {activeSection === 'profile' && (
-      <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <Icon name="group" size={22} style={{ color: 'var(--md-primary)' }} />
-            <div>
-              <h2 style={{ fontSize: 18 }}>
-                Workspace Members ({allMembers.length} / {MAX_WORKSPACE_MEMBERS})
-              </h2>
-              <div style={{ fontSize: 12.5, color: 'var(--md-on-surface-variant)' }}>
-                Flexible for solo, couple, household, or small team up to {MAX_WORKSPACE_MEMBERS} Google accounts
-              </div>
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <button type="button" className="btn btn-tonal btn-sm" onClick={copyInviteCode}>
-              <Icon name="content_copy" size={15} />
-              Invite: {household.inviteCode}
-            </button>
-            {mode === 'firebase' && (
-              <button
-                type="button"
-                className="btn btn-outlined btn-sm"
-                disabled={rotatingCode}
-                title="Generate a fresh 10-character invite code and expire the previous code"
-                onClick={async () => {
-                  setRotatingCode(true);
-                  await rotateInviteCode();
-                  setRotatingCode(false);
-                }}
-              >
-                <Icon name="refresh" size={15} />
-                {rotatingCode ? 'Rotating…' : 'Rotate Code'}
-              </button>
-            )}
-            {mode === 'firebase' ? (
-              <button type="button" className="btn btn-outlined btn-sm" onClick={signOutGoogle}>
-                Sign Out
-              </button>
-            ) : (
-              <button type="button" className="btn btn-filled btn-sm" onClick={signInWithGoogle}>
-                <Icon name="login" size={16} />
-                {firebaseReady ? 'Sign in with Google' : 'Connect Firebase'}
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Member list */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {allMembers.map((member) => (
-            <div
-              key={member.uid}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-                gap: 10,
-                padding: '8px 12px',
-                borderRadius: 12,
-                background: 'var(--md-surface-container-low)',
-                border: '1px solid var(--md-outline-variant)',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: '1 1 170px', minWidth: 0 }}>
-                <span
-                  className="avatar-circle"
-                  style={{ background: member.avatarColor, flexShrink: 0 }}
-                >
-                  {member.initials}
-                </span>
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div
-                    style={{
-                      fontWeight: 600,
-                      fontSize: 13.5,
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {member.displayName} {member.uid === currentUser.uid ? '(You)' : ''}
-                  </div>
-                  <div
-                    title={member.email}
-                    style={{
-                      fontSize: 12,
-                      color: 'var(--md-on-surface-variant)',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {member.email}
-                  </div>
-                </div>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0, marginLeft: 'auto' }}>
-                <span className="meta-badge" style={{ whiteSpace: 'nowrap' }}>
-                  <Icon name={member.shareTasksWithGroup ? 'visibility' : 'visibility_off'} size={13} />
-                  {member.shareTasksWithGroup ? 'Tasks visible' : 'Tasks private'}
-                </span>
-                {mode === 'demo' && member.uid !== currentUser.uid && (
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    style={{ width: 28, height: 28 }}
-                    onClick={() => removeDemoMember(member.uid)}
-                    aria-label={`Remove ${member.displayName}`}
-                    title={`Remove ${member.displayName}`}
-                  >
-                    <Icon name="person_remove" size={16} />
-                  </button>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-
-        {/* Add up to 5 members in Preview Mode */}
-        {mode === 'demo' && allMembers.length < MAX_WORKSPACE_MEMBERS && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (addDemoMember(newMemberName, newMemberEmail)) {
-                setNewMemberName('');
-                setNewMemberEmail('');
-              }
-            }}
-            style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}
-          >
-            <input
-              type="text"
-              className="m3-input"
-              style={{ flex: 1, minWidth: 140 }}
-              placeholder="Add member name (e.g. Jordan)"
-              value={newMemberName}
-              onChange={(e) => setNewMemberName(e.target.value)}
-            />
-            <input
-              type="email"
-              className="m3-input"
-              style={{ flex: 1, minWidth: 160 }}
-              placeholder="Email (optional)"
-              value={newMemberEmail}
-              onChange={(e) => setNewMemberEmail(e.target.value)}
-            />
-            <button type="submit" className="btn btn-tonal">
-              <Icon name="person_add" size={16} />
-              Add Member
-            </button>
-          </form>
-        )}
-
-        {/* Join via invite code */}
-        {mode === 'firebase' && (
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              const joined = await joinHouseholdByCode(joinCode);
-              if (joined) {
-                setJoinCode('');
-              }
-            }}
-            style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}
-          >
-            <input
-              type="text"
-              className="m3-input"
-              style={{ flex: '1 1 160px', minWidth: 0 }}
-              placeholder="Invite code (e.g. BW-R276)"
-              value={joinCode}
-              onChange={(e) => setJoinCode(e.target.value)}
-            />
-            <button type="submit" className="btn btn-outlined" style={{ flexShrink: 0 }}>
-              Join
-            </button>
-          </form>
-        )}
-      </section>
-      )}
-
-      {activeSection === 'profile' && (
-      <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <Icon name="policy" size={22} style={{ color: 'var(--md-primary)' }} />
-          <div>
-            <h2 style={{ fontSize: 18 }}>Privacy, Terms &amp; Account Deletion</h2>
-            <div style={{ fontSize: 12.5, color: 'var(--md-on-surface-variant)' }}>
-              Review legal policies or permanently remove your account and data
-            </div>
-          </div>
-        </div>
-
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-          <button
-            type="button"
-            className="btn btn-outlined btn-sm"
-            onClick={() => openExternalUrl('https://bandwidth-tasks-app.web.app/privacy.html')}
-          >
-            <Icon name="privacy_tip" size={16} />
-            Privacy Policy
-          </button>
-          <button
-            type="button"
-            className="btn btn-outlined btn-sm"
-            onClick={() => openExternalUrl('https://bandwidth-tasks-app.web.app/terms.html')}
-          >
-            <Icon name="description" size={16} />
-            Terms of Service
-          </button>
-        </div>
-
-        <div
-          className="m3-card"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: 12,
-            borderColor: 'var(--md-error-container)',
-            background: 'color-mix(in srgb, var(--md-error-container) 22%, var(--md-surface-container-lowest))',
-          }}
-        >
-          <div style={{ flex: '1 1 220px' }}>
-            <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--md-error)' }}>
-              Delete Account &amp; Data
-            </div>
-            <div style={{ fontSize: 12.5, color: 'var(--md-on-surface-variant)' }}>
-              Permanently deletes your personal Bandwidth data, private items, Google Calendar link,
-              and profile (plus your workspace if you are the sole member).
-            </div>
-          </div>
-          <button
-            type="button"
-            className="btn btn-danger-text btn-sm"
-            onClick={() => {
-              setDeleteConfirmText('');
-              setDeleteDialogOpen(true);
-            }}
-          >
-            <Icon name="delete_forever" size={16} />
-            Delete Account
-          </button>
-        </div>
-      </section>
-      )}
-
-      {deleteDialogOpen && (
-        <ModalDialog
-          onClose={() => {
-            if (!deletingAccount) setDeleteDialogOpen(false);
-          }}
-          ariaLabel="Delete Account and Data"
-        >
-          <div className="dialog-header">
-            <h2 style={{ fontSize: 18, color: 'var(--md-error)' }}>Delete Account &amp; Data?</h2>
-            <button
-              type="button"
-              className="icon-btn"
-              disabled={deletingAccount}
-              onClick={() => setDeleteDialogOpen(false)}
-              aria-label="Close"
-            >
-              <Icon name="close" />
-            </button>
-          </div>
-          <div className="dialog-body">
-            <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.5 }}>
-              This action is <strong>permanent and cannot be undone</strong>. It will delete your
-              personal Bandwidth history, calendar overrides, private tasks/lists/notes, Google
-              Calendar connection, and account login.
-            </p>
-            <p style={{ margin: 0, fontSize: 13, color: 'var(--md-on-surface-variant)', lineHeight: 1.5 }}>
-              {allMembers.length <= 1
-                ? 'Because you are the only member of this workspace, all tasks, notes, lists, and tags in the workspace will also be deleted.'
-                : 'Shared workspace items will remain available for other members, and open shared tasks assigned to you will be reassigned to another member.'}
-            </p>
-            <div className="field-group" style={{ marginTop: 4 }}>
-              <label className="field-label" htmlFor="delete-account-confirm-input">
-                Type <strong>DELETE</strong> to confirm
-              </label>
-              <input
-                id="delete-account-confirm-input"
-                type="text"
-                className="m3-input"
-                placeholder="DELETE"
-                value={deleteConfirmText}
-                onChange={(e) => setDeleteConfirmText(e.target.value)}
-                disabled={deletingAccount}
-                autoComplete="off"
-              />
-            </div>
-          </div>
-          <div className="dialog-footer">
-            <button
-              type="button"
-              className="btn btn-outlined btn-sm"
-              disabled={deletingAccount || exportingCsv}
-              onClick={() => void handleExportCsv()}
-            >
-              <Icon name="file_download" size={16} />
-              Export CSV First
-            </button>
-            <div style={{ display: 'flex', gap: 8, marginLeft: 'auto' }}>
-              <button
-                type="button"
-                className="btn btn-text btn-sm"
-                disabled={deletingAccount}
-                onClick={() => setDeleteDialogOpen(false)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn btn-filled btn-sm"
-                style={{ background: 'var(--md-error)', color: 'var(--md-on-error)' }}
-                disabled={deletingAccount || deleteConfirmText.trim().toUpperCase() !== 'DELETE'}
-                onClick={async () => {
-                  setDeletingAccount(true);
-                  const res = await deleteMyAccount();
-                  setDeletingAccount(false);
-                  if (res.ok) {
-                    setDeleteDialogOpen(false);
-                  }
-                }}
-              >
-                {deletingAccount ? 'Deleting…' : 'Permanently Delete'}
-              </button>
-            </div>
-          </div>
-        </ModalDialog>
-      )}
-
-      {/* 7. Alerts & Android Device Controls */}
-      {activeSection === 'notifications' && (
       <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         {/* Native Android Home-Screen Widget & Persistent Quick-Add Notification */}
         <div className="m3-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -1514,10 +1343,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
           </button>
         </div>
       </section>
-      )}
+      </div>
 
-      {/* 8. Google Calendar 2-Way Sync */}
-      {activeSection === 'calendar' && (
+      <div
+        id="settings-section-calendar"
+        data-settings-section="calendar"
+        ref={(el) => {
+          sectionRefs.current.calendar = el;
+        }}
+        className="settings-section-group"
+      >
+        <div className="settings-section-heading">
+          <Icon name="calendar_month" size={16} />
+          <span>Calendar Sync</span>
+        </div>
       <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         {/* Google Calendar 2-Way Sync */}
         <div className="m3-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -2018,9 +1857,159 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
           )}
         </div>
       </section>
-      )}
+      </div>
 
-      {activeSection === 'data' && mode === 'demo' && (
+      <div
+        id="settings-section-data"
+        data-settings-section="data"
+        ref={(el) => {
+          sectionRefs.current.data = el;
+        }}
+        className="settings-section-group"
+      >
+        <div className="settings-section-heading">
+          <Icon name="upload_file" size={16} />
+          <span>Import &amp; Data</span>
+        </div>
+      <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Icon name="download" size={22} style={{ color: 'var(--md-primary)' }} />
+            <div>
+              <h2 style={{ fontSize: 18 }}>Export Workspace Data (CSV)</h2>
+              <div style={{ fontSize: 12.5, color: 'var(--md-on-surface-variant)' }}>
+                Download all your visible tasks, notes, subtasks, custom fields, lists, and tags in a single CSV spreadsheet
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn btn-filled btn-sm"
+            disabled={exportingCsv}
+            onClick={() => void handleExportCsv()}
+          >
+            <Icon name="file_download" size={16} />
+            {exportingCsv ? 'Exporting…' : 'Export CSV'}
+          </button>
+        </div>
+
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <span className="meta-badge">{visibleTasks.length} tasks</span>
+          <span className="meta-badge">{visibleNotes.length} notes</span>
+          <span className="meta-badge">{visibleLists.length} lists</span>
+          <span className="meta-badge">{tags.length} tags</span>
+        </div>
+
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
+          <input
+            type="checkbox"
+            checked={exportIncludeCompleted}
+            onChange={(e) => setExportIncludeCompleted(e.target.checked)}
+          />
+          Include completed tasks in export
+        </label>
+      </section>
+
+      <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Icon name="upload_file" size={22} style={{ color: 'var(--md-primary)' }} />
+            <div>
+              <h2 style={{ fontSize: 18 }}>Import from TickTick</h2>
+              <div style={{ fontSize: 12.5, color: 'var(--md-on-surface-variant)' }}>
+                Export your CSV in TickTick (Settings → Backup &amp; Restore → Generate Backup) and load it here
+              </div>
+            </div>
+          </div>
+          <label className="btn btn-filled btn-sm" style={{ cursor: 'pointer' }}>
+            <Icon name="folder_open" size={16} />
+            Choose TickTick CSV
+            <input type="file" accept=".csv,text/csv" onChange={handleTickTickFile} style={{ display: 'none' }} />
+          </label>
+        </div>
+
+        <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 13 }}>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={includeCompleted}
+              onChange={(e) => setIncludeCompleted(e.target.checked)}
+            />
+            Include completed tasks
+          </label>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={mapPriority}
+              onChange={(e) => setMapPriority(e.target.checked)}
+            />
+            Map TickTick Priority → Complexity
+          </label>
+        </div>
+
+        {tickTickPreview && (
+          <div className="m3-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+              Preview: {tickTickFileName}
+            </div>
+            {tickTickPreview.warnings.length > 0 ? (
+              <div className="bw-banner error">{tickTickPreview.warnings[0]}</div>
+            ) : (
+              <>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  <span className="meta-badge">{tickTickPreview.tasks.length} tasks</span>
+                  <span className="meta-badge">{tickTickPreview.notes.length} notes</span>
+                  <span className="meta-badge">{tickTickPreview.listNames.length} lists</span>
+                  <span className="meta-badge">{tickTickPreview.tagNames.length} tags</span>
+                  {tickTickPreview.skippedCompletedCount > 0 && (
+                    <span className="meta-badge">
+                      {tickTickPreview.skippedCompletedCount} completed skipped
+                    </span>
+                  )}
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-text btn-sm"
+                    onClick={() => {
+                      setTickTickCsvText('');
+                      setTickTickFileName('');
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-filled btn-sm"
+                    onClick={runTickTickImport}
+                    disabled={tickTickPreview.tasks.length === 0 && tickTickPreview.notes.length === 0}
+                  >
+                    <Icon name="download_done" size={16} />
+                    Import into Workspace
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {importSummaryMsg && (
+          <div
+            style={{
+              padding: '10px 14px',
+              borderRadius: 12,
+              background: 'var(--md-success-container)',
+              color: 'var(--md-on-success-container)',
+              fontSize: 13,
+              fontWeight: 600,
+            }}
+          >
+            {importSummaryMsg}
+          </div>
+        )}
+      </section>
+
+      {mode === 'demo' && (
         <section className="m3-card elevated" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
           <div>
             <div style={{ fontWeight: 700, fontSize: 14 }}>Reset Preview Data</div>
@@ -2033,6 +2022,93 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
             Reset Demo Sample Data
           </button>
         </section>
+      )}
+      </div>
+
+      {deleteDialogOpen && (
+        <ModalDialog
+          onClose={() => {
+            if (!deletingAccount) setDeleteDialogOpen(false);
+          }}
+          ariaLabel="Delete Account and Data"
+        >
+          <div className="dialog-header">
+            <h2 style={{ fontSize: 18, color: 'var(--md-error)' }}>Delete Account &amp; Data?</h2>
+            <button
+              type="button"
+              className="icon-btn"
+              disabled={deletingAccount}
+              onClick={() => setDeleteDialogOpen(false)}
+              aria-label="Close"
+            >
+              <Icon name="close" />
+            </button>
+          </div>
+          <div className="dialog-body">
+            <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.5 }}>
+              This action is <strong>permanent and cannot be undone</strong>. It will delete your
+              personal Bandwidth history, calendar overrides, private tasks/lists/notes, Google
+              Calendar connection, and account login.
+            </p>
+            <p style={{ margin: 0, fontSize: 13, color: 'var(--md-on-surface-variant)', lineHeight: 1.5 }}>
+              {allMembers.length <= 1
+                ? 'Because you are the only member of this workspace, all tasks, notes, lists, and tags in the workspace will also be deleted.'
+                : 'Shared workspace items will remain available for other members, and open shared tasks assigned to you will be reassigned to another member.'}
+            </p>
+            <div className="field-group" style={{ marginTop: 4 }}>
+              <label className="field-label" htmlFor="delete-account-confirm-input">
+                Type <strong>DELETE</strong> to confirm
+              </label>
+              <input
+                id="delete-account-confirm-input"
+                type="text"
+                className="m3-input"
+                placeholder="DELETE"
+                value={deleteConfirmText}
+                onChange={(e) => setDeleteConfirmText(e.target.value)}
+                disabled={deletingAccount}
+                autoComplete="off"
+              />
+            </div>
+          </div>
+          <div className="dialog-footer">
+            <button
+              type="button"
+              className="btn btn-outlined btn-sm"
+              disabled={deletingAccount || exportingCsv}
+              onClick={() => void handleExportCsv()}
+            >
+              <Icon name="file_download" size={16} />
+              Export CSV First
+            </button>
+            <div style={{ display: 'flex', gap: 8, marginLeft: 'auto' }}>
+              <button
+                type="button"
+                className="btn btn-text btn-sm"
+                disabled={deletingAccount}
+                onClick={() => setDeleteDialogOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-filled btn-sm"
+                style={{ background: 'var(--md-error)', color: 'var(--md-on-error)' }}
+                disabled={deletingAccount || deleteConfirmText.trim().toUpperCase() !== 'DELETE'}
+                onClick={async () => {
+                  setDeletingAccount(true);
+                  const res = await deleteMyAccount();
+                  setDeletingAccount(false);
+                  if (res.ok) {
+                    setDeleteDialogOpen(false);
+                  }
+                }}
+              >
+                {deletingAccount ? 'Deleting…' : 'Permanently Delete'}
+              </button>
+            </div>
+          </div>
+        </ModalDialog>
       )}
     </div>
   );

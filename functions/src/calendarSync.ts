@@ -27,6 +27,7 @@ import {
   getUserTimeZone,
   isActionableTask,
   isAutoPushTasksEnabled,
+  isGoogleCalendarEventDoc,
   resolveSelectedCalendars,
   sanitizeDocId,
   shiftDateYmd,
@@ -783,6 +784,18 @@ export const disconnectGoogleCalendarServer = onCall(
       }
     }
 
+    // Remove synced Google Calendar events for this user (preserving any subscribed ICS feeds)
+    const eventsSnap = await db.collection('calendarEvents').where('uid', '==', uid).get();
+    const deleteOps: Array<(batch: FirebaseFirestore.WriteBatch) => void> = [];
+    for (const evDoc of eventsSnap.docs) {
+      if (isGoogleCalendarEventDoc(evDoc.data())) {
+        deleteOps.push((batch) => batch.delete(evDoc.ref));
+      }
+    }
+    if (deleteOps.length > 0) {
+      await commitInChunks(db, deleteOps);
+    }
+
     await db.collection('users').doc(uid).set(
       {
         calendarSyncEnabled: false,
@@ -791,7 +804,7 @@ export const disconnectGoogleCalendarServer = onCall(
       { merge: true }
     );
 
-    return { ok: true };
+    return { ok: true, removedEvents: deleteOps.length };
   }
 );
 

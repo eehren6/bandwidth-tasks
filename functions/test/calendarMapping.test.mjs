@@ -10,6 +10,7 @@ import {
   getUserTimeZone,
   isActionableTask,
   isAutoPushTasksEnabled,
+  isGoogleCalendarEventDoc,
   resolveSelectedCalendars,
   sanitizeDocId,
   shiftDateYmd,
@@ -278,4 +279,11 @@ test('taskSyncFieldsUnchanged prevents infinite loops on calendar metadata-only 
   assert.equal(taskSyncFieldsUnchanged(baseTask, { ...baseTask, durationMinutes: 60 }), false);
   assert.equal(taskSyncFieldsUnchanged(baseTask, { ...baseTask, assigneeId: 'uid-2' }), false);
   assert.equal(taskSyncFieldsUnchanged(baseTask, { ...baseTask, assignmentStatus: 'pending' }), false);
+});
+
+test('isGoogleCalendarEventDoc matches Google & legacy events while preserving ICS feeds', () => {
+  assert.equal(isGoogleCalendarEventDoc({ source: 'google' }), true);
+  assert.equal(isGoogleCalendarEventDoc({}), true);
+  assert.equal(isGoogleCalendarEventDoc(undefined), true);
+  assert.equal(isGoogleCalendarEventDoc({ source: 'ics' }), false);
 });

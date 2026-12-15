@@ -204,15 +204,21 @@ export function useCalendarProfileActions({
     setSnapshot((prev) => ({
       ...prev,
       users: { ...prev.users, [currentUser.uid]: updatedProfile },
+      calendarEvents: prev.calendarEvents.filter(
+        (ev) => !(ev.uid === currentUser.uid && ev.source !== 'ics')
+      ),
     }));
     void patchDoc('users', currentUser.uid, {
       calendarSyncEnabled: false,
       calendarBackendConnected: false,
     });
     if (isLiveFirebase) {
-      void disconnectServerGoogleCalendar().catch(() => undefined);
+      void disconnectServerGoogleCalendar().catch((err) => {
+        captureAppError(err, { area: 'calendar_disconnect' });
+        pushToast('Disconnected locally, but failed to clear server calendar events — try again if they reappear');
+      });
     }
-    pushToast('Disconnected Google Calendar');
+    pushToast('Disconnected Google Calendar and cleared synced events');
   }, [isLiveFirebase, currentUser, snapshotRef, setCalendarTokenVersion, setSnapshot, patchDoc, pushToast]);
 
   const updateSelectedCalendars = useCallback(
@@ -411,6 +417,11 @@ export function useCalendarProfileActions({
               lastCalendarSyncAt: res.lastSyncedAt,
             },
           },
+          calendarEvents: enabled
+            ? prev.calendarEvents
+            : prev.calendarEvents.filter(
+                (ev) => !(ev.source === 'ics' && ev.feedId === feedId)
+              ),
         }));
         pushToast(enabled ? `Calendar feed enabled (${res.eventCount} events)` : 'Calendar feed paused');
         return true;

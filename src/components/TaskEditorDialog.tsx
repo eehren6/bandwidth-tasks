@@ -543,108 +543,106 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
         </div>
       </div>
 
-        <div className="dialog-body">
-          {/* Title & Notes */}
-          <div className="field-group">
-            <label className="field-label">Task Title</label>
-            <input
-              ref={titleInputRef}
-              type="text"
-              className="m3-input"
-              placeholder="What needs to get done?"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              autoFocus={shouldAutoFocusTitle}
-              required
-            />
-          </div>
-
-          <div className="field-group">
-            <label className="field-label">Notes</label>
-            <textarea
-              className="m3-textarea"
-              rows={2}
-              placeholder="Add details, links, or paste an image (Ctrl+V)…"
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-            />
-          </div>
-
-          {/* Task Images (Paste from clipboard or attach file) */}
-          <div className="m3-card" style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 12 }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-              <div style={{ fontWeight: 700, fontSize: 13, display: 'flex', alignItems: 'center', gap: 6 }}>
-                <Icon name="image" size={17} style={{ color: 'var(--md-primary)' }} />
-                Images ({attachments.length})
-              </div>
-              <label className="btn btn-outlined btn-sm" style={{ cursor: 'pointer', margin: 0 }}>
-                <Icon name="add_photo_alternate" size={15} />
-                {uploadingImage ? 'Processing…' : 'Attach Image'}
-                <input
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  onChange={handleImageInput}
-                  style={{ display: 'none' }}
-                  disabled={uploadingImage}
-                />
-              </label>
+        <div className="dialog-body task-editor-body">
+          {/* SECTION 1: Title, Notes & Images */}
+          <div className="editor-section">
+            <div className="field-group">
+              <label className="field-label">Task Title</label>
+              <input
+                ref={titleInputRef}
+                type="text"
+                className="m3-input"
+                placeholder="What needs to get done?"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                autoFocus={shouldAutoFocusTitle}
+                required
+              />
             </div>
-            {attachments.length === 0 ? (
-              <div style={{ fontSize: 11.5, color: 'var(--md-on-surface-variant)' }}>
-                Paste any copied image directly into this task or tap Attach Image.
+
+            <div className="field-group">
+              <label className="field-label">Notes</label>
+              <textarea
+                className="m3-textarea"
+                rows={2}
+                placeholder="Add details, links, or paste an image (Ctrl+V)…"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+              />
+            </div>
+
+            {/* Compact Image Attachment Row */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 2 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                <div style={{ fontWeight: 600, fontSize: 12.5, color: 'var(--md-on-surface-variant)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Icon name="image" size={16} style={{ color: 'var(--md-primary)' }} />
+                  Images{attachments.length > 0 ? ` (${attachments.length})` : ''}
+                </div>
+                <label className="btn btn-outlined btn-sm" style={{ cursor: 'pointer', margin: 0 }}>
+                  <Icon name="add_photo_alternate" size={15} />
+                  {uploadingImage ? 'Processing…' : 'Attach Image'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    onChange={handleImageInput}
+                    style={{ display: 'none' }}
+                    disabled={uploadingImage}
+                  />
+                </label>
               </div>
-            ) : (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                {attachments.map((att) => (
-                  <div
-                    key={att.id}
-                    style={{
-                      position: 'relative',
-                      width: 78,
-                      height: 78,
-                      borderRadius: 10,
-                      overflow: 'hidden',
-                      border: '1px solid var(--md-outline-variant)',
-                    }}
-                  >
-                    <img
-                      src={att.dataUrl}
-                      alt={att.name}
-                      onClick={() => setLightboxSrc(att.dataUrl)}
-                      style={{ width: '100%', height: '100%', objectFit: 'cover', cursor: 'pointer' }}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (att.storagePath) {
-                          setPendingDeletions((prev) => [...prev, att.storagePath!]);
-                        }
-                        setAttachments((prev) => prev.filter((a) => a.id !== att.id));
-                      }}
-                      title="Remove image"
+              {attachments.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  {attachments.map((att) => (
+                    <div
+                      key={att.id}
                       style={{
-                        position: 'absolute',
-                        top: 3,
-                        right: 3,
-                        width: 20,
-                        height: 20,
-                        borderRadius: '50%',
-                        border: 'none',
-                        background: 'rgba(0,0,0,0.65)',
-                        color: '#fff',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        cursor: 'pointer',
+                        position: 'relative',
+                        width: 78,
+                        height: 78,
+                        borderRadius: 10,
+                        overflow: 'hidden',
+                        border: '1px solid var(--md-outline-variant)',
                       }}
                     >
-                      <Icon name="close" size={13} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
+                      <img
+                        src={att.dataUrl}
+                        alt={att.name}
+                        onClick={() => setLightboxSrc(att.dataUrl)}
+                        style={{ width: '100%', height: '100%', objectFit: 'cover', cursor: 'pointer' }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (att.storagePath) {
+                            setPendingDeletions((prev) => [...prev, att.storagePath!]);
+                          }
+                          setAttachments((prev) => prev.filter((a) => a.id !== att.id));
+                        }}
+                        title="Remove image"
+                        style={{
+                          position: 'absolute',
+                          top: 3,
+                          right: 3,
+                          width: 20,
+                          height: 20,
+                          borderRadius: '50%',
+                          border: 'none',
+                          background: 'rgba(0,0,0,0.65)',
+                          color: '#fff',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <Icon name="close" size={13} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
           {lightboxSrc && (
@@ -681,142 +679,21 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
             </div>
           )}
 
-          {/* BANDWIDTH CALCULATOR CARD */}
-          <div className="m3-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          {/* SECTION 2: Schedule */}
+          <div className="editor-section">
+            <div className="editor-section-header">
               <div>
-                <div style={{ fontWeight: 700, fontSize: 14, display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <Icon name="speed" size={18} style={{ color: 'var(--md-primary)' }} />
-                  {metric.singular} Estimate
+                <div className="editor-section-title">
+                  <Icon name="calendar_today" size={17} style={{ color: 'var(--md-primary)' }} />
+                  Schedule
                 </div>
-                <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
-                  Auto-calculated from Time × Complexity
+                <div className="editor-section-subtitle">
+                  Pick a date or park in Someday
                 </div>
               </div>
-              <span className="bw-pill" style={{ fontSize: 16, padding: '6px 14px' }}>
-                {effectivePct}%
-              </span>
             </div>
 
-            {/* Duration */}
-            <div className="field-group">
-              <label className="field-label">Estimated Time</label>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-                <button
-                  type="button"
-                  className={`chip ${durationMinutes === 5 && complexity === 'low' ? 'selected' : ''}`}
-                  onClick={() => {
-                    if (durationMinutes === 5 && complexity === 'low') {
-                      setDurationMinutes(null);
-                      setComplexity(null);
-                    } else {
-                      setDurationMinutes(5);
-                      setComplexity('low');
-                      setBandwidthOverride(null);
-                    }
-                  }}
-                  title="Quick 5-minute low-effort task (e.g. phone call)"
-                >
-                  <Icon name="bolt" size={14} />
-                  Quick (5m · Low)
-                </button>
-                {DURATION_PRESETS.map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    className={`chip ${durationMinutes === m ? 'selected' : ''}`}
-                    onClick={() => setDurationMinutes(durationMinutes === m ? null : m)}
-                  >
-                    {m >= 60 ? `${m / 60}h` : `${m}m`}
-                  </button>
-                ))}
-                <input
-                  type="number"
-                  min={5}
-                  max={720}
-                  step={5}
-                  placeholder="Custom min"
-                  value={durationMinutes ?? ''}
-                  onChange={(e) => setDurationMinutes(e.target.value ? Number(e.target.value) : null)}
-                  className="m3-input"
-                  style={{ width: 112, padding: '5px 10px', fontSize: 12.5 }}
-                />
-              </div>
-            </div>
-
-            {/* Complexity */}
-            <div className="field-group">
-              <label className="field-label">Complexity / Energy Load</label>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                {COMPLEXITY_LIST.map((lvl) => (
-                  <button
-                    key={lvl}
-                    type="button"
-                    className={`chip ${complexity === lvl ? 'selected' : ''}`}
-                    style={{ justifyContent: 'center', padding: '7px 10px', flex: '1 1 auto' }}
-                    onClick={() => setComplexity(complexity === lvl ? null : lvl)}
-                    title={COMPLEXITY_META[lvl].description}
-                  >
-                    <Icon name={COMPLEXITY_META[lvl].icon} size={15} />
-                    {COMPLEXITY_META[lvl].label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Priority (4-level dropdown) */}
-            <div className="field-group">
-              <label className="field-label">Priority</label>
-              <select
-                className="m3-select"
-                aria-label="Priority"
-                value={priority}
-                onChange={(e) => setPriority(e.target.value as TaskPriority)}
-                style={
-                  priority !== 'none'
-                    ? { color: PRIORITY_META[priority].color, fontWeight: 600 }
-                    : undefined
-                }
-              >
-                {PRIORITY_ORDER.map((lvl) => (
-                  <option key={lvl} value={lvl}>
-                    {PRIORITY_META[lvl].label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Manual Override Slider */}
-            <div className="field-group">
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <label className="field-label">
-                  Adjust {metric.singular} % {bandwidthOverride !== null ? '(Custom override)' : `(Auto: ${autoPct}%)`}
-                </label>
-                {bandwidthOverride !== null && (
-                  <button
-                    type="button"
-                    className="btn btn-text btn-sm"
-                    style={{ padding: '2px 8px' }}
-                    onClick={() => setBandwidthOverride(null)}
-                  >
-                    Reset to Auto ({autoPct}%)
-                  </button>
-                )}
-              </div>
-              <input
-                type="range"
-                min={1}
-                max={100}
-                value={effectivePct}
-                onChange={(e) => setBandwidthOverride(Number(e.target.value))}
-                style={{ width: '100%', accentColor: 'var(--md-primary)' }}
-              />
-            </div>
-          </div>
-
-          {/* Schedule, List, Assignee & Privacy */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <button
                 type="button"
                 className={`chip ${!isSomeday && scheduledDate === getTodayString() ? 'selected' : ''}`}
@@ -869,7 +746,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
               </button>
             </div>
 
-            <div className="grid-2">
+            <div className="grid-2" style={{ gap: 14 }}>
               <div className="field-group">
                 <label className="field-label">Scheduled Date</label>
                 <input
@@ -883,7 +760,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
                 />
               </div>
               <div className="field-group">
-                <label className="field-label">Start Time (optional — syncs to Calendar)</label>
+                <label className="field-label">Start Time (syncs to Calendar)</label>
                 <input
                   type="time"
                   className="m3-input"
@@ -895,31 +772,175 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
             </div>
           </div>
 
-          <div className="grid-2">
-            <div className="field-group">
-              <label
-                className="field-label"
-                style={{ fontWeight: 800, color: 'var(--md-on-surface)', fontSize: 13 }}
-              >
-                List
-              </label>
-              <select
-                className="m3-select"
-                style={{ fontWeight: 600 }}
-                value={listId}
-                onChange={(e) => {
-                  setListId(e.target.value);
-                  const chosen = visibleLists.find((l) => l.id === e.target.value);
-                  if (chosen?.isPrivate) setIsPrivate(true);
-                }}
-              >
-                {visibleLists.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.name} {l.isPrivate ? '(Private)' : ''}
-                  </option>
-                ))}
-              </select>
+          {/* SECTION 3: Bandwidth & Effort */}
+          <div className="editor-section">
+            <div className="editor-section-header">
+              <div>
+                <div className="editor-section-title">
+                  <Icon name="speed" size={18} style={{ color: 'var(--md-primary)' }} />
+                  {metric.singular} Estimate
+                </div>
+                <div className="editor-section-subtitle">
+                  Auto-calculated from Time × Complexity
+                </div>
+              </div>
+              <span className="bw-pill" style={{ fontSize: 15, padding: '6px 14px' }}>
+                {effectivePct}%
+              </span>
             </div>
+
+            {/* Duration */}
+            <div className="field-group">
+              <label className="field-label">Estimated Time</label>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                <button
+                  type="button"
+                  className={`chip ${durationMinutes === 5 && complexity === 'low' ? 'selected' : ''}`}
+                  onClick={() => {
+                    if (durationMinutes === 5 && complexity === 'low') {
+                      setDurationMinutes(null);
+                      setComplexity(null);
+                    } else {
+                      setDurationMinutes(5);
+                      setComplexity('low');
+                      setBandwidthOverride(null);
+                    }
+                  }}
+                  title="Quick 5-minute low-effort task (e.g. phone call)"
+                >
+                  <Icon name="bolt" size={14} />
+                  Quick (5m · Low)
+                </button>
+                {DURATION_PRESETS.map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    className={`chip ${durationMinutes === m ? 'selected' : ''}`}
+                    onClick={() => setDurationMinutes(durationMinutes === m ? null : m)}
+                  >
+                    {m >= 60 ? `${m / 60}h` : `${m}m`}
+                  </button>
+                ))}
+                <input
+                  type="number"
+                  min={5}
+                  max={720}
+                  step={5}
+                  placeholder="Custom min"
+                  value={durationMinutes ?? ''}
+                  onChange={(e) => setDurationMinutes(e.target.value ? Number(e.target.value) : null)}
+                  className="m3-input"
+                  style={{ width: 112, padding: '5px 10px', fontSize: 12.5 }}
+                />
+              </div>
+            </div>
+
+            {/* Complexity */}
+            <div className="field-group">
+              <label className="field-label">Complexity / Energy Load</label>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                {COMPLEXITY_LIST.map((lvl) => (
+                  <button
+                    key={lvl}
+                    type="button"
+                    className={`chip ${complexity === lvl ? 'selected' : ''}`}
+                    style={{ justifyContent: 'center', padding: '7px 10px', flex: '1 1 auto' }}
+                    onClick={() => setComplexity(complexity === lvl ? null : lvl)}
+                    title={COMPLEXITY_META[lvl].description}
+                  >
+                    <Icon name={COMPLEXITY_META[lvl].icon} size={15} />
+                    {COMPLEXITY_META[lvl].label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="editor-divider" />
+
+            {/* Manual Override Slider */}
+            <div className="field-group">
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <label className="field-label">
+                  Adjust {metric.singular} % {bandwidthOverride !== null ? '(Custom override)' : `(Auto: ${autoPct}%)`}
+                </label>
+                {bandwidthOverride !== null && (
+                  <button
+                    type="button"
+                    className="btn btn-text btn-sm"
+                    style={{ padding: '2px 8px' }}
+                    onClick={() => setBandwidthOverride(null)}
+                  >
+                    Reset to Auto ({autoPct}%)
+                  </button>
+                )}
+              </div>
+              <input
+                type="range"
+                min={1}
+                max={100}
+                value={effectivePct}
+                onChange={(e) => setBandwidthOverride(Number(e.target.value))}
+                style={{ width: '100%', accentColor: 'var(--md-primary)' }}
+              />
+            </div>
+          </div>
+
+          {/* SECTION 4: Organization (List, Priority, Assignee, Tags, Privacy) */}
+          <div className="editor-section">
+            <div className="editor-section-header">
+              <div className="editor-section-title">
+                <Icon name="folder_open" size={17} style={{ color: 'var(--md-primary)' }} />
+                Organization &amp; Assignment
+              </div>
+            </div>
+
+            <div className="grid-2" style={{ gap: 14 }}>
+              <div className="field-group">
+                <label
+                  className="field-label"
+                  style={{ fontWeight: 700, color: 'var(--md-on-surface)' }}
+                >
+                  List
+                </label>
+                <select
+                  className="m3-select"
+                  style={{ fontWeight: 600 }}
+                  value={listId}
+                  onChange={(e) => {
+                    setListId(e.target.value);
+                    const chosen = visibleLists.find((l) => l.id === e.target.value);
+                    if (chosen?.isPrivate) setIsPrivate(true);
+                  }}
+                >
+                  {visibleLists.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.name} {l.isPrivate ? '(Private)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field-group">
+                <label className="field-label">Priority</label>
+                <select
+                  className="m3-select"
+                  aria-label="Priority"
+                  value={priority}
+                  onChange={(e) => setPriority(e.target.value as TaskPriority)}
+                  style={
+                    priority !== 'none'
+                      ? { color: PRIORITY_META[priority].color, fontWeight: 600 }
+                      : undefined
+                  }
+                >
+                  {PRIORITY_ORDER.map((lvl) => (
+                    <option key={lvl} value={lvl}>
+                      {PRIORITY_META[lvl].label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
             <div className="field-group">
               <label className="field-label">
                 Assigned To {allMembers.length > 1 && !isPrivate ? '(select one or more)' : ''}
@@ -935,43 +956,149 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
                 }}
               />
             </div>
-          </div>
 
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              padding: '8px 12px',
-              borderRadius: 12,
-              background: 'var(--md-surface-container)',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Icon name="lock" size={18} />
-              <div>
-                <div style={{ fontWeight: 600, fontSize: 13 }}>Keep task private</div>
-                <div style={{ fontSize: 11.5, color: 'var(--md-on-surface-variant)' }}>
-                  Hidden from other workspace members
+            {/* Tags with compact + New Tag popup */}
+            <div className="field-group" style={{ position: 'relative' }}>
+              <label className="field-label">Tags</label>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                {tags.map((tag) => {
+                  const selected = tagIds.includes(tag.id);
+                  return (
+                    <button
+                      key={tag.id}
+                      type="button"
+                      className={`chip ${selected ? 'selected' : ''}`}
+                      style={selected ? { background: `${tag.color}22`, color: tag.color } : undefined}
+                      onClick={() =>
+                        setTagIds((prev) =>
+                          prev.includes(tag.id) ? prev.filter((id) => id !== tag.id) : [...prev, tag.id]
+                        )
+                      }
+                    >
+                      <span
+                        style={{
+                          width: 7,
+                          height: 7,
+                          borderRadius: '50%',
+                          background: tag.color,
+                        }}
+                      />
+                      {tag.name}
+                    </button>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  className={`chip ${tagPopupOpen ? 'selected' : ''}`}
+                  style={{ borderStyle: 'dashed' }}
+                  onClick={() => setTagPopupOpen((v) => !v)}
+                >
+                  <Icon name="add" size={14} />
+                  New tag
+                </button>
+              </div>
+
+              {tagPopupOpen && (
+                <div
+                  style={{
+                    marginTop: 8,
+                    padding: '10px 12px',
+                    borderRadius: 14,
+                    background: 'var(--md-surface-container)',
+                    border: '1px solid var(--md-outline-variant)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    flexWrap: 'wrap',
+                    maxWidth: 420,
+                  }}
+                >
+                  <input
+                    type="text"
+                    className="m3-input"
+                    style={{ flex: 1, minWidth: 130, padding: '6px 10px', fontSize: 13 }}
+                    placeholder="Tag name…"
+                    value={newTagName}
+                    onChange={(e) => setNewTagName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleQuickTagCreate();
+                      }
+                    }}
+                    autoFocus
+                  />
+                  <div style={{ display: 'flex', gap: 4 }}>
+                    {['#1a73e8', '#137333', '#b06000', '#7b1fa2', '#d93025', '#006a6a'].map((hex) => (
+                      <button
+                        key={hex}
+                        type="button"
+                        onClick={() => setNewTagColor(hex)}
+                        style={{
+                          width: 18,
+                          height: 18,
+                          borderRadius: '50%',
+                          background: hex,
+                          border:
+                            newTagColor === hex
+                              ? '2px solid var(--md-on-surface)'
+                              : '1px solid transparent',
+                        }}
+                      />
+                    ))}
+                  </div>
+                  <button type="button" className="btn btn-filled btn-sm" onClick={handleQuickTagCreate}>
+                    Add
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '10px 12px',
+                borderRadius: 12,
+                background: 'var(--md-surface-container)',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Icon name="lock" size={18} />
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 13 }}>Keep task private</div>
+                  <div style={{ fontSize: 11.5, color: 'var(--md-on-surface-variant)' }}>
+                    Hidden from other workspace members
+                  </div>
                 </div>
               </div>
+              <button
+                type="button"
+                role="switch"
+                aria-label="Keep task private"
+                aria-checked={isPrivate}
+                className={`m3-switch ${isPrivate ? 'on' : ''}`}
+                onClick={() => setIsPrivate((v) => !v)}
+              >
+                <span className="m3-switch-thumb" />
+              </button>
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-label="Keep task private"
-              aria-checked={isPrivate}
-              className={`m3-switch ${isPrivate ? 'on' : ''}`}
-              onClick={() => setIsPrivate((v) => !v)}
-            >
-              <span className="m3-switch-thumb" />
-            </button>
           </div>
 
-          {/* Subtasks */}
-          <div className="field-group">
-            <label className="field-label">Subtasks ({subtasks.filter((s) => s.done).length}/{subtasks.length})</label>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {/* SECTION 5: Subtasks */}
+          <div className="editor-section">
+            <div className="editor-section-header">
+              <div className="editor-section-title">
+                <Icon name="checklist" size={17} style={{ color: 'var(--md-primary)' }} />
+                Subtasks
+              </div>
+              <span className="meta-badge">
+                {subtasks.filter((s) => s.done).length}/{subtasks.length}
+              </span>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {subtasks.map((st) => (
                 <div key={st.id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <input
@@ -1018,13 +1145,13 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
             </div>
           </div>
 
-          {/* Recurrence Builder */}
-          <div className="m3-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {/* SECTION 6: Recurrence Builder */}
+          <div className="editor-section">
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Icon name="repeat" size={18} />
+                <Icon name="repeat" size={18} style={{ color: 'var(--md-primary)' }} />
                 <div>
-                  <div style={{ fontWeight: 600, fontSize: 13.5 }}>Repeat / Recurrence</div>
+                  <div style={{ fontWeight: 700, fontSize: 13.5 }}>Repeat / Recurrence</div>
                   <div style={{ fontSize: 11.5, color: 'var(--md-on-surface-variant)' }}>
                     {builtRecurrence ? formatRecurrenceSummary(builtRecurrence) : 'One-time task'}
                   </div>
@@ -1044,7 +1171,8 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
 
             {hasRecurrence && (
               <>
-                <div style={{ display: 'flex', gap: 6 }}>
+                <div className="editor-divider" />
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <button
                     type="button"
                     className={`chip ${recMode === 'fixed' ? 'selected' : ''}`}
@@ -1126,11 +1254,14 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
             )}
           </div>
 
-          {/* Partner / Self Push Reminders */}
-          <div className="m3-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ fontWeight: 600, fontSize: 13.5, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <Icon name="notifications_active" size={18} />
-              Scheduled Push Reminders
+          {/* SECTION 7: Partner / Self Push Reminders */}
+          <div className="editor-section">
+            <div className="editor-section-header">
+              <div className="editor-section-title">
+                <Icon name="notifications_active" size={17} style={{ color: 'var(--md-primary)' }} />
+                Scheduled Push Reminders
+              </div>
+              {reminders.length > 0 && <span className="meta-badge">{reminders.length}</span>}
             </div>
             {reminders.map((r) => {
               const target = allMembers.find((m) => m.uid === r.targetUid);
@@ -1164,7 +1295,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
                 </div>
               );
             })}
-            <div className="grid-2">
+            <div className="grid-2" style={{ gap: 12 }}>
               <input
                 type="datetime-local"
                 className="m3-input"
@@ -1202,104 +1333,6 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
                 Add Reminder
               </button>
             </div>
-          </div>
-
-          {/* Tags with compact + New Tag popup */}
-          <div className="field-group" style={{ position: 'relative' }}>
-            <label className="field-label">Tags</label>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-              {tags.map((tag) => {
-                const selected = tagIds.includes(tag.id);
-                return (
-                  <button
-                    key={tag.id}
-                    type="button"
-                    className={`chip ${selected ? 'selected' : ''}`}
-                    style={selected ? { background: `${tag.color}22`, color: tag.color } : undefined}
-                    onClick={() =>
-                      setTagIds((prev) =>
-                        prev.includes(tag.id) ? prev.filter((id) => id !== tag.id) : [...prev, tag.id]
-                      )
-                    }
-                  >
-                    <span
-                      style={{
-                        width: 7,
-                        height: 7,
-                        borderRadius: '50%',
-                        background: tag.color,
-                      }}
-                    />
-                    {tag.name}
-                  </button>
-                );
-              })}
-
-              <button
-                type="button"
-                className={`chip ${tagPopupOpen ? 'selected' : ''}`}
-                style={{ borderStyle: 'dashed' }}
-                onClick={() => setTagPopupOpen((v) => !v)}
-              >
-                <Icon name="add" size={14} />
-                New tag
-              </button>
-            </div>
-
-            {tagPopupOpen && (
-              <div
-                style={{
-                  marginTop: 6,
-                  padding: '10px 12px',
-                  borderRadius: 14,
-                  background: 'var(--md-surface-container)',
-                  border: '1px solid var(--md-outline-variant)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  flexWrap: 'wrap',
-                  maxWidth: 420,
-                }}
-              >
-                <input
-                  type="text"
-                  className="m3-input"
-                  style={{ flex: 1, minWidth: 130, padding: '6px 10px', fontSize: 13 }}
-                  placeholder="Tag name…"
-                  value={newTagName}
-                  onChange={(e) => setNewTagName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleQuickTagCreate();
-                    }
-                  }}
-                  autoFocus
-                />
-                <div style={{ display: 'flex', gap: 4 }}>
-                  {['#1a73e8', '#137333', '#b06000', '#7b1fa2', '#d93025', '#006a6a'].map((hex) => (
-                    <button
-                      key={hex}
-                      type="button"
-                      onClick={() => setNewTagColor(hex)}
-                      style={{
-                        width: 18,
-                        height: 18,
-                        borderRadius: '50%',
-                        background: hex,
-                        border:
-                          newTagColor === hex
-                            ? '2px solid var(--md-on-surface)'
-                            : '1px solid transparent',
-                      }}
-                    />
-                  ))}
-                </div>
-                <button type="button" className="btn btn-filled btn-sm" onClick={handleQuickTagCreate}>
-                  Add
-                </button>
-              </div>
-            )}
           </div>
 
           {createdLabel && (
