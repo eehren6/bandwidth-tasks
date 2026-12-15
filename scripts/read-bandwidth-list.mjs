@@ -34,6 +34,7 @@ function parseArgs(argv) {
     showLists: false,
     includeDone: false,
     json: false,
+    saveAttachmentsDir: '',
     ownerEmail: '',
     keyPath:
       process.env.BANDWIDTH_SERVICE_ACCOUNT_PATH ||
@@ -53,6 +54,8 @@ function parseArgs(argv) {
       args.includeDone = true;
     } else if (token === '--json') {
       args.json = true;
+    } else if (token === '--save-attachments' && argv[i + 1]) {
+      args.saveAttachmentsDir = argv[++i];
     } else if (token === '--owner' && argv[i + 1]) {
       args.ownerEmail = argv[++i];
     } else if (token === '--key' && argv[i + 1]) {
@@ -78,10 +81,11 @@ Options:
   --list <name>     Match a task list by name (case-insensitive)
   --list-id <id>    Match a task list by exact Firestore document ID
   --owner <email>   Optional filter to a specific workspace user's lists/tasks
-  --include-done    Include completed tasks (default: open todo tasks only)
-  --json            Output structured JSON instead of Markdown
-  --key <path>      Path to Firebase service account JSON
-                    (default: .secrets/firebase-service-account.json)
+  --include-done              Include completed tasks (default: open todo tasks only)
+  --json                      Output structured JSON instead of Markdown
+  --save-attachments <dir>    Save task image/file attachments into <dir> for inspection
+  --key <path>                Path to Firebase service account JSON
+                              (default: .secrets/firebase-service-account.json)
 `);
 }
 
@@ -193,7 +197,72 @@ async function runFirestoreQuery(projectId, accessToken, structuredQuery) {
   return rows.filter((r) => r && r.document).map((r) => decodeDocument(r.document));
 }
 
-function formatTasksMarkdown(list, tasks) {
+function sanitizeFilename(name, fallback = 'attachment') {
+  const cleaned = String(name || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9._-]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return cleaned || fallback;
+}
+
+function extensionFromMime(mimeType) {
+  const map = {
+    'image/png': '.png',
+    'image/jpeg': '.jpg',
+    'image/jpg': '.jpg',
+    'image/webp': '.webp',
+    'image/gif': '.gif',
+    'application/pdf': '.pdf',
+    'text/plain': '.txt',
+  };
+  return map[String(mimeType || '').toLowerCase()] || '';
+}
+
+async function saveTaskAttachments(tasks, outDir) {
+  fs.mkdirSync(outDir, { recursive: true });
+  for (const task of tasks) {
+    if (!Array.isArray(task.attachments) || task.attachments.length === 0) continue;
+    const saved = [];
+    for (let i = 0; i < task.attachments.length; i++) {
+      const att = task.attachments[i];
+      if (!att || typeof att !== 'object') continue;
+      const baseName = sanitizeFilename(att.name, `attachment_${i + 1}`);
+      const ext = path.extname(baseName) ? '' : extensionFromMime(att.mimeType);
+      const fileName = `${sanitizeFilename(task.id, 'task')}_${i + 1}_${baseName}${ext}`;
+      const destPath = path.resolve(outDir, fileName);
+      const entry = { ...att };
+
+      try {
+        const src = String(att.dataUrl || '');
+        if (src.startsWith('data:')) {
+          const commaIdx = src.indexOf(',');
+          if (commaIdx === -1) throw new Error('Malformed data URL');
+          const header = src.slice(0, commaIdx);
+          const payload = src.slice(commaIdx + 1);
+          const buf = header.includes(';base64')
+            ? Buffer.from(payload, 'base64')
+            : Buffer.from(decodeURIComponent(payload), 'utf8');
+          fs.writeFileSync(destPath, buf);
+          entry.savedPath = destPath;
+        } else if (src.startsWith('https://') || src.startsWith('http://')) {
+          const res = await fetch(src);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const buf = Buffer.from(await res.arrayBuffer());
+          fs.writeFileSync(destPath, buf);
+          entry.savedPath = destPath;
+        } else {
+          entry.saveError = 'No downloadable dataUrl or HTTP URL';
+        }
+      } catch (err) {
+        entry.saveError = err instanceof Error ? err.message : String(err);
+      }
+      saved.push(entry);
+    }
+    task.attachments = saved;
+  }
+}
+
+export function formatTasksMarkdown(list, tasks, tagMap = new Map()) {
   const lines = [];
   lines.push(`# Bandwidth List: ${list.name} (${tasks.length} ${tasks.length === 1 ? 'task' : 'tasks'})`);
   lines.push('');
@@ -204,14 +273,19 @@ function formatTasksMarkdown(list, tasks) {
 
   for (const task of tasks) {
     const box = task.status === 'done' ? '[x]' : '[ ]';
+    const tagNames = Array.isArray(task.tagIds)
+      ? task.tagIds.map((id) => tagMap.get(id) || id).filter(Boolean)
+      : [];
+    const tagText = tagNames.length > 0 ? ` ${tagNames.map((t) => `[${t}]`).join(' ')}` : '';
     const meta = [];
+    if (task.priority && task.priority !== 'none') meta.push(`priority: ${task.priority}`);
     if (task.scheduledDate) {
       meta.push(task.scheduledTime ? `${task.scheduledDate} ${task.scheduledTime}` : task.scheduledDate);
     }
     if (typeof task.durationMinutes === 'number') meta.push(`${task.durationMinutes}m`);
     if (task.complexity) meta.push(task.complexity);
     const metaText = meta.length > 0 ? ` _(${meta.join(' · ')})_` : '';
-    lines.push(`- ${box} **${task.title || 'Untitled Task'}**${metaText}`);
+    lines.push(`- ${box} **${task.title || 'Untitled Task'}**${tagText}${metaText}`);
 
     if (task.notes && String(task.notes).trim()) {
       const noteLines = String(task.notes)
@@ -225,6 +299,28 @@ function formatTasksMarkdown(list, tasks) {
       for (const st of task.subtasks) {
         lines.push(`  - ${st.done ? '[x]' : '[ ]'} ${st.title || ''}`);
       }
+    }
+
+    if (Array.isArray(task.attachments) && task.attachments.length > 0) {
+      for (const att of task.attachments) {
+        const mime = att.mimeType ? ` (${att.mimeType})` : '';
+        if (att.savedPath) {
+          lines.push(`  - Attachment: \`${att.name || 'attachment'}\`${mime} -> \`${att.savedPath}\``);
+        } else if (att.saveError) {
+          lines.push(`  - Attachment: \`${att.name || 'attachment'}\`${mime} _(save failed: ${att.saveError})_`);
+        } else if (att.dataUrl && String(att.dataUrl).startsWith('http')) {
+          lines.push(`  - Attachment: \`${att.name || 'attachment'}\`${mime} (${att.dataUrl})`);
+        } else {
+          lines.push(
+            `  - Attachment: \`${att.name || 'attachment'}\`${mime} _(inline data; pass --save-attachments <dir> to inspect)_`
+          );
+        }
+      }
+    }
+
+    if (task.gmailSource && task.gmailSource.subject) {
+      const link = task.gmailSource.permalink ? ` (${task.gmailSource.permalink})` : '';
+      lines.push(`  - Gmail: ${task.gmailSource.subject}${link}`);
     }
   }
   return lines.join('\n');
@@ -322,17 +418,30 @@ async function main() {
     );
   }
 
-  const tasks = await runFirestoreQuery(projectId, accessToken, {
-    from: [{ collectionId: 'tasks' }],
-    where: {
-      fieldFilter: {
-        field: { fieldPath: 'listId' },
-        op: 'EQUAL',
-        value: { stringValue: targetList.id },
+  const [tasks, allTags] = await Promise.all([
+    runFirestoreQuery(projectId, accessToken, {
+      from: [{ collectionId: 'tasks' }],
+      where: {
+        fieldFilter: {
+          field: { fieldPath: 'listId' },
+          op: 'EQUAL',
+          value: { stringValue: targetList.id },
+        },
       },
-    },
-    limit: 500,
-  });
+      limit: 500,
+    }),
+    runFirestoreQuery(projectId, accessToken, {
+      from: [{ collectionId: 'tags' }],
+      limit: 500,
+    }),
+  ]);
+
+  const tagMap = new Map();
+  for (const tag of allTags) {
+    if (tag && tag.id && tag.name) {
+      tagMap.set(tag.id, String(tag.name));
+    }
+  }
 
   const matchingTasks = tasks
     .filter((t) => (args.includeDone ? true : t.status !== 'done'))
@@ -344,6 +453,10 @@ async function main() {
       return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
     });
 
+  if (args.saveAttachmentsDir) {
+    await saveTaskAttachments(matchingTasks, args.saveAttachmentsDir);
+  }
+
   if (args.json) {
     console.log(
       JSON.stringify(
@@ -354,12 +467,29 @@ async function main() {
             id: t.id,
             title: t.title,
             notes: t.notes || '',
+            tags: Array.isArray(t.tagIds) ? t.tagIds.map((id) => tagMap.get(id) || id) : [],
+            tagIds: Array.isArray(t.tagIds) ? t.tagIds : [],
+            priority: t.priority || 'none',
             status: t.status,
             scheduledDate: t.scheduledDate || null,
             scheduledTime: t.scheduledTime || null,
             durationMinutes: t.durationMinutes ?? null,
             complexity: t.complexity || null,
             subtasks: Array.isArray(t.subtasks) ? t.subtasks : [],
+            attachments: Array.isArray(t.attachments)
+              ? t.attachments.map((att) => ({
+                  id: att.id || null,
+                  name: att.name || '',
+                  mimeType: att.mimeType || '',
+                  addedAt: att.addedAt || null,
+                  storagePath: att.storagePath || null,
+                  url: att.dataUrl && String(att.dataUrl).startsWith('http') ? att.dataUrl : null,
+                  hasInlineData: Boolean(att.dataUrl && String(att.dataUrl).startsWith('data:')),
+                  savedPath: att.savedPath || null,
+                  saveError: att.saveError || null,
+                }))
+              : [],
+            gmailSource: t.gmailSource || null,
             createdAt: t.createdAt || null,
           })),
         },
@@ -368,7 +498,7 @@ async function main() {
       )
     );
   } else {
-    console.log(formatTasksMarkdown(targetList, matchingTasks));
+    console.log(formatTasksMarkdown(targetList, matchingTasks, tagMap));
   }
 }
 
