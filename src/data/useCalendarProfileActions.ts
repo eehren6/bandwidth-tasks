@@ -196,9 +196,6 @@ export function useCalendarProfileActions({
     clearStoredCalendarToken();
     setCalendarTokenVersion((v) => v + 1);
     const existingProfile = snapshotRef.current.users[currentUser.uid] || currentUser;
-    const googleEventsToRemove = snapshotRef.current.calendarEvents.filter(
-      (ev) => ev.uid === currentUser.uid && ev.source !== 'ics'
-    );
     const updatedProfile = {
       ...existingProfile,
       calendarSyncEnabled: false,
@@ -216,15 +213,13 @@ export function useCalendarProfileActions({
       calendarBackendConnected: false,
     });
     if (isLiveFirebase) {
-      void disconnectServerGoogleCalendar().catch(() => undefined);
-      // Also remove loaded Google Calendar event docs immediately so onSnapshot
-      // never flashes stale listings if the server disconnect is still in flight.
-      googleEventsToRemove.forEach((ev) => {
-        void removeDoc('calendarEvents', ev.id);
+      void disconnectServerGoogleCalendar().catch((err) => {
+        captureAppError(err, { area: 'calendar_disconnect' });
+        pushToast('Disconnected locally, but failed to clear server calendar events — try again if they reappear');
       });
     }
     pushToast('Disconnected Google Calendar and cleared synced events');
-  }, [isLiveFirebase, currentUser, snapshotRef, setCalendarTokenVersion, setSnapshot, patchDoc, removeDoc, pushToast]);
+  }, [isLiveFirebase, currentUser, snapshotRef, setCalendarTokenVersion, setSnapshot, patchDoc, pushToast]);
 
   const updateSelectedCalendars = useCallback(
     async (calendarIds: string[]) => {
