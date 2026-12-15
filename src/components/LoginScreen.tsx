@@ -89,6 +89,56 @@ export const LoginScreen: React.FC = () => {
           Or try offline Preview Mode
         </button>
 
+        <details
+          style={{
+            width: '100%',
+            textAlign: 'left',
+            fontSize: 12.5,
+            lineHeight: 1.5,
+            color: 'var(--md-on-surface-variant)',
+            background: 'var(--md-surface-container)',
+            border: '1px solid var(--md-outline-variant)',
+            borderRadius: 14,
+            padding: '10px 14px',
+          }}
+        >
+          <summary
+            style={{
+              cursor: 'pointer',
+              fontWeight: 600,
+              color: 'var(--md-on-surface)',
+              userSelect: 'none',
+            }}
+          >
+            How Bandwidth Tasks works &amp; uses Google Calendar
+          </summary>
+          <ul
+            style={{
+              margin: '10px 0 0',
+              paddingLeft: 18,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 6,
+            }}
+          >
+            <li>
+              <strong>Personal Daily Bandwidth:</strong> Estimates each task&rsquo;s time and energy
+              against your private daily capacity bar.
+            </li>
+            <li>
+              <strong>Optional Google Calendar 2-Way Sync:</strong> If you connect Google Calendar
+              in Settings, Bandwidth Tasks reads selected calendars to display appointments in Today
+              and include their duration in your personal capacity, and creates or updates calendar
+              events for your scheduled tasks.
+            </li>
+            <li>
+              <strong>Private &amp; Shared Workspaces:</strong> Collaborate with up to 5 Google
+              accounts while keeping your daily Bandwidth score and Private items strictly private
+              to you.
+            </li>
+          </ul>
+        </details>
+
         <div
           style={{
             fontSize: 12,
