@@ -269,5 +269,9 @@ service cloud.firestore {
     match /joinRateLimits/{uid} {
       allow read, write: if false;
     }
+
+    match /testEmailRateLimits/{uid} {
+      allow read, write: if false;
+    }
   }
 }

@@ -107,7 +107,11 @@ export interface AppActionsContextValue {
   updateNote: (noteId: string, patch: Partial<Note>) => void;
   deleteNote: (noteId: string) => void;
   toggleNoteChecklistItem: (noteId: string, itemId: string) => void;
-  convertNoteToTask: (noteId: string, noteOverride?: Partial<Note>) => Task | null;
+  convertNoteToTask: (
+    noteId: string,
+    noteOverride?: Partial<Note>,
+    options?: { deleteOriginal?: boolean }
+  ) => Task | null;
 
   // Lists & Tags
   createList: (input: Omit<TaskList, 'id' | 'householdId' | 'ownerId' | 'order'>) => TaskList;

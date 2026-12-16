@@ -109,7 +109,11 @@ export function useNoteListTagActions({
   );
 
   const convertNoteToTask = useCallback(
-    (noteId: string, noteOverride?: Partial<Note>): Task | null => {
+    (
+      noteId: string,
+      noteOverride?: Partial<Note>,
+      options?: { deleteOriginal?: boolean }
+    ): Task | null => {
       const stored = snapshotRef.current.notes.find((n) => n.id === noteId);
       if (!stored && !noteOverride) return null;
       const note = stored ? { ...stored, ...noteOverride } : (noteOverride as Note);
@@ -127,10 +131,22 @@ export function useNoteListTagActions({
           done: c.done,
         })),
       });
-      pushToast(`Created task "${created.title}" from note`);
+      if (options?.deleteOriginal && stored) {
+        setSnapshot((prev) => ({ ...prev, notes: prev.notes.filter((n) => n.id !== noteId) }));
+        void removeDoc('notes', noteId);
+        pushToast(`Converted "${created.title}" to a task`, 'Restore Note', () => {
+          setSnapshot((prev) => ({
+            ...prev,
+            notes: [stored, ...prev.notes.filter((n) => n.id !== stored.id)],
+          }));
+          void syncDoc('notes', stored.id, stored);
+        });
+      } else {
+        pushToast(`Copied "${created.title}" to a task`);
+      }
       return created;
     },
-    [snapshotRef, createTask, pushToast]
+    [snapshotRef, createTask, setSnapshot, removeDoc, syncDoc, pushToast]
   );
 
   const createList = useCallback(

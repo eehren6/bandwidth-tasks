@@ -348,7 +348,8 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
   const isDirty =
     currentSignature !== initialSignatureRef.current ||
     unsavedUploads.length > 0 ||
-    newCheckItem.trim().length > 0;
+    newCheckItem.trim().length > 0 ||
+    fieldValue.trim().length > 0;
 
   const handleCancel = () => {
     if (uploading) {
@@ -965,17 +966,18 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
                   className="btn btn-outlined btn-sm"
                   style={{ whiteSpace: 'nowrap' }}
                   disabled={uploading}
+                  title="Create a task from this note and keep the note"
                   onClick={() => {
-                    const finalChecklist = newCheckItem.trim()
-                      ? [
-                          ...checklist,
-                          {
-                            id: `chk-${Date.now()}`,
-                            text: newCheckItem.trim(),
-                            done: false,
-                          },
-                        ]
-                      : checklist;
+                    const { checklist: finalChecklist, customFields: finalCustomFields } =
+                      finalizeNoteDraft({
+                        checklist,
+                        pendingCheckItem: newCheckItem,
+                        customFields,
+                        pendingFieldType: fieldType,
+                        pendingFieldLabel: fieldLabel,
+                        pendingFieldValue: fieldValue,
+                        pendingFieldMasked: fieldMasked,
+                      });
                     const freshPayload: Partial<Note> = {
                       title: title.trim() || 'Untitled Note',
                       content,
@@ -987,17 +989,75 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
                       tagIds,
                       checklist: finalChecklist,
                       attachments,
-                      customFields,
+                      customFields: finalCustomFields,
                     };
                     if (isDirty) {
-                      updateNote(existingNote.id, freshPayload);
+                      const deltaPatch = initialNoteSnapshotRef.current
+                        ? (buildChangedFieldsPatch(
+                            initialNoteSnapshotRef.current,
+                            freshPayload
+                          ) as Partial<Note>)
+                        : freshPayload;
+                      if (Object.keys(deltaPatch).length > 0) {
+                        updateNote(existingNote.id, deltaPatch);
+                      }
                     }
-                    convertNoteToTask(existingNote.id, freshPayload);
+                    pendingDeletions.forEach((p) => {
+                      const stillReferencedByNote = allNotes.some(
+                        (n) =>
+                          n.id !== existingNote.id &&
+                          (n.attachments || []).some((a) => a.storagePath === p)
+                      );
+                      const stillReferencedByTask = allTasks.some((t) =>
+                        (t.attachments || []).some((a) => a.storagePath === p)
+                      );
+                      if (!stillReferencedByNote && !stillReferencedByTask) {
+                        void deleteAttachmentFromStorage(p);
+                      }
+                    });
+                    convertNoteToTask(existingNote.id, freshPayload, { deleteOriginal: false });
+                    onClose();
+                  }}
+                >
+                  <Icon name="content_copy" size={15} />
+                  Copy to Task
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-outlined btn-sm"
+                  style={{ whiteSpace: 'nowrap' }}
+                  disabled={uploading}
+                  title="Convert this note into a task and remove the note"
+                  onClick={() => {
+                    const { checklist: finalChecklist, customFields: finalCustomFields } =
+                      finalizeNoteDraft({
+                        checklist,
+                        pendingCheckItem: newCheckItem,
+                        customFields,
+                        pendingFieldType: fieldType,
+                        pendingFieldLabel: fieldLabel,
+                        pendingFieldValue: fieldValue,
+                        pendingFieldMasked: fieldMasked,
+                      });
+                    const freshPayload: Partial<Note> = {
+                      title: title.trim() || 'Untitled Note',
+                      content,
+                      noteListId,
+                      color,
+                      pinned,
+                      isPrivate,
+                      assignedUserIds: isPrivate ? [currentUser.uid] : assignedUserIds,
+                      tagIds,
+                      checklist: finalChecklist,
+                      attachments,
+                      customFields: finalCustomFields,
+                    };
+                    convertNoteToTask(existingNote.id, freshPayload, { deleteOriginal: true });
                     onClose();
                   }}
                 >
                   <Icon name="add_task" size={16} />
-                  To Task
+                  Convert to Task
                 </button>
               </>
             )}

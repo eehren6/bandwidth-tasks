@@ -101,6 +101,22 @@ export const AllTasksView: React.FC<AllTasksViewProps> = ({ onEditTask }) => {
             />
           </div>
 
+          <select
+            className="m3-select"
+            aria-label="Filter open tasks"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value as OpenFilter)}
+            style={{ width: 'auto', padding: '7px 12px', fontSize: 12.5 }}
+          >
+            <option value="mine">Filter: My Open ({myOpenCount})</option>
+            <option value="all">Filter: All Visible</option>
+            <option value="assigned_by_me">Filter: Assigned to Others</option>
+            <option value="overdue">
+              Filter: Overdue{overdueCount > 0 ? ` (${overdueCount})` : ''}
+            </option>
+            <option value="unscheduled">Filter: Unscheduled</option>
+          </select>
+
           <button
             type="button"
             className={`chip ${groupByList ? 'selected' : ''}`}
@@ -126,44 +142,6 @@ export const AllTasksView: React.FC<AllTasksViewProps> = ({ onEditTask }) => {
               </option>
             ))}
           </select>
-        </div>
-
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            className={`chip ${filter === 'mine' ? 'selected' : ''}`}
-            onClick={() => setFilter('mine')}
-          >
-            My Open ({myOpenCount})
-          </button>
-          <button
-            type="button"
-            className={`chip ${filter === 'all' ? 'selected' : ''}`}
-            onClick={() => setFilter('all')}
-          >
-            All Visible
-          </button>
-          <button
-            type="button"
-            className={`chip ${filter === 'assigned_by_me' ? 'selected' : ''}`}
-            onClick={() => setFilter('assigned_by_me')}
-          >
-            Assigned to Others
-          </button>
-          <button
-            type="button"
-            className={`chip ${filter === 'overdue' ? 'selected' : ''}`}
-            onClick={() => setFilter('overdue')}
-          >
-            Overdue{overdueCount > 0 ? ` (${overdueCount})` : ''}
-          </button>
-          <button
-            type="button"
-            className={`chip ${filter === 'unscheduled' ? 'selected' : ''}`}
-            onClick={() => setFilter('unscheduled')}
-          >
-            Unscheduled
-          </button>
         </div>
       </section>
 

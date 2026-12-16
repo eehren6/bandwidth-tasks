@@ -838,7 +838,10 @@ const WorkspaceApp: React.FC = () => {
               <TagsView initialTagId={activeView.tagId} onEditTask={openEditTask} />
             )}
             {activeView.type === 'settings' && (
-              <SettingsView onPreviewMorningBriefing={() => setMorningBriefingOpen(true)} />
+              <SettingsView
+                onPreviewMorningBriefing={() => setMorningBriefingOpen(true)}
+                onOpenHelp={() => setActiveView({ type: 'help' })}
+              />
             )}
           </Suspense>
         )}
