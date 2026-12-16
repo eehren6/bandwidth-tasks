@@ -12,6 +12,7 @@ import {
 import {
   buildMorningBriefingEmail,
   createGmailSmtpTransport,
+  isValidRecipientEmail,
   sendMorningBriefingEmail,
   SmtpSenderLike,
 } from './briefingEmail';
@@ -738,26 +739,18 @@ export const dispatchMorningBriefings = onSchedule(
 
           // Track email and push delivery independently so a push/banner never blocks
           // email delivery (or retries after transient SMTP issues) for the rest of the day.
-          const nextMb: Record<string, unknown> = { ...mb };
-          let shouldUpdateMb = false;
+          const mbPatch: Record<string, unknown> = {};
           if (emailDelivered) {
-            nextMb.lastEmailSentDate = todayStr;
-            nextMb.lastSentDate = todayStr;
-            shouldUpdateMb = true;
+            mbPatch['morningBriefing.lastEmailSentDate'] = todayStr;
+            mbPatch['morningBriefing.lastSentDate'] = todayStr;
           }
           if (needsPush && (pushDelivered || mode === 'in_app_banner')) {
-            nextMb.lastPushSentDate = todayStr;
-            nextMb.lastSentDate = todayStr;
-            shouldUpdateMb = true;
+            mbPatch['morningBriefing.lastPushSentDate'] = todayStr;
+            mbPatch['morningBriefing.lastSentDate'] = todayStr;
           }
 
-          if (shouldUpdateMb) {
-            await userDoc.ref.set(
-              {
-                morningBriefing: nextMb,
-              },
-              { merge: true }
-            );
+          if (Object.keys(mbPatch).length > 0) {
+            await userDoc.ref.update(mbPatch);
           }
         } catch (err) {
           console.error(`Failed morning briefing for user ${userDoc.id}:`, err);
@@ -769,10 +762,14 @@ export const dispatchMorningBriefings = onSchedule(
   }
 );
 
+const TEST_EMAIL_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
+const TEST_EMAIL_RATE_LIMIT_MAX_ATTEMPTS = 3;
+
 /**
  * 4b. Send Test Morning Briefing Email (Callable Function)
  * Lets a signed-in user send an on-demand test briefing email from Settings
- * and immediately surfaces any SMTP/config error.
+ * (rate-limited per UID and restricted to the user's verified account email or
+ * their saved morningBriefing.emailTo to prevent open-relay abuse).
  */
 export const sendTestMorningBriefingEmail = onCall(
   {
@@ -784,18 +781,55 @@ export const sendTestMorningBriefingEmail = onCall(
     }
 
     const uid = request.auth.uid;
+
+    // Per-user rate limit (3 test sends per 15 minutes) to prevent spam/quota exhaustion
+    const rateRef = db.collection('testEmailRateLimits').doc(uid);
+    const nowMs = Date.now();
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(rateRef);
+      const rawAttempts: unknown[] = Array.isArray(snap.data()?.attempts)
+        ? snap.data()!.attempts
+        : [];
+      const recent = rawAttempts.filter(
+        (ts): ts is number =>
+          typeof ts === 'number' && nowMs - ts < TEST_EMAIL_RATE_LIMIT_WINDOW_MS
+      );
+      if (recent.length >= TEST_EMAIL_RATE_LIMIT_MAX_ATTEMPTS) {
+        throw new HttpsError(
+          'resource-exhausted',
+          'Too many test emails sent recently. Please wait 15 minutes and try again.'
+        );
+      }
+      tx.set(rateRef, { attempts: [...recent, nowMs], updatedAt: new Date(nowMs).toISOString() });
+    });
+
     const userSnap = await db.collection('users').doc(uid).get();
     const user = userSnap.data() || {};
     const mb = user.morningBriefing || {};
 
+    const allowedRecipients = new Set<string>(
+      [mb.emailTo, user.email, request.auth.token.email]
+        .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+        .map((v) => v.trim().toLowerCase())
+    );
     const requestedEmailTo =
       typeof request.data?.emailTo === 'string' ? request.data.emailTo.trim() : '';
-    const recipientEmail = String(
-      requestedEmailTo || mb.emailTo || user.email || request.auth.token.email || ''
-    ).trim();
 
-    if (!recipientEmail) {
-      throw new HttpsError('invalid-argument', 'No recipient email address found on your account.');
+    let recipientEmail = String(
+      mb.emailTo || user.email || request.auth.token.email || ''
+    ).trim();
+    if (requestedEmailTo) {
+      if (!allowedRecipients.has(requestedEmailTo.toLowerCase())) {
+        throw new HttpsError(
+          'permission-denied',
+          'Save your recipient email in Settings first, or use your Google account email.'
+        );
+      }
+      recipientEmail = requestedEmailTo;
+    }
+
+    if (!recipientEmail || !isValidRecipientEmail(recipientEmail)) {
+      throw new HttpsError('invalid-argument', 'No valid recipient email address found on your account.');
     }
 
     const requestedTz =
@@ -881,7 +915,7 @@ export const sendTestMorningBriefingEmail = onCall(
         console.warn(`Test briefing email failed for ${uid} (${emailRes.provider}): ${emailRes.error}`);
         throw new HttpsError(
           'failed-precondition',
-          emailRes.error || 'Could not send test briefing email.'
+          'Could not send test briefing email. Check your Gmail SMTP configuration and try again.'
         );
       }
 

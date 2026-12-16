@@ -348,7 +348,8 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
   const isDirty =
     currentSignature !== initialSignatureRef.current ||
     unsavedUploads.length > 0 ||
-    newCheckItem.trim().length > 0;
+    newCheckItem.trim().length > 0 ||
+    fieldValue.trim().length > 0;
 
   const handleCancel = () => {
     if (uploading) {
@@ -991,8 +992,29 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
                       customFields: finalCustomFields,
                     };
                     if (isDirty) {
-                      updateNote(existingNote.id, freshPayload);
+                      const deltaPatch = initialNoteSnapshotRef.current
+                        ? (buildChangedFieldsPatch(
+                            initialNoteSnapshotRef.current,
+                            freshPayload
+                          ) as Partial<Note>)
+                        : freshPayload;
+                      if (Object.keys(deltaPatch).length > 0) {
+                        updateNote(existingNote.id, deltaPatch);
+                      }
                     }
+                    pendingDeletions.forEach((p) => {
+                      const stillReferencedByNote = allNotes.some(
+                        (n) =>
+                          n.id !== existingNote.id &&
+                          (n.attachments || []).some((a) => a.storagePath === p)
+                      );
+                      const stillReferencedByTask = allTasks.some((t) =>
+                        (t.attachments || []).some((a) => a.storagePath === p)
+                      );
+                      if (!stillReferencedByNote && !stillReferencedByTask) {
+                        void deleteAttachmentFromStorage(p);
+                      }
+                    });
                     convertNoteToTask(existingNote.id, freshPayload, { deleteOriginal: false });
                     onClose();
                   }}

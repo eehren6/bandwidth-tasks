@@ -135,7 +135,10 @@ export function useNoteListTagActions({
         setSnapshot((prev) => ({ ...prev, notes: prev.notes.filter((n) => n.id !== noteId) }));
         void removeDoc('notes', noteId);
         pushToast(`Converted "${created.title}" to a task`, 'Restore Note', () => {
-          setSnapshot((prev) => ({ ...prev, notes: [stored, ...prev.notes] }));
+          setSnapshot((prev) => ({
+            ...prev,
+            notes: [stored, ...prev.notes.filter((n) => n.id !== stored.id)],
+          }));
           void syncDoc('notes', stored.id, stored);
         });
       } else {
