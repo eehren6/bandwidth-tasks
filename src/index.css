@@ -307,6 +307,7 @@ input[type='range']:focus-visible {
   display: flex;
   align-items: center;
   gap: 12px;
+  flex: 1;
   min-width: 0;
 }
 
@@ -1467,6 +1468,7 @@ input[type='range']:focus-visible {
   }
 
   .top-bar-left {
+    flex: 1 0 100%;
     width: 100%;
   }
 
@@ -1581,6 +1583,10 @@ input[type='range']:focus-visible {
     bottom: 82px;
     width: calc(100vw - 32px);
     max-width: 420px;
+  }
+
+  .toast-item {
+    max-width: 100%;
   }
 
   .dialog-footer {
