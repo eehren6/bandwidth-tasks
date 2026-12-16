@@ -16,7 +16,7 @@ async function dismissMorningBriefingIfOpen(page: Page) {
 async function openNavView(page: Page, label: 'Today' | 'Notes' | 'Settings') {
   if (label === 'Settings') {
     await page.getByRole('button', { name: 'Settings and customization' }).click();
-    await expect(page.getByRole('tablist')).toBeVisible();
+    await expect(page.getByRole('button', { name: /Settings sections menu/i })).toBeVisible();
     return;
   }
   const navBtn = page
@@ -77,6 +77,7 @@ test.describe('Bandwidth core user journeys (Preview Mode)', () => {
   test('Today manual drag-and-drop sorting reorders tasks', async ({ page }) => {
     // Enable Manual Sorting in Settings -> Appearance & Layout
     await openNavView(page, 'Settings');
+    await page.getByRole('button', { name: /Settings sections menu/i }).click();
     await page.getByRole('tab', { name: /Appearance/i }).click();
 
     const manualSwitch = page.getByRole('switch', {
