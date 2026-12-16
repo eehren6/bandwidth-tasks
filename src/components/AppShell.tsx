@@ -260,16 +260,6 @@ export const AppShell: React.FC<AppShellProps> = ({
         <header className="top-bar">
           <div className="top-bar-left">
             <h1 className="top-bar-title">{title}</h1>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={toggleLightDark}
-              aria-label="Toggle Light or Dark mode"
-              title="Toggle Light / Dark mode"
-              style={{ width: 34, height: 34 }}
-            >
-              <Icon name={currentUser.theme.mode === 'dark' ? 'light_mode' : 'dark_mode'} size={20} />
-            </button>
             {mode === 'demo' && (
               <span
                 className="meta-badge"
@@ -278,6 +268,16 @@ export const AppShell: React.FC<AppShellProps> = ({
                 Preview
               </span>
             )}
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={toggleLightDark}
+              aria-label="Toggle Light or Dark mode"
+              title="Toggle Light / Dark mode"
+              style={{ width: 34, height: 34, marginLeft: 'auto', flexShrink: 0 }}
+            >
+              <Icon name={currentUser.theme.mode === 'dark' ? 'light_mode' : 'dark_mode'} size={20} />
+            </button>
           </div>
 
           <div className="top-bar-right">

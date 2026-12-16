@@ -502,7 +502,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             onClick={() => setNavMenuOpen((open) => !open)}
           >
             <Icon name={navMenuOpen ? 'close' : 'menu'} size={20} />
-            <span className="settings-hamburger-label">Jump to:</span>
             <span className="settings-hamburger-current">
               <Icon name={activeSectionMeta.icon} size={15} filled />
               <span>{activeSectionLabel}</span>
