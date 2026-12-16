@@ -154,6 +154,7 @@ test.describe('Bandwidth core user journeys (Preview Mode)', () => {
 
   test('Workspace CSV export downloads a populated CSV file', async ({ page }) => {
     await openNavView(page, 'Settings');
+    await page.getByRole('button', { name: /Settings sections menu/i }).click();
     await page.getByRole('tab', { name: /Import & Data/i }).click();
 
     const downloadPromise = page.waitForEvent('download');

@@ -1156,24 +1156,72 @@ input[type='range']:focus-visible {
   margin: 2px 0;
 }
 
-/* Single-screen Settings with sticky jump-to-section navigation */
-.settings-jump-nav {
+/* Single-screen Settings with compact sticky hamburger jump menu */
+.settings-jump-bar {
   position: sticky;
-  top: 8px;
-  z-index: 15;
+  top: 6px;
+  z-index: 20;
+}
+
+.settings-hamburger-trigger {
+  width: 100%;
   display: flex;
+  align-items: center;
   gap: 8px;
+  padding: 9px 14px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--md-outline-variant);
+  background: var(--md-surface-container-high);
+  color: var(--md-on-surface);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.settings-hamburger-trigger:hover {
+  border-color: var(--md-outline);
+}
+
+.settings-hamburger-label {
+  color: var(--md-on-surface-variant);
+  font-weight: 500;
+}
+
+.settings-hamburger-current {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--md-primary);
+  font-weight: 700;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-jump-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  display: flex;
   flex-wrap: wrap;
-  padding: 10px 12px;
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--radius-lg);
+  background: var(--md-surface-container-high);
+  border: 1px solid var(--md-outline-variant);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+  z-index: 25;
 }
 
 .settings-section-group {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  scroll-margin-top: 96px;
+  scroll-margin-top: 64px;
 }
 
 .settings-section-heading {
@@ -1189,20 +1237,14 @@ input[type='range']:focus-visible {
 }
 
 @media (max-width: 640px) {
-  .settings-jump-nav {
-    top: 4px;
-    flex-wrap: wrap;
+  .settings-jump-dropdown {
     gap: 6px;
-    padding: 8px 10px;
+    padding: 10px;
   }
 
-  .settings-jump-nav .chip {
-    padding: 5px 10px;
-    font-size: 12px;
-  }
-
-  .settings-section-group {
-    scroll-margin-top: 128px;
+  .settings-jump-dropdown .chip {
+    padding: 6px 10px;
+    font-size: 12.5px;
   }
 }
 
