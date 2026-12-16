@@ -130,28 +130,72 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
 
   const startPointerDrag = (taskId: string, e: React.PointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
-    e.preventDefault();
     e.stopPropagation();
 
-    const container = todayListContainerRef.current;
-    const rowSlots = container
-      ? Array.from(container.querySelectorAll<HTMLElement>('[data-today-task-id]')).map((row) => {
-          const rect = row.getBoundingClientRect();
-          return {
-            id: row.getAttribute('data-today-task-id') || '',
-            midY: rect.top + rect.height / 2,
-          };
-        })
-      : [];
-
+    const isTouch = e.pointerType === 'touch' || e.pointerType === 'pen';
+    const startX = e.clientX;
     const startY = e.clientY;
-    draggedTaskIdRef.current = taskId;
-    dragOverTaskIdRef.current = taskId;
-    setDraggedTaskId(taskId);
-    setDragOverTaskId(taskId);
-    setDragOffsetY(0);
+    const moveThresholdPx = isTouch ? 12 : 8;
+    const holdDelayMs = isTouch ? 150 : 0;
+
+    let dragActivated = false;
+    let holdReady = holdDelayMs === 0;
+    let holdTimer: number | null = null;
+    let rowSlots: Array<{ id: string; midY: number }> = [];
+
+    const captureRowSlots = () => {
+      const container = todayListContainerRef.current;
+      rowSlots = container
+        ? Array.from(container.querySelectorAll<HTMLElement>('[data-today-task-id]')).map((row) => {
+            const rect = row.getBoundingClientRect();
+            return {
+              id: row.getAttribute('data-today-task-id') || '',
+              midY: rect.top + rect.height / 2,
+            };
+          })
+        : [];
+    };
+
+    const activateDrag = (currentY: number) => {
+      if (dragActivated) return;
+      dragActivated = true;
+      captureRowSlots();
+      draggedTaskIdRef.current = taskId;
+      dragOverTaskIdRef.current = taskId;
+      setDraggedTaskId(taskId);
+      setDragOverTaskId(taskId);
+      setDragOffsetY(currentY - startY);
+    };
+
+    if (holdDelayMs > 0) {
+      holdTimer = window.setTimeout(() => {
+        holdReady = true;
+        holdTimer = null;
+      }, holdDelayMs);
+    }
 
     const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+
+      if (!dragActivated) {
+        // On touch, if the user moves significantly before the short hold completes,
+        // or swipes mostly horizontally, cancel so normal scrolling/swiping is never hijacked.
+        if (isTouch && !holdReady && Math.hypot(dx, dy) > 10) {
+          cancelDrag();
+          return;
+        }
+        if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > moveThresholdPx) {
+          cancelDrag();
+          return;
+        }
+        if (holdReady && Math.abs(dy) >= moveThresholdPx) {
+          activateDrag(ev.clientY);
+        } else {
+          return;
+        }
+      }
+
       if (draggedTaskIdRef.current !== taskId) return;
       ev.preventDefault();
       setDragOffsetY(ev.clientY - startY);
@@ -171,6 +215,10 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
     };
 
     const cleanup = () => {
+      if (holdTimer !== null) {
+        window.clearTimeout(holdTimer);
+        holdTimer = null;
+      }
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', finishDrag);
       window.removeEventListener('pointercancel', cancelDrag);
@@ -182,10 +230,11 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
     };
 
     const finishDrag = () => {
+      const wasActivated = dragActivated;
       const fromId = draggedTaskIdRef.current;
       const toId = dragOverTaskIdRef.current;
       cleanup();
-      if (fromId && toId && fromId !== toId) {
+      if (wasActivated && fromId && toId && fromId !== toId) {
         commitManualReorder(fromId, toId);
       }
     };
@@ -510,16 +559,23 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
               <Icon name="view_agenda" size={14} />
               By List
             </button>
-            {manualTodaySort ? (
-              <span
-                className="chip selected"
-                style={{ cursor: 'default' }}
-                title="Manual sorting is enabled in Settings — drag the handle on any task to reorder"
-              >
-                <Icon name="drag_indicator" size={14} />
-                Manual Order
-              </span>
-            ) : (
+            <button
+              type="button"
+              className={`chip ${manualTodaySort ? 'selected' : ''}`}
+              aria-pressed={manualTodaySort}
+              onClick={() =>
+                updateDashboardSettings({ manualTodaySortEnabled: !manualTodaySort })
+              }
+              title={
+                manualTodaySort
+                  ? 'Manual Sort is on — press and drag the handle on any task to reorder (tap to switch back to auto-sort)'
+                  : 'Switch to Manual Sort to drag tasks into your own order'
+              }
+            >
+              <Icon name="drag_indicator" size={14} />
+              Manual Sort
+            </button>
+            {!manualTodaySort && (
               <select
                 className="m3-select"
                 aria-label="Sort Today's tasks"

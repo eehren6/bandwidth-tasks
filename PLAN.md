@@ -1,6 +1,11 @@
 # Bandwidth — Project Plan & Task Tracker
 
 ## Up Next (Features & Adjustments — Synced from Live `"Bandwidth project"` List)
+- [ ] **Daily Email Not Working** `[Bug]`: Configure Gmail SMTP (single app-level sender via Firebase Secrets) or Resend for `dispatchMorningBriefings` Cloud Function so daily morning briefing emails deliver reliably.
+- [ ] **Separate Default Settings for Individual Task Lists**: Per-list defaults for Difficulty/Complexity, Scheduled Date, Assignee, and Tags applied when creating new tasks in that list.
+- [ ] **Groups / Lists for Notes** `[Feature]`: Dedicated Note Lists/Folders (name, color, icon, favorites, private/shared) displayed separately inside the Notes UI.
+- [ ] **General Note Attachments (up to 10 MB)** `[Feature]`: Upload any file type (PDFs, docs, etc.) via Firebase Storage with click-to-open on web & Android (optional Google Drive `drive.file` backend as follow-up).
+- [ ] **New Task Section Icons** `[Improvement]`: Wire in chosen section icon style after reviewing mock-up.
 - [ ] **Quick Task Options** `[Question]` `[Feature]` *(Paused — revisiting later)*: Potential second Quick Task button on persistent notification + Settings option for `+` FAB default behavior.
 - [ ] **Get Full Authorization for the App** `[Feature]`: (Manual / Google Cloud Console) Complete Google OAuth verification for `calendar.readonly` and `calendar.events` using `https://bandwidth-tasks-app.web.app/privacy.html` and a short demo video so any Google user can connect Calendar sync without Test User limits.
 
@@ -47,6 +52,10 @@
   - `[Adjustment]` Replaced stock Capacitor Android launcher icons across all 5 mipmap densities (`mdpi`–`xxxhdpi` `ic_launcher`, `ic_launcher_round`, `ic_launcher_foreground`, plus `#1A73E8` adaptive background) with the custom Bandwidth blue ring + checkmark web icon.
   - `[Adjustment]` Renamed and generalized CSV import (`parseTasksCsv` in `src/lib/ticktickImport.ts` + `Settings → Import & Data`) to support TickTick, Todoist (including sections & indented subtasks), Bandwidth exports, Asana, Trello, Microsoft To Do, Google Tasks, and generic task CSVs with flexible column aliases, US/ISO calendar-validated date parsing, duration/priority mapping, and source detection.
   - `[Feature]` Added horizontal swipe-left gesture on `TaskCard` revealing **Archive** and **Delete** actions with confirmation dialogs first (`ModalDialog` + `RecurringScopeDialog` for repeating tasks), `archiveTask` store action with Undo toast, and `touch-action: pan-y` + drag-handle guards so vertical scroll and manual drag-to-reorder stay smooth.
+- [x] **Manual Sort UX, Declined Queue Fix & New Task Editor Layout (`fix/manual-sort-declined-editor`):**
+  - `[Bug]` Renamed `"Manual Order"` → `"Manual Sort"`, made it directly toggleable on Today's header, and added pointer drag activation thresholds (8px vertical on mouse; 150ms hold + 12px vertical with horizontal-swipe cancellation on touch) to stop accidental drags.
+  - `[Bug]` Fixed declined tasks remaining in the Declined Assignment queue when edited/reassigned via `TaskEditorDialog` (explicitly clearing `assignmentStatus`/`declinedByUid`/`declineReason` when keeping/multi-assigning from a declined task, plus clarifying guidance under Assigned To).
+  - `[Adjustment]` Reordered `TaskEditorDialog` so **Bandwidth Estimate (Time & Complexity)** appears above **Schedule & Reminders**, and grouped **Scheduled Push Reminders** directly inside the **Schedule & Reminders** card (auto-syncing the default reminder date when picking a scheduled date).
 
 ## Notes / Parking Lot
 - **Dedicated Project Folder (`Bandwidth App`):** When moving the project into `Projects\Bandwidth App`, keep `AGENTS.md`, `CONTEXT.md`, `PLAN.md`, and `.env.local` in the `Bandwidth App` root (and note that the path contains a space when quoting in PowerShell).
