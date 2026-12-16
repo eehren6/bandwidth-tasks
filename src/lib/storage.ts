@@ -284,7 +284,7 @@ export async function uploadNoteFile(
     try {
       // Materialize file bytes into a Uint8Array first so Android WebView content://
       // File handles upload reliably instead of failing XHR.send(File).
-      const buffer = await file.arrayBuffer();
+      const buffer = await withTimeout(file.arrayBuffer(), 15000);
       const bytes = new Uint8Array(buffer);
       await withTimeout(uploadBytes(storageRef, bytes, { contentType }), 30000);
       const downloadUrl = await withTimeout(getDownloadURL(storageRef), 10000);
