@@ -5,12 +5,15 @@ import {
   ListSortMode,
   Task,
   TaskList,
+  TaskListDefaults,
   TaskPriority,
 } from '../types/models';
 import { useAppStore } from '../data/store';
 import { COMPLEXITY_META } from '../lib/bandwidth';
 import { sortTasks as sortTaskItems, SORT_MODE_OPTIONS } from '../lib/taskSorting';
 import { LIST_COLORS, LIST_ICONS } from '../lib/listPalette';
+import { normalizeTaskListDefaults } from '../lib/listDefaults';
+import { ListDefaultsFields } from './ListDefaultsFields';
 import { QuickAddBar } from './QuickAddBar';
 import { TaskCard } from './TaskCard';
 import { Icon } from './Icon';
@@ -44,6 +47,7 @@ export const ListView: React.FC<ListViewProps> = ({
   const [colorDraft, setColorDraft] = useState(list.color);
   const [privateDraft, setPrivateDraft] = useState(list.isPrivate);
   const [favoriteDraft, setFavoriteDraft] = useState(Boolean(list.isFavorite));
+  const [defaultsDraft, setDefaultsDraft] = useState<TaskListDefaults | undefined>(list.defaults);
   const [showSomeday, setShowSomeday] = useState(false);
   const [showCompleted, setShowCompleted] = useState(false);
 
@@ -101,12 +105,18 @@ export const ListView: React.FC<ListViewProps> = ({
     setColorDraft(list.color);
     setPrivateDraft(list.isPrivate);
     setFavoriteDraft(Boolean(list.isFavorite));
+    setDefaultsDraft(list.defaults);
     setEditingList((v) => !v);
   };
 
   const saveListEdits = (e: React.FormEvent) => {
     e.preventDefault();
     if (!nameDraft.trim()) return;
+    const cleanedDefaults = normalizeTaskListDefaults(
+      privateDraft && defaultsDraft?.assigneeId
+        ? { ...defaultsDraft, assigneeId: currentUser.uid }
+        : defaultsDraft
+    );
     updateList(list.id, {
       name: nameDraft.trim(),
       description: descDraft.trim() || undefined,
@@ -114,6 +124,7 @@ export const ListView: React.FC<ListViewProps> = ({
       color: colorDraft,
       isPrivate: privateDraft,
       isFavorite: favoriteDraft,
+      defaults: cleanedDefaults,
     });
     setEditingList(false);
   };
@@ -276,6 +287,16 @@ export const ListView: React.FC<ListViewProps> = ({
                 ))}
               </div>
             </div>
+
+            <ListDefaultsFields
+              value={defaultsDraft}
+              onChange={setDefaultsDraft}
+              isPrivate={privateDraft}
+              currentUser={currentUser}
+              allMembers={allMembers}
+              tags={tags}
+              idPrefix={`edit-list-${list.id}`}
+            />
 
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>

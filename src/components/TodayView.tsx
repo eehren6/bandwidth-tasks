@@ -133,6 +133,9 @@ export const TodayView: React.FC<TodayViewProps> = ({ onEditTask, onOpenNewTask 
     e.stopPropagation();
 
     const isTouch = e.pointerType === 'touch' || e.pointerType === 'pen';
+    if (!isTouch) {
+      e.preventDefault();
+    }
     const startX = e.clientX;
     const startY = e.clientY;
     const moveThresholdPx = isTouch ? 12 : 8;

@@ -102,6 +102,18 @@ export type ListSortMode =
   | 'created_desc'
   | 'title_asc';
 export type ListGroupMode = 'none' | 'assignee' | 'complexity' | 'tag';
+export type ListDefaultScheduleMode = 'today' | 'tomorrow' | 'none' | 'someday';
+
+export interface TaskListDefaults {
+  /** Default difficulty / complexity for new tasks in this list */
+  complexity?: ComplexityLevel | null;
+  /** Default scheduled date behavior for new tasks in this list */
+  scheduledDateMode?: ListDefaultScheduleMode;
+  /** Default assignee UID for new tasks in this list */
+  assigneeId?: string | null;
+  /** Default tag IDs for new tasks in this list */
+  tagIds?: string[];
+}
 
 export interface TaskList {
   id: string;
@@ -116,6 +128,8 @@ export interface TaskList {
   defaultSort: ListSortMode;
   defaultGroup: ListGroupMode;
   order: number;
+  /** Optional per-list defaults applied when creating new tasks in this list */
+  defaults?: TaskListDefaults;
 }
 
 export interface Tag {

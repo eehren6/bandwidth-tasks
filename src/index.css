@@ -1136,11 +1136,21 @@ input[type='range']:focus-visible {
 .editor-section-title {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   font-size: 13.5px;
   font-weight: 700;
   color: var(--md-on-surface);
   letter-spacing: 0.01em;
+}
+
+.editor-section-badge {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 .editor-section-subtitle {

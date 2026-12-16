@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
-import { ListGroupMode, ListSortMode, TaskList } from '../types/models';
+import { ListGroupMode, ListSortMode, TaskList, TaskListDefaults } from '../types/models';
 import { useAppStore } from '../data/store';
 import { LIST_COLORS, LIST_ICONS } from '../lib/listPalette';
+import { normalizeTaskListDefaults } from '../lib/listDefaults';
 import { Icon } from './Icon';
+import { ListDefaultsFields } from './ListDefaultsFields';
 import { ModalDialog } from './ModalDialog';
 
 interface CreateListDialogProps {
@@ -11,7 +13,7 @@ interface CreateListDialogProps {
 }
 
 export const CreateListDialog: React.FC<CreateListDialogProps> = ({ onClose, onCreated }) => {
-  const { currentUser, createList } = useAppStore();
+  const { currentUser, allMembers, tags, createList } = useAppStore();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [icon, setIcon] = useState('checklist');
@@ -20,10 +22,16 @@ export const CreateListDialog: React.FC<CreateListDialogProps> = ({ onClose, onC
   const [isFavorite, setIsFavorite] = useState(false);
   const [defaultSort, setDefaultSort] = useState<ListSortMode>('bandwidth_desc');
   const [defaultGroup, setDefaultGroup] = useState<ListGroupMode>('none');
+  const [defaults, setDefaults] = useState<TaskListDefaults | undefined>(undefined);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
+    const cleanedDefaults = normalizeTaskListDefaults(
+      isPrivate && defaults?.assigneeId
+        ? { ...defaults, assigneeId: currentUser.uid }
+        : defaults
+    );
     const created = createList({
       name: name.trim(),
       description: description.trim() || undefined,
@@ -33,6 +41,7 @@ export const CreateListDialog: React.FC<CreateListDialogProps> = ({ onClose, onC
       isFavorite,
       defaultSort,
       defaultGroup,
+      ...(cleanedDefaults ? { defaults: cleanedDefaults } : {}),
     });
     onCreated(created);
     onClose();
@@ -236,6 +245,16 @@ export const CreateListDialog: React.FC<CreateListDialogProps> = ({ onClose, onC
             <span className="m3-switch-thumb" />
           </button>
         </div>
+
+        <ListDefaultsFields
+          value={defaults}
+          onChange={setDefaults}
+          isPrivate={isPrivate}
+          currentUser={currentUser}
+          allMembers={allMembers}
+          tags={tags}
+          idPrefix="create-list"
+        />
       </div>
 
       <div className="dialog-footer">
