@@ -20,21 +20,21 @@ A cross-platform **Android, Web, and Windows** task & notes app built around dai
 - **1-Tap Accept / Decline**: Assign tasks or notes via avatar chips; recipients can **Accept** (adding it to their day) or **Decline** with an optional note and Undo, while returned tasks appear in a dedicated **Declined Assignments** card.
 - **Privacy & Updates**: Opt-in group visibility, private lists/tasks/notes, optional Watchers, and automatic notifications for accepts, declines, and completions.
 
-### 3. Calendar Sync (Google & Apple `.ics`) & History Analytics
-- **Google Calendar 2-Way Sync (Blaze Cloud Functions)**: Permanent offline OAuth with automatic 15-minute background sync, real-time task push (Automatic or per-task **Add to Cal** button; completed tasks get a `✓` prefix), timestamp-based 2-way conflict resolution, optional auto-sync on app start, and a multi-calendar picker in Settings.
-- **Apple Calendar & External `.ics` (`webcal://`) Feeds**: Paste any Apple iCloud Public Calendar or external `.ics` feed link to pull read-only appointments into daily Bandwidth every 15 minutes (server-side SSRF-hardened fetcher, stored privately in `calendarSecrets`).
-- **7D / 30D / 90D Bandwidth History**: Quick access from the top bar to KPI cards, an interactive stacked Tasks + Calendar chart, and breakdowns by List and Complexity.
+### 3. Calendar Sync & History Analytics
+- **Google Calendar 2-Way Sync**: Background 15-minute sync, automatic or per-task **Add to Cal** push (`✓` on completion), multi-calendar selection, and 2-way conflict resolution.
+- **Apple Calendar & `.ics` Feeds**: Subscribe to Apple iCloud or external `webcal://` calendars to factor read-only events into daily Bandwidth.
+- **7D / 30D / 90D History**: Interactive stacked Tasks + Calendar charts, KPI cards, and breakdowns by List and Complexity.
 
 ### 4. Quick Capture, Tasks & Rich Notes
-- **Natural-Language Quick Add**: Type dates, times, `someday`, durations, complexity, priority (`p1`–`p3` / `!high`), explicit `%`, `@person`, and `#tag` inline as removable smart chips.
-- **Everyday Organization**: Today (with collapsed Completed section and optional **drag-and-drop manual sorting**), 7-Day Forecast, All Open Tasks, dedicated **Someday** bucket, optional collapsible **Group by List**, 4-level **Priority** flags & custom sorting, **Favorite** Custom Lists (pinned to top), **Swipe-to-Archive/Delete** (with confirmation + Undo), Tags, global `Ctrl+K` Search, single-screen **Settings** with jump-to-section navigation, overdue rescheduling, subtasks, reminders, flexible recurrence (with series edit/delete scope), **CSV Workspace Export**, and **Universal CSV Task Import** (TickTick, Todoist, Asana, Trello, Microsoft To Do, Google Tasks, etc.).
-- **Daily Morning Briefing**: Configurable once-a-day recap of yesterday's performance and upcoming tasks (default 9:00 AM) delivered via in-app digest + headline banner, scheduled Android notification, and/or Blaze Cloud Function email (Gmail SMTP).
-- **Rich Notes, Note Lists & File Attachments**: Organize notes in dedicated **Note Lists / Folders**, add interactive checklists (with **bulk paste** from multi-line or bulleted lists), attach images or general files up to **10 MB** (PDFs, docs, etc., click-to-open on Web & Android), store structured custom fields (tap-to-call phone numbers, masked secrets, links, addresses), apply color tints, and **Convert to Task**.
+- **Natural-Language Quick Add**: Type dates, times, `someday`, durations, complexity, priority (`p1`–`p3`), `%`, `@person`, and `#tag` inline as removable smart chips.
+- **Everyday Organization**: Today (with optional **drag-and-drop manual sort**), 7-Day Forecast, All Open Tasks, **Someday**, **Favorite Lists** with per-list defaults, collapsible **Group by List**, 4-level **Priority**, **Swipe-to-Archive/Delete**, subtasks, flexible recurrence, `Ctrl+K` Search, and **CSV Export / Universal Import**.
+- **Daily Morning Briefing**: Scheduled once-a-day recap delivered via in-app banner, Android notification, and/or email (Gmail SMTP).
+- **Rich Notes**: Dedicated **Note Lists**, interactive checklists (with bulk paste), image & **10 MB file attachments**, structured custom fields, color tints, and 1-tap **Convert to Task**.
 
 ### 5. Cross-Platform Apps & Widgets
-- **Real-Time Sync**: Changes stay synced live across Android, Web/PWA, and Windows.
-- **Native Android App**: **Share to Task or Note** from any app (text, links, images) and **Share Out** task/note descriptions & custom fields to any app, resizable **Bandwidth** home-screen widget (displaying **Today** or any chosen List with direct deep-linking) + compact **Individual Note** widget, high-priority **Quick-Add** notification bar, toggleable **Bandwidth Voice** launcher & home-screen shortcut (with Review / Say "save" / Auto-save modes), and 1-tap in-app updates.
-- **Windows Floating Desktop Widget**: Transparent, always-on-top desktop widget with System Tray menu and `Ctrl+Shift+Space` shortcut.
+- **Real-Time Sync**: Live sync across Android, Web/PWA, and Windows, plus offline Preview Mode.
+- **Native Android App**: **Share In & Share Out**, resizable **Bandwidth** & **Individual Note** home-screen widgets, **Quick-Add** notification bar, **Bandwidth Voice** launcher, and 1-tap in-app updates.
+- **Windows Desktop Widget**: Transparent, always-on-top floating widget with System Tray menu and `Ctrl+Shift+Space` shortcut.
 
 > Want every detail? See the **[Full Feature Guide](FEATURES.md)**.
 

@@ -7,8 +7,7 @@
 - [ ] **Get Full Authorization for the App** `[Feature]`: (Manual / Google Cloud Console) Complete Google OAuth verification for `calendar.readonly` and `calendar.events` using `https://bandwidth-tasks-app.web.app/privacy.html` and a short demo video so any Google user can connect Calendar sync without Test User limits.
 
 ## Bugs & Fixes
-- [ ] Verify latest Android APK on physical device: keyboard no longer auto-opens with blank space, top header stays fixed while scrolling, Quick-Add notification stays at top of tray, Completed Today starts collapsed, top-bar History button opens analytics cleanly, Notes Call/Email links launch native dialer/mail, and Morning Briefing alarm fires cleanly.
-- [ ] (Optional, when ready for public Google Calendar sync) Submit Google OAuth verification in Google Cloud Console for `calendar.readonly` and `calendar.events` using `https://bandwidth-tasks-app.web.app/privacy.html` and a short demo video (Test Users already work without verification).
+- [ ] Verify latest Android APK on physical device: note file attachment uploads (PDF/docs via Firebase Storage), Bandwidth Voice launcher, Morning Briefing alarm/email, and top-bar/editor polish.
 
 ## Completed
 - [x] **Core Bandwidth App (Web/PWA, Android, Windows Widget):** Personal daily Time × Complexity capacity bar, weekday schedules, Low-Energy Day, overload push-to-tomorrow, custom metric name, and completion celebrations.
@@ -59,10 +58,15 @@
 - [x] **Dedicated Note Lists & 10 MB General Note Attachments (`feat/note-lists-and-file-attachments`):**
   - `[Feature]` Added dedicated **Note Lists / Folders** (`noteLists` collection with Firestore security rules + tests, split `onSnapshot` subscriptions, `NoteListDialog`, folder strip inside `NotesView`, and Note List selector in `NoteEditorDialog`) kept cleanly separate from Task Lists.
   - `[Feature]` Expanded Note attachments to support general files up to **10 MB** (PDFs, spreadsheets, docs, archives, etc.) via Firebase Storage with hardened `storage.rules` (blocking HTML/SVG/XML/JS/executables), click-to-open on Web & Android, and reference-counted deferred Storage cleanup.
-- [x] **Gmail SMTP Morning Briefing Emails (`fix/morning-briefing-gmail-smtp`):**
+- [x] **Gmail SMTP Morning Briefing Emails (`fix/morning-briefing-gmail-smtp`, PR #13):**
   - `[Bug]` Upgraded `dispatchMorningBriefings` Cloud Function to send HTML + plain-text daily morning briefing emails via **Gmail SMTP** (`nodemailer` + `SMTP_USER` / `SMTP_PASS` Firebase Secrets, with optional Resend fallback), filtered out `archived`/`isSomeday` tasks, and only marks `lastSentDate` when delivery succeeds.
+- [x] **Bandwidth Voice Launcher (`feat/android-voice-launcher`, PR #14):**
+  - `[Feature]` Added toggleable `"Bandwidth Voice"` Android launcher activity & home-screen shortcut (`VoiceCaptureActivity`) with natural-language task parsing and configurable save modes (**Review first**, **Say "save"**, or **Always auto-save**).
+- [x] **Android Storage Upload Fix & UI Polish (`fix/attachment-upload-and-ui-polish`, PR #15):**
+  - `[Bug]` Fixed Android WebView note file attachment uploads by reading `file.arrayBuffer()` → `Uint8Array` before `uploadBytes`, adding `storageBucket` fallback, reporting to Sentry, and surfacing exact Firebase error codes in the toast.
+  - `[Adjustment]` Shortened Quick Add placeholder (`"Add a task…"`), removed Quick Add bar from All Open Tasks, styled top-bar Settings button as a tonal pill matching History, and made Task Editor Notes textarea taller (`rows={4}`) and vertically resizable.
 
 ## Notes / Parking Lot
-- **Dedicated Project Folder (`Bandwidth App`):** When moving the project into `Projects\Bandwidth App`, keep `AGENTS.md`, `CONTEXT.md`, `PLAN.md`, and `.env.local` in the `Bandwidth App` root (and note that the path contains a space when quoting in PowerShell).
-- **Firebase Spark vs. Blaze Plan:** Currently stays 100% on the free Spark plan (client-side Google Calendar OAuth sync + inline data URL fallback for attachments). Upgrading to Blaze later would unlock 24/7 Cloud Functions (`functions/`) and provisioned Firebase Storage buckets.
+- **Dedicated Project Folder (`Bandwidth App`):** Keep `AGENTS.md`, `CONTEXT.md`, `PLAN.md`, and `.env.local` in the `Bandwidth App` root (and note that the path contains a space when quoting in PowerShell).
+- **Firebase Blaze Plan & Storage:** Now running on the Firebase **Blaze** plan with deployed Cloud Functions (`functions/` — 2-way Google Calendar sync, Apple `.ics` sync, Gmail SMTP morning briefings, recurring spawns, account deletion) and provisioned Firebase Storage (`bandwidth-tasks-app.firebasestorage.app`).
 - **CI / APK Releases:** Every push to `main` automatically rebuilds and updates `bandwidth-latest-debug.apk` on the rolling `android-latest` GitHub pre-release; installed Android devices pick it up via the in-app updater.
