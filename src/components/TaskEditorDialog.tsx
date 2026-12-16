@@ -634,7 +634,8 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
               <label className="field-label">Notes</label>
               <textarea
                 className="m3-textarea"
-                rows={2}
+                rows={4}
+                style={{ minHeight: 96, resize: 'vertical' }}
                 placeholder="Add details, links, or paste an image (Ctrl+V)…"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}

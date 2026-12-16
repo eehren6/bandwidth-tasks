@@ -814,7 +814,7 @@ const WorkspaceApp: React.FC = () => {
             }
           >
             {activeView.type === 'all_tasks' && (
-              <AllTasksView onEditTask={openEditTask} onOpenNewTask={openNewTask} />
+              <AllTasksView onEditTask={openEditTask} />
             )}
             {activeView.type === 'upcoming' && (
               <UpcomingView onEditTask={openEditTask} onOpenNewTask={openNewTask} />

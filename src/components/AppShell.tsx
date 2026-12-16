@@ -373,12 +373,13 @@ export const AppShell: React.FC<AppShellProps> = ({
 
             <button
               type="button"
-              className="icon-btn"
+              className={`btn btn-sm ${activeView.type === 'settings' ? 'btn-filled' : 'btn-tonal'}`}
               onClick={() => onSelectView({ type: 'settings' })}
               aria-label="Settings and customization"
               title="Settings, TickTick Import & Customization"
+              style={{ padding: '6px 9px' }}
             >
-              <Icon name="tune" />
+              <Icon name="tune" size={18} />
             </button>
           </div>
         </header>

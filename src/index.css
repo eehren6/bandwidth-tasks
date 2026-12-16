@@ -1312,6 +1312,10 @@ input[type='range']:focus-visible {
   padding-right: 32px;
 }
 
+.m3-textarea {
+  resize: vertical;
+}
+
 .m3-input:focus,
 .m3-select:focus,
 .m3-textarea:focus {
