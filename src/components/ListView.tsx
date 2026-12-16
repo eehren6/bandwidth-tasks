@@ -27,8 +27,13 @@ interface ListViewProps {
     complexity?: ComplexityLevel | null;
     priority?: TaskPriority;
     assigneeId?: string;
+    assigneeIds?: string[];
     listId?: string;
     scheduledDate?: string | null;
+    scheduledTime?: string | null;
+    tagIds?: string[];
+    bandwidthOverridePct?: number | null;
+    isSomeday?: boolean;
   }) => void;
   onDeletedList: () => void;
 }

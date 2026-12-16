@@ -350,6 +350,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
   const handleQuickTagCreate = () => {
     if (!newTagName.trim()) return;
     const created = createTag(newTagName.trim(), newTagColor);
+    touchedDefaultsRef.current.tags = true;
     setTagIds((prev) => [...prev, created.id]);
     setNewTagName('');
     setTagPopupOpen(false);
@@ -773,6 +774,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
                   type="button"
                   className={`chip ${durationMinutes === 5 && complexity === 'low' ? 'selected' : ''}`}
                   onClick={() => {
+                    touchedDefaultsRef.current.complexity = true;
                     if (durationMinutes === 5 && complexity === 'low') {
                       setDurationMinutes(null);
                       setComplexity(null);
@@ -973,7 +975,10 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
                   className="m3-input"
                   value={scheduledTime}
                   disabled={isSomeday}
-                  onChange={(e) => setScheduledTime(e.target.value)}
+                  onChange={(e) => {
+                    touchedDefaultsRef.current.schedule = true;
+                    setScheduledTime(e.target.value);
+                  }}
                 />
               </div>
             </div>
@@ -1109,7 +1114,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
                           : getTodayString();
                         setIsSomeday(nextDefaults.hasScheduleDefault && nextDefaults.isSomeday);
                         setScheduledDate(nextDate);
-                        if (nextDefaults.hasScheduleDefault && nextDefaults.isSomeday) {
+                        if (!nextDate) {
                           setScheduledTime('');
                         }
                         if (reminders.length === 0 && nextDate) {

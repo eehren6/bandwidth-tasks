@@ -72,7 +72,9 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
   const [rawText, setRawText] = useState('');
   const [expanded, setExpanded] = useState(false);
   const [manualDuration, setManualDuration] = useState<number | null>(null);
-  const [manualComplexity, setManualComplexity] = useState<ComplexityLevel | null>(null);
+  const [manualComplexity, setManualComplexity] = useState<ComplexityLevel | null | undefined>(
+    undefined
+  );
   const [manualPriority, setManualPriority] = useState<TaskPriority | null>(null);
   const [manualAssigneeIds, setManualAssigneeIds] = useState<string[] | null>(null);
   const [ignoredKinds, setIgnoredKinds] = useState<Set<ParsedTokenKind>>(new Set());
@@ -94,9 +96,9 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
 
   const effectiveDuration = manualDuration ?? parsed.durationMinutes;
   const effectiveComplexity =
-    manualComplexity ??
-    parsed.complexity ??
-    (listDefaults.hasComplexityDefault ? listDefaults.complexity : null);
+    manualComplexity !== undefined
+      ? manualComplexity
+      : parsed.complexity ?? (listDefaults.hasComplexityDefault ? listDefaults.complexity : null);
   const effectivePriority: TaskPriority = manualPriority ?? parsed.priority ?? 'none';
   const effectiveAssignees =
     manualAssigneeIds && manualAssigneeIds.length > 0
@@ -126,7 +128,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
   const resetQuickAdd = () => {
     setRawText('');
     setManualDuration(null);
-    setManualComplexity(null);
+    setManualComplexity(undefined);
     setManualPriority(null);
     setManualAssigneeIds(null);
     setIgnoredKinds(new Set());
