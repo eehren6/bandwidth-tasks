@@ -1425,6 +1425,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
                 type="button"
                 className={`btn btn-sm ${voiceLauncherEnabled ? 'btn-filled' : 'btn-tonal'}`}
                 disabled={!nativeAndroid}
+                aria-pressed={voiceLauncherEnabled}
                 onClick={handleToggleVoiceLauncher}
               >
                 {voiceLauncherEnabled ? 'Enabled' : 'Enable'}

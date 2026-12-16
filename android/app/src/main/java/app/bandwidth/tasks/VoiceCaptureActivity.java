@@ -55,6 +55,18 @@ public class VoiceCaptureActivity extends Activity {
         }
     }
 
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent != null && intent.hasExtra(EXTRA_LAUNCHED_EXTERNALLY)) {
+            launchedExternally = intent.getBooleanExtra(EXTRA_LAUNCHED_EXTERNALLY, true);
+        } else {
+            launchedExternally = true;
+        }
+        launchSpeechRecognizer();
+    }
+
     private void launchSpeechRecognizer() {
         String mode = getVoiceSaveMode(this);
         String prompt;
@@ -71,7 +83,7 @@ public class VoiceCaptureActivity extends Activity {
             RecognizerIntent.EXTRA_LANGUAGE_MODEL,
             RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
         );
-        speechIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault());
+        speechIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag());
         speechIntent.putExtra(RecognizerIntent.EXTRA_PROMPT, prompt);
         speechIntent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
 
@@ -97,9 +109,13 @@ public class VoiceCaptureActivity extends Activity {
                 String raw = results.get(0);
                 String transcript = raw != null ? raw.trim() : "";
                 if (!transcript.isEmpty()) {
+                    MainActivity.stageVoicePayload(
+                        transcript,
+                        launchedExternally,
+                        getVoiceSaveMode(getApplicationContext())
+                    );
                     Intent mainIntent = new Intent(this, MainActivity.class);
-                    mainIntent.putExtra(MainActivity.EXTRA_VOICE_TRANSCRIPT, transcript);
-                    mainIntent.putExtra(MainActivity.EXTRA_VOICE_EXTERNAL, launchedExternally);
+                    mainIntent.putExtra(MainActivity.EXTRA_VOICE_WAKEUP, true);
                     mainIntent.addFlags(
                         Intent.FLAG_ACTIVITY_NEW_TASK
                             | Intent.FLAG_ACTIVITY_CLEAR_TOP

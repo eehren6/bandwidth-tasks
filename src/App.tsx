@@ -288,7 +288,12 @@ const WorkspaceApp: React.FC = () => {
 
   // Process spoken task transcripts from Android "Bandwidth Voice" launcher / shortcut
   useEffect(() => {
-    if (!pendingVoice || authLoading || needsLogin || !tasksHydrated) return;
+    if (!pendingVoice) return;
+    if (needsLogin) {
+      setPendingVoice(null);
+      return;
+    }
+    if (authLoading || !tasksHydrated) return;
     const payload = pendingVoice;
     setPendingVoice(null);
 

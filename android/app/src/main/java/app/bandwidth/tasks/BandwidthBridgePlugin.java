@@ -1,6 +1,7 @@
 package app.bandwidth.tasks;
 
 import android.Manifest;
+import android.app.Activity;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
@@ -228,6 +229,7 @@ public class BandwidthBridgePlugin extends Plugin {
 
         BandwidthWidgetProvider.updateAllWidgets(ctx);
         NoteWidgetProvider.updateAllWidgets(ctx);
+        MainActivity.consumePendingVoicePayload();
 
         JSObject res = new JSObject();
         res.put("ok", true);
@@ -641,8 +643,9 @@ public class BandwidthBridgePlugin extends Plugin {
             }
             if (closeApp && getActivity() != null) {
                 mainHandler.postDelayed(() -> {
-                    if (getActivity() != null) {
-                        getActivity().moveTaskToBack(true);
+                    Activity a = getActivity();
+                    if (a != null && !a.isFinishing() && !a.isDestroyed()) {
+                        a.moveTaskToBack(true);
                     }
                 }, 250);
             }
