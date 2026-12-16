@@ -343,17 +343,44 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
   };
 
   const [activeSection, setActiveSection] = useState<SettingsSectionId>('profile');
+  const [navMenuOpen, setNavMenuOpen] = useState(false);
   const sectionRefs = useRef<Partial<Record<SettingsSectionId, HTMLDivElement | null>>>({});
+  const navMenuRef = useRef<HTMLDivElement | null>(null);
   const jumpLockUntilRef = useRef<number>(0);
+
+  const activeSectionMeta = SETTINGS_SECTIONS.find((s) => s.id === activeSection) || SETTINGS_SECTIONS[0];
+  const activeSectionLabel =
+    activeSectionMeta.id === 'bandwidth'
+      ? currentUser.bandwidth.metricName || 'Bandwidth'
+      : activeSectionMeta.label;
 
   const jumpToSection = (sectionId: SettingsSectionId) => {
     setActiveSection(sectionId);
+    setNavMenuOpen(false);
     jumpLockUntilRef.current = Date.now() + 700;
     const el = sectionRefs.current[sectionId];
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   };
+
+  useEffect(() => {
+    if (!navMenuOpen) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      if (navMenuRef.current && !navMenuRef.current.contains(e.target as Node)) {
+        setNavMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setNavMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [navMenuOpen]);
 
   useEffect(() => {
     if (typeof IntersectionObserver === 'undefined') return;
@@ -372,7 +399,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
           if (id) setActiveSection(id);
         }
       },
-      { rootMargin: '-96px 0px -55% 0px', threshold: 0 }
+      { rootMargin: '-68px 0px -55% 0px', threshold: 0 }
     );
     elements.forEach((el) => observer.observe(el));
     return () => observer.disconnect();
@@ -380,31 +407,57 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
 
   return (
     <div className="content-container">
-      {/* Settings Section Jump Navigation (sticky single-screen view) */}
-      <nav
-        role="tablist"
-        aria-label="Settings sections"
-        className="m3-card elevated settings-jump-nav"
-      >
-        {SETTINGS_SECTIONS.map((sec) => {
-          const isSelected = activeSection === sec.id;
-          const label =
-            sec.id === 'bandwidth' ? currentUser.bandwidth.metricName || 'Bandwidth' : sec.label;
-          return (
-            <button
-              key={sec.id}
-              type="button"
-              role="tab"
-              aria-selected={isSelected}
-              className={`chip ${isSelected ? 'selected' : ''}`}
-              onClick={() => jumpToSection(sec.id)}
-            >
-              <Icon name={sec.icon} size={16} filled={isSelected} />
-              <span>{label}</span>
-            </button>
-          );
-        })}
-      </nav>
+      {/* Compact Sticky Hamburger Jump Menu (never covers settings content) */}
+      <div ref={navMenuRef} className="settings-jump-bar">
+        <button
+          type="button"
+          className="settings-hamburger-trigger"
+          aria-label="Settings sections menu"
+          aria-expanded={navMenuOpen}
+          aria-controls="settings-jump-menu"
+          onClick={() => setNavMenuOpen((open) => !open)}
+        >
+          <Icon name={navMenuOpen ? 'close' : 'menu'} size={20} />
+          <span className="settings-hamburger-label">Jump to:</span>
+          <span className="settings-hamburger-current">
+            <Icon name={activeSectionMeta.icon} size={15} filled />
+            <span>{activeSectionLabel}</span>
+          </span>
+          <Icon
+            name={navMenuOpen ? 'expand_less' : 'expand_more'}
+            size={18}
+            style={{ marginLeft: 'auto', opacity: 0.75 }}
+          />
+        </button>
+
+        {navMenuOpen && (
+          <nav
+            id="settings-jump-menu"
+            role="tablist"
+            aria-label="Settings sections"
+            className="settings-jump-dropdown"
+          >
+            {SETTINGS_SECTIONS.map((sec) => {
+              const isSelected = activeSection === sec.id;
+              const label =
+                sec.id === 'bandwidth' ? currentUser.bandwidth.metricName || 'Bandwidth' : sec.label;
+              return (
+                <button
+                  key={sec.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  className={`chip ${isSelected ? 'selected' : ''}`}
+                  onClick={() => jumpToSection(sec.id)}
+                >
+                  <Icon name={sec.icon} size={16} filled={isSelected} />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        )}
+      </div>
 
       <div
         id="settings-section-profile"
