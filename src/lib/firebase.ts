@@ -43,7 +43,9 @@ const firebaseConfig = {
     projectId
   ),
   projectId,
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET as string | undefined,
+  storageBucket:
+    (import.meta.env.VITE_FIREBASE_STORAGE_BUCKET as string | undefined) ||
+    (projectId ? `${projectId}.firebasestorage.app` : undefined),
   messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID as string | undefined,
   appId: import.meta.env.VITE_FIREBASE_APP_ID as string | undefined,
 };

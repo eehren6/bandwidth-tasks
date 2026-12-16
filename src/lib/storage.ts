@@ -2,6 +2,7 @@ import { ref, uploadBytes, uploadString, getDownloadURL, deleteObject } from 'fi
 import { NoteAttachment } from '../types/models';
 import { openExternalUrl } from './androidBridge';
 import { getFirebaseStorage, isFirebaseConfigured, getFirebaseAuth } from './firebase';
+import { captureAppError } from './monitoring';
 import { compressImageFile } from './phoneUtils';
 
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024; // 10 MB
@@ -281,8 +282,12 @@ export async function uploadNoteFile(
     const storagePath = `workspaces/${householdId}/notes/${uid}/${Date.now()}-${safeName}`;
     const storageRef = ref(storage, storagePath);
     try {
-      await withTimeout(uploadBytes(storageRef, file, { contentType }), 15000);
-      const downloadUrl = await withTimeout(getDownloadURL(storageRef), 5000);
+      // Materialize file bytes into a Uint8Array first so Android WebView content://
+      // File handles upload reliably instead of failing XHR.send(File).
+      const buffer = await file.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      await withTimeout(uploadBytes(storageRef, bytes, { contentType }), 30000);
+      const downloadUrl = await withTimeout(getDownloadURL(storageRef), 10000);
       return {
         dataUrl: downloadUrl,
         storagePath,
@@ -290,9 +295,23 @@ export async function uploadNoteFile(
         sizeBytes: file.size,
         kind: 'file',
       };
-    } catch {
+    } catch (err) {
+      captureAppError(err, {
+        area: 'storage.uploadNoteFile',
+        mimeType: contentType,
+        sizeBytes: file.size,
+      });
+      const code =
+        err && typeof err === 'object' && 'code' in err && typeof err.code === 'string'
+          ? err.code
+          : err instanceof Error
+          ? err.message
+          : '';
       throw new Error(
-        'Could not upload file to cloud storage. Check your connection or ensure Firebase Storage is enabled.'
+        code
+          ? `Could not upload file (${code}). Check your connection and try again.`
+          : 'Could not upload file to cloud storage. Check your connection and try again.',
+        { cause: err }
       );
     }
   }

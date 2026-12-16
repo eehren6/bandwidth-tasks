@@ -1,31 +1,21 @@
 import React, { useMemo, useState } from 'react';
-import { ComplexityLevel, ListSortMode, Task, TaskPriority } from '../types/models';
+import { ListSortMode, Task } from '../types/models';
 import { useAppStore } from '../data/store';
 import { isActionableTask } from '../lib/bandwidth';
 import { sortTasks, SORT_MODE_OPTIONS } from '../lib/taskSorting';
 import { getTodayString } from '../lib/dateUtils';
 import { CollapsibleListTaskGroups } from './CollapsibleListTaskGroups';
 import { PendingAssignmentsBanner } from './PendingAssignmentsBanner';
-import { QuickAddBar } from './QuickAddBar';
 import { TaskCard } from './TaskCard';
 import { Icon } from './Icon';
 
 interface AllTasksViewProps {
   onEditTask: (task: Task) => void;
-  onOpenNewTask: (prefill?: {
-    title?: string;
-    durationMinutes?: number | null;
-    complexity?: ComplexityLevel | null;
-    priority?: TaskPriority;
-    assigneeId?: string;
-    listId?: string;
-    scheduledDate?: string | null;
-  }) => void;
 }
 
 type OpenFilter = 'mine' | 'all' | 'assigned_by_me' | 'overdue' | 'unscheduled';
 
-export const AllTasksView: React.FC<AllTasksViewProps> = ({ onEditTask, onOpenNewTask }) => {
+export const AllTasksView: React.FC<AllTasksViewProps> = ({ onEditTask }) => {
   const { currentUser, visibleTasks, visibleLists, updateDashboardSettings } = useAppStore();
   const [filter, setFilter] = useState<OpenFilter>('mine');
   const [search, setSearch] = useState('');
@@ -84,8 +74,6 @@ export const AllTasksView: React.FC<AllTasksViewProps> = ({ onEditTask, onOpenNe
   return (
     <div className="content-container">
       <PendingAssignmentsBanner onEditTask={onEditTask} />
-
-      <QuickAddBar defaultDate={today} onOpenFullEditor={(prefill) => onOpenNewTask(prefill)} />
 
       {/* Filter & Sort Controls */}
       <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>

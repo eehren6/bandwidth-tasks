@@ -165,7 +165,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
         <input
           type="text"
           className="quick-add-input"
-          placeholder={placeholder || 'Add a task… (e.g. Clean kitchen tomorrow 2pm 1h high)'}
+          placeholder={placeholder || 'Add a task…'}
           value={rawText}
           onFocus={(e) => {
             setExpanded(true);
