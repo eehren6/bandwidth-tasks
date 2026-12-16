@@ -283,6 +283,10 @@ export interface MorningBriefingSettings {
   emailTo?: string;
   /** Last YYYY-MM-DD date a server briefing was dispatched (prevents duplicates) */
   lastSentDate?: string | null;
+  /** Last YYYY-MM-DD date a server briefing email was successfully sent */
+  lastEmailSentDate?: string | null;
+  /** Last YYYY-MM-DD date a server briefing push/banner was dispatched */
+  lastPushSentDate?: string | null;
 }
 
 export interface BandwidthSettings {

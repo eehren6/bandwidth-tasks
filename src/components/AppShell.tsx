@@ -260,6 +260,16 @@ export const AppShell: React.FC<AppShellProps> = ({
         <header className="top-bar">
           <div className="top-bar-left">
             <h1 className="top-bar-title">{title}</h1>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={toggleLightDark}
+              aria-label="Toggle Light or Dark mode"
+              title="Toggle Light / Dark mode"
+              style={{ width: 34, height: 34 }}
+            >
+              <Icon name={currentUser.theme.mode === 'dark' ? 'light_mode' : 'dark_mode'} size={20} />
+            </button>
             {mode === 'demo' && (
               <span
                 className="meta-badge"
@@ -345,18 +355,9 @@ export const AppShell: React.FC<AppShellProps> = ({
               onClick={onOpenSearch}
               aria-label="Search tasks, notes and lists"
               title="Search tasks, notes & lists (Ctrl+K)"
+              style={{ width: 42, height: 42 }}
             >
-              <Icon name="search" />
-            </button>
-
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={toggleLightDark}
-              aria-label="Toggle Light or Dark mode"
-              title="Toggle Light / Dark mode"
-            >
-              <Icon name={currentUser.theme.mode === 'dark' ? 'light_mode' : 'dark_mode'} />
+              <Icon name="search" size={24} />
             </button>
 
             <button
@@ -377,9 +378,9 @@ export const AppShell: React.FC<AppShellProps> = ({
               onClick={() => onSelectView({ type: 'settings' })}
               aria-label="Settings and customization"
               title="Settings, TickTick Import & Customization"
-              style={{ padding: '6px 9px' }}
+              style={{ padding: '7px 10px' }}
             >
-              <Icon name="tune" size={18} />
+              <Icon name="tune" size={23} />
             </button>
           </div>
         </header>
@@ -509,30 +510,6 @@ export const AppShell: React.FC<AppShellProps> = ({
               >
                 <Icon name="history" />
                 <span>History &amp; Trends</span>
-              </button>
-
-              <button
-                type="button"
-                className={`nav-item ${activeView.type === 'help' ? 'active' : ''}`}
-                onClick={() => {
-                  onSelectView({ type: 'help' });
-                  setMobileListsOpen(false);
-                }}
-              >
-                <Icon name="menu_book" />
-                <span>Help &amp; User Guide</span>
-              </button>
-
-              <button
-                type="button"
-                className={`nav-item ${activeView.type === 'settings' ? 'active' : ''}`}
-                onClick={() => {
-                  onSelectView({ type: 'settings' });
-                  setMobileListsOpen(false);
-                }}
-              >
-                <Icon name="settings" />
-                <span>Settings &amp; Import</span>
               </button>
 
               <div style={{ borderTop: '1px solid var(--md-outline-variant)', margin: '6px 0' }} />

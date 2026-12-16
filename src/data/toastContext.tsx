@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { makeId } from './storeHelpers';
 
 export interface ToastNotice {
@@ -18,16 +18,35 @@ const ToastListContext = createContext<ToastNotice[]>([]);
 
 export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
+  const dismissTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (dismissTimerRef.current !== null) {
+        window.clearTimeout(dismissTimerRef.current);
+      }
+    };
+  }, []);
 
   const pushToast = useCallback((message: string, actionLabel?: string, onAction?: () => void) => {
     const id = makeId('toast');
-    setToasts((prev) => [...prev.slice(-2), { id, message, actionLabel, onAction }]);
-    window.setTimeout(() => {
+    if (dismissTimerRef.current !== null) {
+      window.clearTimeout(dismissTimerRef.current);
+      dismissTimerRef.current = null;
+    }
+    // Always replace any currently open toast so only one toast is shown at a time
+    setToasts([{ id, message, actionLabel, onAction }]);
+    dismissTimerRef.current = window.setTimeout(() => {
+      dismissTimerRef.current = null;
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 4500);
   }, []);
 
   const dismissToast = useCallback((id: string) => {
+    if (dismissTimerRef.current !== null) {
+      window.clearTimeout(dismissTimerRef.current);
+      dismissTimerRef.current = null;
+    }
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 

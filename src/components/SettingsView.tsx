@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { httpsCallable } from 'firebase/functions';
 import {
   ComplexityLevel,
   ListSortMode,
@@ -6,6 +7,7 @@ import {
   MorningBriefingMode,
 } from '../types/models';
 import { useAppStore } from '../data/store';
+import { getFirebaseFunctions } from '../lib/firebase';
 import { MATERIAL_YOU_PRESETS } from '../lib/theme';
 import { COMPLEXITY_META } from '../lib/bandwidth';
 import { SORT_MODE_OPTIONS } from '../lib/taskSorting';
@@ -125,9 +127,13 @@ const NumericDraftInput: React.FC<NumericDraftInputProps> = ({
 
 interface SettingsViewProps {
   onPreviewMorningBriefing?: () => void;
+  onOpenHelp?: () => void;
 }
 
-export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBriefing }) => {
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  onPreviewMorningBriefing,
+  onOpenHelp,
+}) => {
   const {
     mode,
     firebaseReady,
@@ -185,6 +191,36 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
   const [voiceLauncherEnabled, setVoiceLauncherEnabled] = useState<boolean>(false);
   const [voiceSaveMode, setVoiceSaveMode] = useState<VoiceSaveMode>(DEFAULT_VOICE_SAVE_MODE);
   const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
+  const [sendingTestEmail, setSendingTestEmail] = useState<boolean>(false);
+
+  const handleSendTestBriefingEmail = async () => {
+    if (mode !== 'firebase') {
+      pushToast('Sign in with Google to send a live test briefing email');
+      return;
+    }
+    const fns = getFirebaseFunctions();
+    if (!fns) {
+      pushToast('Firebase Functions is unavailable in this session');
+      return;
+    }
+    setSendingTestEmail(true);
+    try {
+      const callable = httpsCallable<
+        { emailTo?: string; timezone?: string },
+        { ok: boolean; to: string; provider: string }
+      >(fns, 'sendTestMorningBriefingEmail');
+      const res = await callable({
+        emailTo: (currentUser.morningBriefing?.emailTo || '').trim(),
+        timezone: currentUser.morningBriefing?.timezone || getLocalTimezone(),
+      });
+      pushToast(`Test briefing email sent to ${res.data.to}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not send test email';
+      pushToast(`Email test failed: ${msg}`);
+    } finally {
+      setSendingTestEmail(false);
+    }
+  };
 
   const handleCheckUpdates = async () => {
     setCheckingUpdate(true);
@@ -455,26 +491,42 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
     <div className="content-container">
       {/* Compact Sticky Hamburger Jump Menu (never covers settings content) */}
       <div ref={navMenuRef} className="settings-jump-bar">
-        <button
-          type="button"
-          className="settings-hamburger-trigger"
-          aria-label="Settings sections menu"
-          aria-expanded={navMenuOpen}
-          aria-controls="settings-jump-menu"
-          onClick={() => setNavMenuOpen((open) => !open)}
-        >
-          <Icon name={navMenuOpen ? 'close' : 'menu'} size={20} />
-          <span className="settings-hamburger-label">Jump to:</span>
-          <span className="settings-hamburger-current">
-            <Icon name={activeSectionMeta.icon} size={15} filled />
-            <span>{activeSectionLabel}</span>
-          </span>
-          <Icon
-            name={navMenuOpen ? 'expand_less' : 'expand_more'}
-            size={18}
-            style={{ marginLeft: 'auto', opacity: 0.75 }}
-          />
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <button
+            type="button"
+            className="settings-hamburger-trigger"
+            style={{ flex: 1, minWidth: 0 }}
+            aria-label="Settings sections menu"
+            aria-expanded={navMenuOpen}
+            aria-controls="settings-jump-menu"
+            onClick={() => setNavMenuOpen((open) => !open)}
+          >
+            <Icon name={navMenuOpen ? 'close' : 'menu'} size={20} />
+            <span className="settings-hamburger-label">Jump to:</span>
+            <span className="settings-hamburger-current">
+              <Icon name={activeSectionMeta.icon} size={15} filled />
+              <span>{activeSectionLabel}</span>
+            </span>
+            <Icon
+              name={navMenuOpen ? 'expand_less' : 'expand_more'}
+              size={18}
+              style={{ marginLeft: 'auto', opacity: 0.75 }}
+            />
+          </button>
+
+          {onOpenHelp && (
+            <button
+              type="button"
+              className="btn btn-tonal btn-sm"
+              style={{ flexShrink: 0, whiteSpace: 'nowrap', height: 42, padding: '0 12px' }}
+              onClick={onOpenHelp}
+              title="Open Help & User Guide"
+            >
+              <Icon name="menu_book" size={18} />
+              <span>Help</span>
+            </button>
+          )}
+        </div>
 
         {navMenuOpen && (
           <nav
@@ -1196,16 +1248,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
               </div>
             </div>
           </div>
-          {onPreviewMorningBriefing && (
-            <button
-              type="button"
-              className="btn btn-tonal btn-sm"
-              onClick={onPreviewMorningBriefing}
-            >
-              <Icon name="preview" size={16} />
-              Preview Briefing
-            </button>
-          )}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            {((currentUser.morningBriefing?.mode ?? 'in_app_banner') === 'email' ||
+              (currentUser.morningBriefing?.mode ?? 'in_app_banner') === 'both') && (
+              <button
+                type="button"
+                className="btn btn-outlined btn-sm"
+                disabled={sendingTestEmail}
+                onClick={() => void handleSendTestBriefingEmail()}
+                title="Send a test Morning Briefing email right now"
+              >
+                <Icon name="send" size={15} />
+                {sendingTestEmail ? 'Sending…' : 'Send Test Email'}
+              </button>
+            )}
+            {onPreviewMorningBriefing && (
+              <button
+                type="button"
+                className="btn btn-tonal btn-sm"
+                onClick={onPreviewMorningBriefing}
+              >
+                <Icon name="preview" size={16} />
+                Preview Briefing
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="field-group">

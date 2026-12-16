@@ -180,6 +180,12 @@ export function normalizeUserProfile(
       ...(raw.morningBriefing?.lastSentDate !== undefined
         ? { lastSentDate: raw.morningBriefing.lastSentDate }
         : {}),
+      ...(raw.morningBriefing?.lastEmailSentDate !== undefined
+        ? { lastEmailSentDate: raw.morningBriefing.lastEmailSentDate }
+        : {}),
+      ...(raw.morningBriefing?.lastPushSentDate !== undefined
+        ? { lastPushSentDate: raw.morningBriefing.lastPushSentDate }
+        : {}),
     },
     calendarSyncEnabled: Boolean(raw.calendarSyncEnabled),
     calendarAutoSyncOnStart: Boolean(raw.calendarAutoSyncOnStart),

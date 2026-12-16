@@ -572,7 +572,7 @@ export const dispatchMorningBriefings = onSchedule(
     const now = new Date();
     const usersSnap = await db.collection('users').get();
     const smtpUser = (SMTP_USER.value() || '').trim();
-    const smtpPass = (SMTP_PASS.value() || '').trim();
+    const smtpPass = (SMTP_PASS.value() || '').replace(/\s+/g, '');
     const smtpFrom = (
       process.env.BRIEFING_FROM_EMAIL ||
       (smtpUser ? `Bandwidth <${smtpUser}>` : '')
@@ -598,7 +598,19 @@ export const dispatchMorningBriefings = onSchedule(
 
           const tz: string = mb.timezone || user.timezone || 'UTC';
           const { dateStr: todayStr, minutes: nowMinutes } = getLocalDateAndMinutes(now, tz);
-          if (mb.lastSentDate === todayStr) continue;
+
+          const recipientEmail = String(mb.emailTo || user.email || '').trim();
+          const needsEmail =
+            (mode === 'email' || mode === 'both') &&
+            Boolean(recipientEmail) &&
+            mb.lastEmailSentDate !== todayStr;
+          const pushAlreadySentToday =
+            mb.lastPushSentDate === todayStr ||
+            (!mb.lastPushSentDate && mb.lastSentDate === todayStr);
+          const needsPush =
+            (mode === 'in_app_banner' || mode === 'both') && !pushAlreadySentToday;
+
+          if (!needsEmail && !needsPush) continue;
 
           const targetMinutes = parseTargetMinutes(mb.time);
           if (nowMinutes < targetMinutes) continue;
@@ -657,8 +669,7 @@ export const dispatchMorningBriefings = onSchedule(
           let pushDelivered = false;
 
           // 1) Optional Email Delivery (Gmail SMTP primary, Resend fallback)
-          const recipientEmail = String(mb.emailTo || user.email || '').trim();
-          if ((mode === 'email' || mode === 'both') && recipientEmail) {
+          if (needsEmail) {
             const builtEmail = buildMorningBriefingEmail({
               headlineTitle,
               metricName,
@@ -694,7 +705,7 @@ export const dispatchMorningBriefings = onSchedule(
 
           // 2) Optional FCM Headline Banner Push (prunes dead tokens)
           const tokens: string[] = Array.isArray(user.fcmTokens) ? user.fcmTokens : [];
-          if ((mode === 'in_app_banner' || mode === 'both') && tokens.length > 0) {
+          if (needsPush && tokens.length > 0) {
             const resp = await admin.messaging().sendEachForMulticast({
               tokens,
               notification: {
@@ -725,20 +736,25 @@ export const dispatchMorningBriefings = onSchedule(
             }
           }
 
-          // Only mark today as sent when the requested channel actually delivered
-          // (so missing/transient SMTP config doesn't lock out delivery for the whole day).
-          const shouldMarkSent =
-            mode === 'in_app_banner' ||
-            (mode === 'email' && emailDelivered) ||
-            (mode === 'both' && (emailDelivered || pushDelivered));
+          // Track email and push delivery independently so a push/banner never blocks
+          // email delivery (or retries after transient SMTP issues) for the rest of the day.
+          const nextMb: Record<string, unknown> = { ...mb };
+          let shouldUpdateMb = false;
+          if (emailDelivered) {
+            nextMb.lastEmailSentDate = todayStr;
+            nextMb.lastSentDate = todayStr;
+            shouldUpdateMb = true;
+          }
+          if (needsPush && (pushDelivered || mode === 'in_app_banner')) {
+            nextMb.lastPushSentDate = todayStr;
+            nextMb.lastSentDate = todayStr;
+            shouldUpdateMb = true;
+          }
 
-          if (shouldMarkSent) {
+          if (shouldUpdateMb) {
             await userDoc.ref.set(
               {
-                morningBriefing: {
-                  ...mb,
-                  lastSentDate: todayStr,
-                },
+                morningBriefing: nextMb,
               },
               { merge: true }
             );
@@ -747,6 +763,129 @@ export const dispatchMorningBriefings = onSchedule(
           console.error(`Failed morning briefing for user ${userDoc.id}:`, err);
         }
       }
+    } finally {
+      smtpTransport?.close?.();
+    }
+  }
+);
+
+/**
+ * 4b. Send Test Morning Briefing Email (Callable Function)
+ * Lets a signed-in user send an on-demand test briefing email from Settings
+ * and immediately surfaces any SMTP/config error.
+ */
+export const sendTestMorningBriefingEmail = onCall(
+  {
+    secrets: [SMTP_USER, SMTP_PASS],
+  },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError('unauthenticated', 'You must be signed in to send a test email.');
+    }
+
+    const uid = request.auth.uid;
+    const userSnap = await db.collection('users').doc(uid).get();
+    const user = userSnap.data() || {};
+    const mb = user.morningBriefing || {};
+
+    const requestedEmailTo =
+      typeof request.data?.emailTo === 'string' ? request.data.emailTo.trim() : '';
+    const recipientEmail = String(
+      requestedEmailTo || mb.emailTo || user.email || request.auth.token.email || ''
+    ).trim();
+
+    if (!recipientEmail) {
+      throw new HttpsError('invalid-argument', 'No recipient email address found on your account.');
+    }
+
+    const requestedTz =
+      typeof request.data?.timezone === 'string' ? request.data.timezone.trim() : '';
+    const tz: string = requestedTz || mb.timezone || user.timezone || 'UTC';
+    const { dateStr: todayStr } = getLocalDateAndMinutes(new Date(), tz);
+    const yesterdayStr = shiftDateString(todayStr, -1);
+    const tomorrowStr = shiftDateString(todayStr, 1);
+    const plus3Str = shiftDateString(todayStr, 3);
+
+    const tasksSnap = await db.collection('tasks').where('assigneeId', '==', uid).get();
+    const myTasks = tasksSnap.docs
+      .map((d) => d.data())
+      .filter((t) => t.assignmentStatus !== 'pending' && t.assignmentStatus !== 'declined');
+
+    const yesterdayDone = myTasks.filter(
+      (t) => t.status === 'done' && t.scheduledDate === yesterdayStr
+    );
+    const activeOpen = myTasks.filter((t) => t.status === 'todo' && !t.archived && !t.isSomeday);
+    const todayOpen = activeOpen.filter((t) => t.scheduledDate === todayStr);
+    const overdueOpen = activeOpen.filter(
+      (t) => typeof t.scheduledDate === 'string' && t.scheduledDate < todayStr
+    );
+    const upcomingOpen = activeOpen.filter(
+      (t) =>
+        typeof t.scheduledDate === 'string' &&
+        t.scheduledDate >= tomorrowStr &&
+        t.scheduledDate <= plus3Str
+    );
+
+    const metricName: string = user.bandwidth?.metricName || 'Bandwidth';
+    const firstName = String(user.displayName || 'there').split(' ')[0];
+    const headlineTitle =
+      todayOpen.length === 0
+        ? `Good morning, ${firstName}! Clear slate today`
+        : `Good morning, ${firstName}! ${todayOpen.length} ${
+            todayOpen.length === 1 ? 'task' : 'tasks'
+          } today`;
+
+    const builtEmail = buildMorningBriefingEmail({
+      headlineTitle,
+      metricName,
+      todayStr,
+      yesterdayDoneCount: yesterdayDone.length,
+      todayOpen: todayOpen.map((t) => ({
+        title: String(t.title || 'Task'),
+        scheduledTime: typeof t.scheduledTime === 'string' ? t.scheduledTime : null,
+      })),
+      overdueOpenCount: overdueOpen.length,
+      upcomingOpen: upcomingOpen.map((t) => ({
+        title: String(t.title || 'Task'),
+        scheduledDate: typeof t.scheduledDate === 'string' ? t.scheduledDate : null,
+      })),
+    });
+
+    const smtpUser = (SMTP_USER.value() || '').trim();
+    const smtpPass = (SMTP_PASS.value() || '').replace(/\s+/g, '');
+    const smtpFrom = (
+      process.env.BRIEFING_FROM_EMAIL ||
+      (smtpUser ? `Bandwidth <${smtpUser}>` : '')
+    ).trim();
+    const resendApiKey = (process.env.RESEND_API_KEY || '').trim();
+    const resendFrom = (
+      process.env.BRIEFING_FROM_EMAIL || 'Bandwidth <onboarding@resend.dev>'
+    ).trim();
+
+    let smtpTransport: SmtpSenderLike | null = null;
+    if (smtpUser && smtpPass) {
+      smtpTransport = createGmailSmtpTransport(smtpUser, smtpPass);
+    }
+
+    try {
+      const emailRes = await sendMorningBriefingEmail({
+        to: recipientEmail,
+        email: builtEmail,
+        smtpTransport,
+        smtpFrom,
+        resendApiKey,
+        resendFrom,
+      });
+
+      if (!emailRes.ok) {
+        console.warn(`Test briefing email failed for ${uid} (${emailRes.provider}): ${emailRes.error}`);
+        throw new HttpsError(
+          'failed-precondition',
+          emailRes.error || 'Could not send test briefing email.'
+        );
+      }
+
+      return { ok: true, to: recipientEmail, provider: emailRes.provider };
     } finally {
       smtpTransport?.close?.();
     }
