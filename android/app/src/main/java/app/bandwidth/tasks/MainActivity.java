@@ -34,8 +34,10 @@ import java.util.concurrent.atomic.AtomicReference;
 public class MainActivity extends BridgeActivity {
 
     public static final String EXTRA_QUICK_ACTION = "quick_action";
+    public static final String EXTRA_VOICE_WAKEUP = "voice_wakeup";
     private static final AtomicReference<String> PENDING_QUICK_ACTION = new AtomicReference<>(null);
     private static final AtomicReference<JSObject> PENDING_SHARE_PAYLOAD = new AtomicReference<>(null);
+    private static final AtomicReference<JSObject> PENDING_VOICE_PAYLOAD = new AtomicReference<>(null);
     private static final ExecutorService SHARE_EXECUTOR = Executors.newSingleThreadExecutor();
     private static final int MAX_SHARED_IMAGES = 4;
     private static final int MAX_IMAGE_BYTES = 12 * 1024 * 1024; // 12 MB safety cap per shared image
@@ -116,6 +118,19 @@ public class MainActivity extends BridgeActivity {
             intent.removeExtra(EXTRA_QUICK_ACTION);
             if (!notifyNow || !BandwidthBridgePlugin.dispatchQuickAction(quickAction)) {
                 PENDING_QUICK_ACTION.set(quickAction);
+            }
+            return;
+        }
+
+        // 1b. Bandwidth Voice Capture in-process staged transcript handoff
+        // Payload is staged in-process by VoiceCaptureActivity so external apps cannot spoof tasks via exported Intent extras.
+        if (intent.getBooleanExtra(EXTRA_VOICE_WAKEUP, false)) {
+            intent.removeExtra(EXTRA_VOICE_WAKEUP);
+            JSObject stagedVoice = PENDING_VOICE_PAYLOAD.get();
+            if (stagedVoice != null && notifyNow) {
+                if (BandwidthBridgePlugin.dispatchVoicePayload(stagedVoice)) {
+                    PENDING_VOICE_PAYLOAD.compareAndSet(stagedVoice, null);
+                }
             }
             return;
         }
@@ -267,5 +282,18 @@ public class MainActivity extends BridgeActivity {
 
     public static JSObject consumePendingSharePayload() {
         return PENDING_SHARE_PAYLOAD.getAndSet(null);
+    }
+
+    static void stageVoicePayload(String transcript, boolean launchedExternally, String saveMode) {
+        if (transcript == null || transcript.trim().isEmpty()) return;
+        JSObject voicePayload = new JSObject();
+        voicePayload.put("transcript", transcript.trim());
+        voicePayload.put("launchedExternally", launchedExternally);
+        voicePayload.put("saveMode", VoiceCaptureActivity.normalizeVoiceSaveMode(saveMode));
+        PENDING_VOICE_PAYLOAD.set(voicePayload);
+    }
+
+    public static JSObject consumePendingVoicePayload() {
+        return PENDING_VOICE_PAYLOAD.getAndSet(null);
     }
 }

@@ -18,9 +18,14 @@ import {
   getAndroidNativeSettings,
   isNativeAndroid,
   openExternalUrl,
+  pinAndroidVoiceShortcut,
   setAndroidQuickAddNotification,
+  setAndroidVoiceLauncherEnabled,
+  setAndroidVoiceSaveMode,
+  startAndroidVoiceCapture,
   syncAndroidWidget,
 } from '../lib/androidBridge';
+import { DEFAULT_VOICE_SAVE_MODE, VoiceSaveMode } from '../lib/voiceTask';
 import {
   checkForAndroidUpdate,
   getCurrentBuildId,
@@ -173,10 +178,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
   const [icsFeedName, setIcsFeedName] = useState('');
   const [icsFeedUrl, setIcsFeedUrl] = useState('');
 
-  // Native Android Widget & Persistent Quick-Add Notification controls
+  // Native Android Widget, Voice Launcher & Persistent Quick-Add Notification controls
   const nativeAndroid = isNativeAndroid();
   const [widgetAlpha, setWidgetAlpha] = useState<number>(88);
   const [quickAddNotif, setQuickAddNotif] = useState<boolean>(false);
+  const [voiceLauncherEnabled, setVoiceLauncherEnabled] = useState<boolean>(false);
+  const [voiceSaveMode, setVoiceSaveMode] = useState<VoiceSaveMode>(DEFAULT_VOICE_SAVE_MODE);
   const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
 
   const handleCheckUpdates = async () => {
@@ -218,6 +225,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
       if (cancelled) return;
       setWidgetAlpha(s.widgetAlpha);
       setQuickAddNotif(s.quickAddNotificationEnabled);
+      setVoiceLauncherEnabled(s.voiceLauncherEnabled);
+      setVoiceSaveMode(s.voiceSaveMode);
     });
     return () => {
       cancelled = true;
@@ -242,6 +251,43 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
       );
     } catch {
       pushToast('Please allow Notifications permission to pin the Quick-Add bar');
+    }
+  };
+
+  const handleToggleVoiceLauncher = async () => {
+    const next = !voiceLauncherEnabled;
+    try {
+      const enabled = await setAndroidVoiceLauncherEnabled(next);
+      setVoiceLauncherEnabled(enabled);
+      pushToast(
+        enabled
+          ? '"Bandwidth Voice" added to your app drawer (try "Hey Google, open Bandwidth Voice")'
+          : '"Bandwidth Voice" removed from your app drawer'
+      );
+    } catch {
+      pushToast('Could not update Bandwidth Voice launcher');
+    }
+  };
+
+  const handleVoiceSaveModeChange = async (mode: VoiceSaveMode) => {
+    setVoiceSaveMode(mode);
+    const saved = await setAndroidVoiceSaveMode(mode);
+    setVoiceSaveMode(saved);
+  };
+
+  const handlePinVoiceShortcut = async () => {
+    const ok = await pinAndroidVoiceShortcut();
+    pushToast(
+      ok
+        ? 'Confirm the Android prompt to pin "Bandwidth Voice" to your home screen'
+        : 'Your launcher does not support pinning shortcuts automatically'
+    );
+  };
+
+  const handleTestVoiceCapture = async () => {
+    const ok = await startAndroidVoiceCapture();
+    if (!ok) {
+      pushToast('Voice input is not available on this device');
     }
   };
 
@@ -1349,6 +1395,94 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
             >
               {quickAddNotif ? 'Pinned On' : 'Pin Bar'}
             </button>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+              paddingTop: 8,
+              borderTop: '1px solid var(--md-outline-variant)',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+              }}
+            >
+              <div>
+                <div style={{ fontWeight: 600, fontSize: 13.5 }}>Bandwidth Voice Launcher</div>
+                <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+                  Adds a &ldquo;Bandwidth Voice&rdquo; icon in your Android app drawer for 1-tap or
+                  &ldquo;Hey Google, open Bandwidth Voice&rdquo; capture
+                </div>
+              </div>
+              <button
+                type="button"
+                className={`btn btn-sm ${voiceLauncherEnabled ? 'btn-filled' : 'btn-tonal'}`}
+                disabled={!nativeAndroid}
+                aria-pressed={voiceLauncherEnabled}
+                onClick={handleToggleVoiceLauncher}
+              >
+                {voiceLauncherEnabled ? 'Enabled' : 'Enable'}
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ fontWeight: 600, fontSize: 12.5 }}>After Speaking a Task</div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {(
+                  [
+                    { id: 'review', label: 'Review first' },
+                    { id: 'keyword', label: 'Say "save"' },
+                    { id: 'auto', label: 'Auto-save' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`btn btn-sm ${voiceSaveMode === opt.id ? 'btn-filled' : 'btn-tonal'}`}
+                    disabled={!nativeAndroid}
+                    aria-pressed={voiceSaveMode === opt.id}
+                    onClick={() => handleVoiceSaveModeChange(opt.id)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+                {voiceSaveMode === 'keyword'
+                  ? 'End your sentence with "save" (e.g. "Buy milk tomorrow 15m save") to save and close automatically; otherwise opens Quick-Add for review.'
+                  : voiceSaveMode === 'auto'
+                    ? 'Parses your spoken task, saves it immediately, and returns to your previous screen.'
+                    : 'Opens the task editor pre-filled with your spoken details so you can review before saving.'}
+              </div>
+            </div>
+
+            {nativeAndroid && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-tonal btn-sm"
+                  onClick={handleTestVoiceCapture}
+                >
+                  <Icon name="mic" size={16} />
+                  Test Mic
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-tonal btn-sm"
+                  onClick={handlePinVoiceShortcut}
+                >
+                  <Icon name="add_to_home_screen" size={16} />
+                  Pin to Home Screen
+                </button>
+              </div>
+            )}
           </div>
 
           <div

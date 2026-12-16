@@ -20,15 +20,21 @@ import { getFirebaseDb } from './lib/firebase';
 import { setMonitoringUser } from './lib/monitoring';
 import {
   AndroidSharePayload,
+  AndroidVoicePayload,
+  completeAndroidVoiceAutoSave,
   consumeAndroidQuickAction,
   consumeAndroidSharePayload,
+  consumeAndroidVoicePayload,
   isNativeAndroid,
   listenAndroidQuickActions,
   listenAndroidSharePayloads,
+  listenAndroidVoicePayloads,
   parseSharedContentToPrefill,
   syncAndroidMorningBriefing,
   syncAndroidWidget,
 } from './lib/androidBridge';
+import { parseNaturalTaskInput } from './lib/naturalLanguage';
+import { interpretVoiceTranscript } from './lib/voiceTask';
 
 const AllTasksView = lazy(() =>
   import('./components/AllTasksView').then((m) => ({ default: m.AllTasksView }))
@@ -91,6 +97,9 @@ interface EditorState {
     assigneeIds?: string[];
     listId?: string;
     scheduledDate?: string | null;
+    scheduledTime?: string | null;
+    tagIds?: string[];
+    bandwidthOverridePct?: number | null;
     isSomeday?: boolean;
   };
 }
@@ -98,6 +107,8 @@ interface EditorState {
 const WorkspaceApp: React.FC = () => {
   const {
     mode,
+    allMembers,
+    tags,
     visibleLists,
     visibleTasks,
     visibleNotes,
@@ -107,6 +118,7 @@ const WorkspaceApp: React.FC = () => {
     authLoading,
     tasksHydrated,
     needsLogin,
+    createTask,
     pushToast,
   } = useAppStore();
   const [activeView, setActiveView] = useState<ActiveNavView>({ type: 'today' });
@@ -130,6 +142,7 @@ const WorkspaceApp: React.FC = () => {
     notes: string;
     attachments: NoteAttachment[];
   } | null>(null);
+  const [pendingVoice, setPendingVoice] = useState<AndroidVoicePayload | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [morningBriefingOpen, setMorningBriefingOpen] = useState(false);
   const [celebration, setCelebration] = useState<{ title: string; subtitle: string } | null>(null);
@@ -234,10 +247,14 @@ const WorkspaceApp: React.FC = () => {
     consumeAndroidSharePayload().then((pendingShare) => {
       if (pendingShare) handleShare(pendingShare);
     });
+    consumeAndroidVoicePayload().then((voicePayload) => {
+      if (voicePayload) setPendingVoice(voicePayload);
+    });
 
     let cancelled = false;
     let cleanupQuick: (() => void) | null = null;
     let cleanupShare: (() => void) | null = null;
+    let cleanupVoice: (() => void) | null = null;
     listenAndroidQuickActions(handleAction).then((unsub) => {
       if (cancelled) {
         unsub?.();
@@ -252,12 +269,98 @@ const WorkspaceApp: React.FC = () => {
         cleanupShare = unsub;
       }
     });
+    listenAndroidVoicePayloads((voicePayload) => {
+      setPendingVoice(voicePayload);
+    }).then((unsub) => {
+      if (cancelled) {
+        unsub?.();
+      } else {
+        cleanupVoice = unsub;
+      }
+    });
     return () => {
       cancelled = true;
       if (cleanupQuick) cleanupQuick();
       if (cleanupShare) cleanupShare();
+      if (cleanupVoice) cleanupVoice();
     };
   }, []);
+
+  // Process spoken task transcripts from Android "Bandwidth Voice" launcher / shortcut
+  useEffect(() => {
+    if (!pendingVoice) return;
+    if (needsLogin) {
+      setPendingVoice(null);
+      return;
+    }
+    if (authLoading || !tasksHydrated) return;
+    const payload = pendingVoice;
+    setPendingVoice(null);
+
+    const decision = interpretVoiceTranscript(payload.transcript, payload.saveMode);
+    if (!decision.cleanedText) {
+      pushToast('No task text heard — try speaking your task again');
+      return;
+    }
+
+    const parsed = parseNaturalTaskInput(decision.cleanedText, {
+      todayStr: getTodayString(),
+      members: allMembers,
+      tags,
+    });
+    const title = parsed.cleanTitle || decision.cleanedText;
+    const isSomeday = parsed.scheduledDate !== null ? false : parsed.isSomeday;
+    const scheduledDate = isSomeday ? null : parsed.scheduledDate ?? getTodayString();
+    const scheduledTime = isSomeday ? null : parsed.scheduledTime;
+    const assigneeId = parsed.assigneeId ?? currentUser.uid;
+
+    if (decision.shouldAutoSave) {
+      createTask({
+        title,
+        durationMinutes: parsed.durationMinutes,
+        complexity: parsed.complexity,
+        priority: parsed.priority ?? 'none',
+        bandwidthOverridePct: parsed.bandwidthOverridePct,
+        assigneeId,
+        scheduledDate,
+        scheduledTime,
+        isSomeday,
+        tagIds: parsed.tagIds,
+      });
+      const suffix = parsed.durationMinutes ? ` (${parsed.durationMinutes}m)` : '';
+      const confirmMsg = `Saved: "${title}"${suffix}`;
+      pushToast(confirmMsg);
+      completeAndroidVoiceAutoSave(confirmMsg, payload.launchedExternally);
+    } else {
+      setEditor((prev) => ({
+        open: true,
+        sessionKey: (prev.sessionKey || 0) + 1,
+        existingTask: null,
+        prefill: {
+          title,
+          durationMinutes: parsed.durationMinutes,
+          complexity: parsed.complexity,
+          priority: parsed.priority ?? 'none',
+          bandwidthOverridePct: parsed.bandwidthOverridePct,
+          assigneeId,
+          scheduledDate,
+          scheduledTime,
+          isSomeday,
+          tagIds: parsed.tagIds,
+        },
+      }));
+    }
+  }, [
+    pendingVoice,
+    authLoading,
+    needsLogin,
+    tasksHydrated,
+    allMembers,
+    tags,
+    currentUser.uid,
+    createTask,
+    pushToast,
+  ]);
 
   // Open a specific note when launched from an Android Individual Note home-screen widget
   useEffect(() => {

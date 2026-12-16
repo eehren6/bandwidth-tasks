@@ -1,5 +1,6 @@
 import { Capacitor, registerPlugin, PluginListenerHandle } from '@capacitor/core';
 import { NoteAttachment } from '../types/models';
+import { DEFAULT_VOICE_SAVE_MODE, normalizeVoiceSaveMode, VoiceSaveMode } from './voiceTask';
 
 export interface WidgetTaskItem {
   title: string;
@@ -29,6 +30,8 @@ export interface NativeAndroidSettings {
   isAndroid: boolean;
   widgetAlpha: number;
   quickAddNotificationEnabled: boolean;
+  voiceLauncherEnabled: boolean;
+  voiceSaveMode: VoiceSaveMode;
 }
 
 export interface AndroidSharePayload {
@@ -37,10 +40,21 @@ export interface AndroidSharePayload {
   images: string[];
 }
 
+export interface AndroidVoicePayload {
+  transcript: string;
+  launchedExternally: boolean;
+  saveMode: VoiceSaveMode;
+}
+
 interface BandwidthBridgePlugin {
   syncWidgetData(payload: SyncWidgetPayload): Promise<{ ok: boolean }>;
   clearNativeState(): Promise<{ ok: boolean }>;
   setQuickAddNotification(options: { enabled: boolean }): Promise<{ enabled: boolean }>;
+  setVoiceLauncherEnabled(options: { enabled: boolean }): Promise<{ enabled: boolean }>;
+  setVoiceSaveMode(options: { mode: VoiceSaveMode }): Promise<{ mode: VoiceSaveMode }>;
+  pinVoiceShortcut(): Promise<{ ok: boolean }>;
+  startVoiceCapture(): Promise<{ ok: boolean }>;
+  completeVoiceAutoSave(options: { message: string; closeApp: boolean }): Promise<{ ok: boolean }>;
   syncMorningBriefing(options: {
     enabled: boolean;
     time: string;
@@ -63,6 +77,12 @@ interface BandwidthBridgePlugin {
     text?: string;
     images?: string[];
   }>;
+  consumeVoicePayload(): Promise<{
+    hasVoice: boolean;
+    transcript?: string;
+    launchedExternally?: boolean;
+    saveMode?: string;
+  }>;
   addListener(
     eventName: 'quickAction',
     listenerFunc: (data: { action: string }) => void
@@ -70,6 +90,14 @@ interface BandwidthBridgePlugin {
   addListener(
     eventName: 'shareReceived',
     listenerFunc: (data: { title?: string; text?: string; images?: string[] }) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'voiceTranscript',
+    listenerFunc: (data: {
+      transcript?: string;
+      launchedExternally?: boolean;
+      saveMode?: string;
+    }) => void
   ): Promise<PluginListenerHandle>;
 }
 
@@ -101,6 +129,55 @@ export async function setAndroidQuickAddNotification(enabled: boolean): Promise<
   if (!isNativeAndroid()) return false;
   const res = await BandwidthBridge.setQuickAddNotification({ enabled });
   return Boolean(res.enabled);
+}
+
+export async function setAndroidVoiceLauncherEnabled(enabled: boolean): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+  const res = await BandwidthBridge.setVoiceLauncherEnabled({ enabled });
+  return Boolean(res.enabled);
+}
+
+export async function setAndroidVoiceSaveMode(mode: VoiceSaveMode): Promise<VoiceSaveMode> {
+  const normalized = normalizeVoiceSaveMode(mode);
+  if (!isNativeAndroid()) return normalized;
+  try {
+    const res = await BandwidthBridge.setVoiceSaveMode({ mode: normalized });
+    return normalizeVoiceSaveMode(res?.mode);
+  } catch {
+    return normalized;
+  }
+}
+
+export async function pinAndroidVoiceShortcut(): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+  try {
+    const res = await BandwidthBridge.pinVoiceShortcut();
+    return Boolean(res?.ok);
+  } catch {
+    return false;
+  }
+}
+
+export async function startAndroidVoiceCapture(): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+  try {
+    const res = await BandwidthBridge.startVoiceCapture();
+    return Boolean(res?.ok);
+  } catch {
+    return false;
+  }
+}
+
+export async function completeAndroidVoiceAutoSave(
+  message: string,
+  closeApp: boolean
+): Promise<void> {
+  if (!isNativeAndroid()) return;
+  try {
+    await BandwidthBridge.completeVoiceAutoSave({ message, closeApp });
+  } catch {
+    // Ignore if plugin unavailable
+  }
 }
 
 export async function syncAndroidMorningBriefing(options: {
@@ -203,12 +280,31 @@ export async function shareAndroidCsvFile(filename: string, content: string): Pr
 
 export async function getAndroidNativeSettings(): Promise<NativeAndroidSettings> {
   if (!isNativeAndroid()) {
-    return { isAndroid: false, widgetAlpha: 88, quickAddNotificationEnabled: false };
+    return {
+      isAndroid: false,
+      widgetAlpha: 88,
+      quickAddNotificationEnabled: false,
+      voiceLauncherEnabled: false,
+      voiceSaveMode: DEFAULT_VOICE_SAVE_MODE,
+    };
   }
   try {
-    return await BandwidthBridge.getNativeSettings();
+    const res = await BandwidthBridge.getNativeSettings();
+    return {
+      isAndroid: Boolean(res?.isAndroid),
+      widgetAlpha: typeof res?.widgetAlpha === 'number' ? res.widgetAlpha : 88,
+      quickAddNotificationEnabled: Boolean(res?.quickAddNotificationEnabled),
+      voiceLauncherEnabled: Boolean(res?.voiceLauncherEnabled),
+      voiceSaveMode: normalizeVoiceSaveMode(res?.voiceSaveMode),
+    };
   } catch {
-    return { isAndroid: true, widgetAlpha: 88, quickAddNotificationEnabled: false };
+    return {
+      isAndroid: true,
+      widgetAlpha: 88,
+      quickAddNotificationEnabled: false,
+      voiceLauncherEnabled: false,
+      voiceSaveMode: DEFAULT_VOICE_SAVE_MODE,
+    };
   }
 }
 
@@ -267,6 +363,43 @@ export async function listenAndroidSharePayloads(
       if (title || text || images.length > 0) {
         handler({ title, text, images });
       }
+    });
+    return () => {
+      handle.remove();
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function consumeAndroidVoicePayload(): Promise<AndroidVoicePayload | null> {
+  if (!isNativeAndroid()) return null;
+  try {
+    const res = await BandwidthBridge.consumeVoicePayload();
+    if (!res?.hasVoice || !res.transcript) return null;
+    return {
+      transcript: res.transcript,
+      launchedExternally: res.launchedExternally !== false,
+      saveMode: normalizeVoiceSaveMode(res.saveMode),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function listenAndroidVoicePayloads(
+  handler: (payload: AndroidVoicePayload) => void
+): Promise<(() => void) | null> {
+  if (!isNativeAndroid()) return null;
+  try {
+    const handle = await BandwidthBridge.addListener('voiceTranscript', (data) => {
+      const transcript = (data?.transcript || '').trim();
+      if (!transcript) return;
+      handler({
+        transcript,
+        launchedExternally: data?.launchedExternally !== false,
+        saveMode: normalizeVoiceSaveMode(data?.saveMode),
+      });
     });
     return () => {
       handle.remove();
