@@ -1191,18 +1191,18 @@ input[type='range']:focus-visible {
 @media (max-width: 640px) {
   .settings-jump-nav {
     top: 4px;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 8px 10px;
   }
 
-  .settings-jump-nav::-webkit-scrollbar {
-    display: none;
+  .settings-jump-nav .chip {
+    padding: 5px 10px;
+    font-size: 12px;
   }
 
   .settings-section-group {
-    scroll-margin-top: 72px;
+    scroll-margin-top: 128px;
   }
 }
 
