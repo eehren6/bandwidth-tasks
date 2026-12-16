@@ -17,7 +17,7 @@
             android:launchMode="singleTask"
             android:exported="true">
 
-            <intent-filter>
+            <intent-filter android:priority="100">
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
@@ -61,10 +61,9 @@
             android:roundIcon="@mipmap/ic_launcher_round"
             android:exported="true"
             android:enabled="false">
-            <intent-filter>
+            <intent-filter android:priority="-100">
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
-                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity-alias>
 
