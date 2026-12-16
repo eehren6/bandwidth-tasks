@@ -4,16 +4,23 @@ import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { onRequest, onCall, HttpsError } from 'firebase-functions/v2/https';
 import { defineSecret } from 'firebase-functions/params';
 import {
-  escapeHtml,
   getLocalDateAndMinutes,
   parseTargetMinutes,
   secretsEqual,
   shiftDateString,
 } from './helpers';
+import {
+  buildMorningBriefingEmail,
+  createGmailSmtpTransport,
+  sendMorningBriefingEmail,
+  SmtpSenderLike,
+} from './briefingEmail';
 
 admin.initializeApp();
 const db = admin.firestore();
 const BRIDGE_SECRET = defineSecret('BRIDGE_SECRET');
+const SMTP_USER = defineSecret('SMTP_USER');
+const SMTP_PASS = defineSecret('SMTP_PASS');
 const MAX_WORKSPACE_MEMBERS = 5;
 const MAX_BATCH_OPS = 450;
 
@@ -552,169 +559,199 @@ export const bridgeApi = onRequest({ secrets: [BRIDGE_SECRET], cors: false }, as
  * 4. Daily Morning Briefing Dispatcher (Blaze Cloud Function, runs every 15 minutes)
  * For each user with morningBriefing enabled ('email', 'both', or 'in_app_banner'),
  * checks their local timezone & configured time (default 09:00), builds yesterday's
- * performance + today's/upcoming tasks summary, sends an email via Resend API when
- * RESEND_API_KEY is configured, and/or pushes a compact FCM headline banner.
+ * performance + today's/upcoming tasks summary, sends an email via Gmail SMTP
+ * (configured once via Firebase Secrets SMTP_USER + SMTP_PASS, with optional Resend fallback),
+ * and/or pushes a compact FCM headline banner.
  */
-export const dispatchMorningBriefings = onSchedule('every 15 minutes', async () => {
-  const now = new Date();
-  const usersSnap = await db.collection('users').get();
-  const resendApiKey = process.env.RESEND_API_KEY || '';
-  const fromEmail = process.env.BRIEFING_FROM_EMAIL || 'Bandwidth <onboarding@resend.dev>';
+export const dispatchMorningBriefings = onSchedule(
+  {
+    schedule: 'every 15 minutes',
+    secrets: [SMTP_USER, SMTP_PASS],
+  },
+  async () => {
+    const now = new Date();
+    const usersSnap = await db.collection('users').get();
+    const smtpUser = (SMTP_USER.value() || '').trim();
+    const smtpPass = (SMTP_PASS.value() || '').trim();
+    const smtpFrom = (
+      process.env.BRIEFING_FROM_EMAIL ||
+      (smtpUser ? `Bandwidth <${smtpUser}>` : '')
+    ).trim();
+    const resendApiKey = (process.env.RESEND_API_KEY || '').trim();
+    const resendFrom = (
+      process.env.BRIEFING_FROM_EMAIL || 'Bandwidth <onboarding@resend.dev>'
+    ).trim();
 
-  for (const userDoc of usersSnap.docs) {
+    let smtpTransport: SmtpSenderLike | null = null;
+    if (smtpUser && smtpPass) {
+      smtpTransport = createGmailSmtpTransport(smtpUser, smtpPass);
+    }
+
     try {
-      const user = userDoc.data() || {};
-      const uid = userDoc.id;
-      const mb = user.morningBriefing || {};
-      const mode: string = mb.mode || 'in_app_banner';
-      if (mode === 'off') continue;
+      for (const userDoc of usersSnap.docs) {
+        try {
+          const user = userDoc.data() || {};
+          const uid = userDoc.id;
+          const mb = user.morningBriefing || {};
+          const mode: string = mb.mode || 'in_app_banner';
+          if (mode === 'off') continue;
 
-      const tz: string = mb.timezone || 'UTC';
-      const { dateStr: todayStr, minutes: nowMinutes } = getLocalDateAndMinutes(now, tz);
-      if (mb.lastSentDate === todayStr) continue;
+          const tz: string = mb.timezone || user.timezone || 'UTC';
+          const { dateStr: todayStr, minutes: nowMinutes } = getLocalDateAndMinutes(now, tz);
+          if (mb.lastSentDate === todayStr) continue;
 
-      const targetMinutes = parseTargetMinutes(mb.time);
-      if (nowMinutes < targetMinutes) continue;
+          const targetMinutes = parseTargetMinutes(mb.time);
+          if (nowMinutes < targetMinutes) continue;
 
-      const yesterdayStr = shiftDateString(todayStr, -1);
-      const tomorrowStr = shiftDateString(todayStr, 1);
-      const plus3Str = shiftDateString(todayStr, 3);
+          const yesterdayStr = shiftDateString(todayStr, -1);
+          const tomorrowStr = shiftDateString(todayStr, 1);
+          const plus3Str = shiftDateString(todayStr, 3);
 
-      const tasksSnap = await db
-        .collection('tasks')
-        .where('assigneeId', '==', uid)
-        .get();
+          const tasksSnap = await db
+            .collection('tasks')
+            .where('assigneeId', '==', uid)
+            .get();
 
-      const myTasks = tasksSnap.docs
-        .map((d) => d.data())
-        .filter((t) => t.assignmentStatus !== 'pending' && t.assignmentStatus !== 'declined');
+          const myTasks = tasksSnap.docs
+            .map((d) => d.data())
+            .filter(
+              (t) =>
+                t.assignmentStatus !== 'pending' &&
+                t.assignmentStatus !== 'declined'
+            );
 
-      const yesterdayDone = myTasks.filter(
-        (t) => t.status === 'done' && t.scheduledDate === yesterdayStr
-      );
-      const todayOpen = myTasks.filter(
-        (t) => t.status === 'todo' && t.scheduledDate === todayStr
-      );
-      const overdueOpen = myTasks.filter(
-        (t) => t.status === 'todo' && typeof t.scheduledDate === 'string' && t.scheduledDate < todayStr
-      );
-      const upcomingOpen = myTasks.filter(
-        (t) =>
-          t.status === 'todo' &&
-          typeof t.scheduledDate === 'string' &&
-          t.scheduledDate >= tomorrowStr &&
-          t.scheduledDate <= plus3Str
-      );
+          const yesterdayDone = myTasks.filter(
+            (t) => t.status === 'done' && t.scheduledDate === yesterdayStr
+          );
+          const activeOpen = myTasks.filter(
+            (t) => t.status === 'todo' && !t.archived && !t.isSomeday
+          );
+          const todayOpen = activeOpen.filter((t) => t.scheduledDate === todayStr);
+          const overdueOpen = activeOpen.filter(
+            (t) => typeof t.scheduledDate === 'string' && t.scheduledDate < todayStr
+          );
+          const upcomingOpen = activeOpen.filter(
+            (t) =>
+              typeof t.scheduledDate === 'string' &&
+              t.scheduledDate >= tomorrowStr &&
+              t.scheduledDate <= plus3Str
+          );
 
-      const metricName: string = user.bandwidth?.metricName || 'Bandwidth';
-      const firstName = String(user.displayName || 'there').split(' ')[0];
-      const headlineTitle =
-        todayOpen.length === 0
-          ? `Good morning, ${firstName}! Clear slate today`
-          : `Good morning, ${firstName}! ${todayOpen.length} ${
-              todayOpen.length === 1 ? 'task' : 'tasks'
-            } today`;
-      const headlineBody = [
-        overdueOpen.length > 0 ? `${overdueOpen.length} overdue` : null,
-        `Yesterday: ${yesterdayDone.length} completed`,
-        upcomingOpen.length > 0 ? `${upcomingOpen.length} coming up` : null,
-      ]
-        .filter(Boolean)
-        .join(' · ');
+          const metricName: string = user.bandwidth?.metricName || 'Bandwidth';
+          const firstName = String(user.displayName || 'there').split(' ')[0];
+          const headlineTitle =
+            todayOpen.length === 0
+              ? `Good morning, ${firstName}! Clear slate today`
+              : `Good morning, ${firstName}! ${todayOpen.length} ${
+                  todayOpen.length === 1 ? 'task' : 'tasks'
+                } today`;
+          const headlineBody = [
+            overdueOpen.length > 0 ? `${overdueOpen.length} overdue` : null,
+            `Yesterday: ${yesterdayDone.length} completed`,
+            upcomingOpen.length > 0 ? `${upcomingOpen.length} coming up` : null,
+          ]
+            .filter(Boolean)
+            .join(' · ');
 
-      // 1) Optional Email Delivery (when mode is 'email' or 'both' and RESEND_API_KEY is set)
-      const recipientEmail = String(mb.emailTo || user.email || '').trim();
-      if ((mode === 'email' || mode === 'both') && recipientEmail && resendApiKey) {
-        const todayListHtml =
-          todayOpen.length === 0
-            ? '<p style="color:#5f6368;">No tasks scheduled yet for today.</p>'
-            : `<ul>${todayOpen
-                .slice(0, 12)
-                .map((t) => `<li><strong>${escapeHtml(String(t.title || 'Task'))}</strong>${t.scheduledTime ? ` (${escapeHtml(String(t.scheduledTime))})` : ''}</li>`)
-                .join('')}</ul>`;
+          let emailDelivered = false;
+          let pushDelivered = false;
 
-        const upcomingListHtml =
-          upcomingOpen.length === 0
-            ? ''
-            : `<h3>Coming Up (Next 3 Days)</h3><ul>${upcomingOpen
-                .slice(0, 8)
-                .map((t) => `<li>${escapeHtml(String(t.title || 'Task'))} — ${escapeHtml(String(t.scheduledDate || ''))}</li>`)
-                .join('')}</ul>`;
+          // 1) Optional Email Delivery (Gmail SMTP primary, Resend fallback)
+          const recipientEmail = String(mb.emailTo || user.email || '').trim();
+          if ((mode === 'email' || mode === 'both') && recipientEmail) {
+            const builtEmail = buildMorningBriefingEmail({
+              headlineTitle,
+              metricName,
+              todayStr,
+              yesterdayDoneCount: yesterdayDone.length,
+              todayOpen: todayOpen.map((t) => ({
+                title: String(t.title || 'Task'),
+                scheduledTime: typeof t.scheduledTime === 'string' ? t.scheduledTime : null,
+              })),
+              overdueOpenCount: overdueOpen.length,
+              upcomingOpen: upcomingOpen.map((t) => ({
+                title: String(t.title || 'Task'),
+                scheduledDate: typeof t.scheduledDate === 'string' ? t.scheduledDate : null,
+              })),
+            });
 
-        const html = `
-          <div style="font-family:system-ui,-apple-system,sans-serif;max-width:560px;margin:0 auto;color:#1f1f1f;">
-            <h2 style="margin-bottom:4px;">${escapeHtml(headlineTitle)}</h2>
-            <p style="color:#5f6368;margin-top:0;">${escapeHtml(metricName)} Daily Morning Briefing · ${escapeHtml(todayStr)}</p>
-            <h3>Yesterday's Recap</h3>
-            <p>You completed <strong>${yesterdayDone.length}</strong> ${yesterdayDone.length === 1 ? 'task' : 'tasks'} yesterday.</p>
-            <h3>Today's Tasks (${todayOpen.length}${overdueOpen.length > 0 ? ` · ${overdueOpen.length} overdue` : ''})</h3>
-            ${todayListHtml}
-            ${upcomingListHtml}
-            <p style="margin-top:20px;"><a href="https://bandwidth-tasks-app.web.app" style="color:#1a73e8;font-weight:600;">Open ${escapeHtml(metricName)}</a></p>
-          </div>
-        `;
-
-        await fetch('https://api.resend.com/emails', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${resendApiKey}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            from: fromEmail,
-            to: [recipientEmail],
-            subject: headlineTitle,
-            html,
-          }),
-        });
-      }
-
-      // 2) Optional FCM Headline Banner Push (prunes dead tokens)
-      const tokens: string[] = Array.isArray(user.fcmTokens) ? user.fcmTokens : [];
-      if ((mode === 'in_app_banner' || mode === 'both') && tokens.length > 0) {
-        const resp = await admin.messaging().sendEachForMulticast({
-          tokens,
-          notification: {
-            title: headlineTitle,
-            body: headlineBody,
-          },
-          data: {
-            action: 'morning_briefing',
-          },
-        });
-        const deadTokens: string[] = [];
-        resp.responses.forEach((r, idx) => {
-          if (!r.success) {
-            const code = r.error?.code || '';
-            if (
-              code === 'messaging/registration-token-not-registered' ||
-              code === 'messaging/invalid-registration-token'
-            ) {
-              deadTokens.push(tokens[idx]);
+            const emailRes = await sendMorningBriefingEmail({
+              to: recipientEmail,
+              email: builtEmail,
+              smtpTransport,
+              smtpFrom,
+              resendApiKey,
+              resendFrom,
+            });
+            if (emailRes.ok) {
+              emailDelivered = true;
+            } else {
+              console.warn(
+                `Morning briefing email not sent for ${uid} (${emailRes.provider}): ${emailRes.error}`
+              );
             }
           }
-        });
-        if (deadTokens.length > 0) {
-          await userDoc.ref.update({
-            fcmTokens: admin.firestore.FieldValue.arrayRemove(...deadTokens),
-          });
+
+          // 2) Optional FCM Headline Banner Push (prunes dead tokens)
+          const tokens: string[] = Array.isArray(user.fcmTokens) ? user.fcmTokens : [];
+          if ((mode === 'in_app_banner' || mode === 'both') && tokens.length > 0) {
+            const resp = await admin.messaging().sendEachForMulticast({
+              tokens,
+              notification: {
+                title: headlineTitle,
+                body: headlineBody,
+              },
+              data: {
+                action: 'morning_briefing',
+              },
+            });
+            pushDelivered = resp.successCount > 0;
+            const deadTokens: string[] = [];
+            resp.responses.forEach((r, idx) => {
+              if (!r.success) {
+                const code = r.error?.code || '';
+                if (
+                  code === 'messaging/registration-token-not-registered' ||
+                  code === 'messaging/invalid-registration-token'
+                ) {
+                  deadTokens.push(tokens[idx]);
+                }
+              }
+            });
+            if (deadTokens.length > 0) {
+              await userDoc.ref.update({
+                fcmTokens: admin.firestore.FieldValue.arrayRemove(...deadTokens),
+              });
+            }
+          }
+
+          // Only mark today as sent when the requested channel actually delivered
+          // (so missing/transient SMTP config doesn't lock out delivery for the whole day).
+          const shouldMarkSent =
+            mode === 'in_app_banner' ||
+            (mode === 'email' && emailDelivered) ||
+            (mode === 'both' && (emailDelivered || pushDelivered));
+
+          if (shouldMarkSent) {
+            await userDoc.ref.set(
+              {
+                morningBriefing: {
+                  ...mb,
+                  lastSentDate: todayStr,
+                },
+              },
+              { merge: true }
+            );
+          }
+        } catch (err) {
+          console.error(`Failed morning briefing for user ${userDoc.id}:`, err);
         }
       }
-
-      await userDoc.ref.set(
-        {
-          morningBriefing: {
-            ...mb,
-            lastSentDate: todayStr,
-          },
-        },
-        { merge: true }
-      );
-    } catch (err) {
-      console.error(`Failed morning briefing for user ${userDoc.id}:`, err);
+    } finally {
+      smtpTransport?.close?.();
     }
   }
-});
+);
 
 /**
  * 5. Permanent Account & Data Deletion (Callable Function)
