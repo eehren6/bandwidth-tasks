@@ -88,6 +88,7 @@ export interface AppActionsContextValue {
   // Task CRUD & assignment actions
   createTask: (input: Partial<Task> & { title: string }) => Task;
   updateTask: (taskId: string, patch: Partial<Task>, scope?: RecurrenceEditScope) => void;
+  archiveTask: (taskId: string) => void;
   deleteTask: (taskId: string, scope?: RecurrenceEditScope) => void;
   toggleTaskComplete: (taskId: string) => void;
   clearCompletedToday: (taskIds: string[]) => void;
@@ -498,6 +499,7 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       resetDemoData: authWorkspace.resetDemoData,
       createTask: taskActions.createTask,
       updateTask: taskActions.updateTask,
+      archiveTask: taskActions.archiveTask,
       deleteTask: taskActions.deleteTask,
       toggleTaskComplete: taskActions.toggleTaskComplete,
       clearCompletedToday: taskActions.clearCompletedToday,
@@ -553,6 +555,7 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       authWorkspace.resetDemoData,
       taskActions.createTask,
       taskActions.updateTask,
+      taskActions.archiveTask,
       taskActions.deleteTask,
       taskActions.toggleTaskComplete,
       taskActions.clearCompletedToday,

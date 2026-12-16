@@ -315,6 +315,31 @@ export function useTaskActions({
     [snapshotRef, setSnapshot, patchDoc, pushToast]
   );
 
+  const archiveTask = useCallback(
+    (taskId: string) => {
+      const existing = snapshotRef.current.tasks.find((t) => t.id === taskId);
+      if (!existing || existing.archived) return;
+      const now = new Date().toISOString();
+      const archived: Task = { ...existing, archived: true, updatedAt: now };
+      setSnapshot((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((t) => (t.id === taskId ? archived : t)),
+      }));
+      void patchDoc('tasks', taskId, { archived: true, updatedAt: now });
+      pushToast(`Archived "${existing.title}"`, 'Undo', () => {
+        const undoNow = new Date().toISOString();
+        setSnapshot((prev) => ({
+          ...prev,
+          tasks: prev.tasks.map((t) =>
+            t.id === taskId ? { ...t, archived: false, updatedAt: undoNow } : t
+          ),
+        }));
+        void patchDoc('tasks', taskId, { archived: false, updatedAt: undoNow });
+      });
+    },
+    [snapshotRef, setSnapshot, patchDoc, pushToast]
+  );
+
   const deleteTask = useCallback(
     (taskId: string, scope?: RecurrenceEditScope) => {
       const allTasks = snapshotRef.current.tasks;
@@ -541,6 +566,7 @@ export function useTaskActions({
     declineAssignedTask,
     reclaimDeclinedTask,
     clearCompletedToday,
+    archiveTask,
     deleteTask,
     toggleTaskComplete,
     pushTaskToTomorrow,

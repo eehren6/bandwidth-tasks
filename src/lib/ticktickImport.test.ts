@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseTickTickCsv, parseTickTickRecurrence } from './ticktickImport';
+import { parseTasksCsv, parseTickTickCsv, parseTickTickRecurrence } from './ticktickImport';
 
 const SAMPLE_TICKTICK_CSV = `"Date: 2026-11-27+0000"
 "Version: 7.1"
@@ -86,5 +86,48 @@ describe('TickTick CSV Importer', () => {
     // 00:00 UTC timed task must keep '00:00' instead of dropping its time
     expect(result.tasks[1].scheduledDate).toBe('2026-11-29');
     expect(result.tasks[1].scheduledTime).toBe('00:00');
+  });
+
+  it('parses Todoist CSV exports with sections, indented subtasks, and priority', () => {
+    const todoistCsv = `TYPE,CONTENT,DESCRIPTION,PRIORITY,INDENT,AUTHOR,RESPONSIBLE,DATE,DATE_LANG,TIMEZONE
+section,Errands,,,,,,,en,
+task,Buy groceries,Check pantry first,1,1,Me,,2026-12-20,en,
+task,Pick up milk,,4,2,Me,,,en,
+meta,view_style=list,,,,,,,,
+`;
+    const result = parseTasksCsv(todoistCsv);
+    expect(result.detectedSource).toBe('Todoist');
+    expect(result.tasks).toHaveLength(1);
+    expect(result.tasks[0].listName).toBe('Errands');
+    expect(result.tasks[0].title).toBe('Buy groceries');
+    expect(result.tasks[0].notes).toBe('Check pantry first');
+    expect(result.tasks[0].priority).toBe('high');
+    expect(result.tasks[0].complexity).toBe('high');
+    expect(result.tasks[0].scheduledDate).toBe('2026-12-20');
+    expect(result.tasks[0].subtasks).toHaveLength(1);
+    expect(result.tasks[0].subtasks[0].title).toBe('Pick up milk');
+  });
+
+  it('parses generic CSV exports (Asana/Trello/To Do) with US dates, duration, and rejects invalid dates', () => {
+    const genericCsv = `Task Name,Project,Due Date,Duration,Priority,Tags,Completed,Notes
+Draft Q1 roadmap,Product,12/22/2026,45m,high,"strategy, planning",false,Include mobile milestones
+Done item,Product,12/20/2026,15,low,,true,Already finished
+Bad date task,Product,2026-02-30,1h,medium,,false,Should drop rolled-over invalid date
+`;
+    const result = parseTasksCsv(genericCsv, {
+      includeCompleted: false,
+      mapPriorityToComplexity: true,
+    });
+    expect(result.tasks).toHaveLength(2);
+    expect(result.skippedCompletedCount).toBe(1);
+    expect(result.tasks[0].title).toBe('Draft Q1 roadmap');
+    expect(result.tasks[0].listName).toBe('Product');
+    expect(result.tasks[0].scheduledDate).toBe('2026-12-22');
+    expect(result.tasks[0].durationMinutes).toBe(45);
+    expect(result.tasks[0].priority).toBe('high');
+    expect(result.tasks[0].tags).toEqual(['strategy', 'planning']);
+    // Invalid Feb 30 date must not roll over to March
+    expect(result.tasks[1].scheduledDate).toBeNull();
+    expect(result.tasks[1].durationMinutes).toBe(60);
   });
 });

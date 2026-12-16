@@ -1,10 +1,7 @@
 # Bandwidth — Project Plan & Task Tracker
 
 ## Up Next (Features & Adjustments — Synced from Live `"Bandwidth project"` List)
-- [ ] **Generalize TickTick Import** `[Adjustment]`: Rename and generalize CSV import to accept exports from any popular task app (TickTick, Todoist, Microsoft To Do, Google Tasks, etc.) with matching column parameters.
-- [ ] **Swipe to Archive/Delete Tasks** `[Feature]`: Horizontal swipe gesture on task cards to archive or delete tasks with a confirmation prompt first.
-- [ ] **Update App Icon Parity** `[Adjustment]` *(Needs clarification)*: `public/icons/` currently has the Bandwidth blue ring+checkmark icon while `android/app/src/main/res/mipmap-*/` still has the default Capacitor logo — confirm whether to update Android icons to match Web or vice versa.
-- [ ] **Quick Task Options** `[Question]` `[Feature]` *(Awaiting user decision)*: Potential second Quick Task button on persistent notification + 3-way Settings choice for `+` FAB behavior (10% default, Quick Task default, or dual `+` buttons).
+- [ ] **Quick Task Options** `[Question]` `[Feature]` *(Paused — revisiting later)*: Potential second Quick Task button on persistent notification + Settings option for `+` FAB default behavior.
 - [ ] **Get Full Authorization for the App** `[Feature]`: (Manual / Google Cloud Console) Complete Google OAuth verification for `calendar.readonly` and `calendar.events` using `https://bandwidth-tasks-app.web.app/privacy.html` and a short demo video so any Google user can connect Calendar sync without Test User limits.
 
 ## Bugs & Fixes
@@ -46,6 +43,10 @@
   - `[Adjustment]` Fixed mobile `TaskCard` tag/metadata badge alignment by splitting `.task-card` into `.task-card-top` (checkbox, title, right actions) and full-width `.task-card-details` (`.task-meta-row`, attachments, subtasks) with `white-space: nowrap` pills so badges flow horizontally instead of stacking in a narrow column.
   - `[Adjustment]` Reorganized `TaskEditorDialog` ("More options") into clearly spaced, visually distinct section cards (**Basics**, **Schedule**, **Bandwidth Estimate**, **Organization & Assignment**, **Subtasks**, **Repeat / Recurrence**, **Scheduled Push Reminders**) for fast scanning.
   - Converted `SettingsView` from isolated tabs into a single scrollable screen of all 6 sections with sticky jump-to-section navigation pills and `IntersectionObserver` scroll-spy highlighting.
+- [x] **Android App Icon Parity, Generalized CSV Task Import & Swipe-to-Archive/Delete (`feat/backlog-batch-2`):**
+  - `[Adjustment]` Replaced stock Capacitor Android launcher icons across all 5 mipmap densities (`mdpi`–`xxxhdpi` `ic_launcher`, `ic_launcher_round`, `ic_launcher_foreground`, plus `#1A73E8` adaptive background) with the custom Bandwidth blue ring + checkmark web icon.
+  - `[Adjustment]` Renamed and generalized CSV import (`parseTasksCsv` in `src/lib/ticktickImport.ts` + `Settings → Import & Data`) to support TickTick, Todoist (including sections & indented subtasks), Bandwidth exports, Asana, Trello, Microsoft To Do, Google Tasks, and generic task CSVs with flexible column aliases, US/ISO calendar-validated date parsing, duration/priority mapping, and source detection.
+  - `[Feature]` Added horizontal swipe-left gesture on `TaskCard` revealing **Archive** and **Delete** actions with confirmation dialogs first (`ModalDialog` + `RecurringScopeDialog` for repeating tasks), `archiveTask` store action with Undo toast, and `touch-action: pan-y` + drag-handle guards so vertical scroll and manual drag-to-reorder stay smooth.
 
 ## Notes / Parking Lot
 - **Dedicated Project Folder (`Bandwidth App`):** When moving the project into `Projects\Bandwidth App`, keep `AGENTS.md`, `CONTEXT.md`, `PLAN.md`, and `.env.local` in the `Bandwidth App` root (and note that the path contains a space when quoting in PowerShell).
