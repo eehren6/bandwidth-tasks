@@ -103,6 +103,32 @@ describe('taskTransitions', () => {
     expect(res.reassignedToOther).toBe(true);
     expect(res.updated.assignmentStatus).toBe('pending');
     expect(res.updated.assignedByUid).toBe('user-eli');
+    expect(res.updated.declinedByUid).toBeNull();
+    expect(res.updated.declineReason).toBeNull();
+  });
+
+  it('clears declined queue state when assigner keeps/edits a declined task for themselves', () => {
+    const declined = makeSampleTask({
+      assigneeId: 'user-eli',
+      assignmentStatus: 'declined',
+      declinedByUid: 'user-michal',
+      declineReason: 'Busy today',
+    });
+    const res = applyTaskUpdate(
+      declined,
+      {
+        title: 'Updated title',
+        assignmentStatus: 'accepted',
+        declinedByUid: null,
+        declineReason: null,
+      },
+      'user-eli',
+      '2026-11-30T12:05:00.000Z'
+    );
+    expect(res.reassignedToOther).toBe(false);
+    expect(res.updated.assignmentStatus).toBe('accepted');
+    expect(res.updated.assigneeId).toBe('user-eli');
+    expect(res.updated.declinedByUid).toBeNull();
     expect(res.updated.declineReason).toBeNull();
   });
 

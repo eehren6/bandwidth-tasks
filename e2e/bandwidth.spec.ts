@@ -89,8 +89,11 @@ test.describe('Bandwidth core user journeys (Preview Mode)', () => {
     }
     await expect(manualSwitch).toHaveAttribute('aria-checked', 'true');
 
-    // Return to Today and verify at least 2 tasks exist with drag handles
+    // Return to Today and verify Manual Sort chip is selectable right on Today
     await openNavView(page, 'Today');
+    const manualSortBtn = page.getByRole('button', { name: /Manual Sort/i });
+    await expect(manualSortBtn).toBeVisible();
+    await expect(manualSortBtn).toHaveAttribute('aria-pressed', 'true');
     const rows = page.locator('[data-today-task-id]');
     const count = await rows.count();
     expect(count).toBeGreaterThanOrEqual(2);

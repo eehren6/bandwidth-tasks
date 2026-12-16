@@ -342,6 +342,14 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
       if (initialTaskSnapshotRef.current?.sharedAssigneeIds && !basePayload.sharedAssigneeIds) {
         deltaPatch.sharedAssigneeIds = undefined;
       }
+      const wasDeclinedForMe =
+        existingTask.assignmentStatus === 'declined' &&
+        existingTask.assigneeId === currentUser.uid;
+      if (wasDeclinedForMe && effectiveAssignees[0] === currentUser.uid) {
+        deltaPatch.assignmentStatus = 'accepted';
+        deltaPatch.declinedByUid = null;
+        deltaPatch.declineReason = null;
+      }
       if (Object.keys(deltaPatch).length > 0 || scope) {
         updateTask(existingTask.id, deltaPatch, scope);
       }
@@ -679,100 +687,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
             </div>
           )}
 
-          {/* SECTION 2: Schedule */}
-          <div className="editor-section">
-            <div className="editor-section-header">
-              <div>
-                <div className="editor-section-title">
-                  <Icon name="calendar_today" size={17} style={{ color: 'var(--md-primary)' }} />
-                  Schedule
-                </div>
-                <div className="editor-section-subtitle">
-                  Pick a date or park in Someday
-                </div>
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className={`chip ${!isSomeday && scheduledDate === getTodayString() ? 'selected' : ''}`}
-                onClick={() => {
-                  setIsSomeday(false);
-                  setScheduledDate(getTodayString());
-                }}
-              >
-                <Icon name="today" size={14} />
-                Today
-              </button>
-              <button
-                type="button"
-                className={`chip ${!isSomeday && scheduledDate === getTomorrowString() ? 'selected' : ''}`}
-                onClick={() => {
-                  setIsSomeday(false);
-                  setScheduledDate(getTomorrowString());
-                }}
-              >
-                <Icon name="event" size={14} />
-                Tomorrow
-              </button>
-              <button
-                type="button"
-                className={`chip ${!isSomeday && !scheduledDate ? 'selected' : ''}`}
-                onClick={() => {
-                  setIsSomeday(false);
-                  setScheduledDate('');
-                  setScheduledTime('');
-                }}
-              >
-                <Icon name="event_busy" size={14} />
-                No Date
-              </button>
-              <button
-                type="button"
-                className={`chip ${isSomeday ? 'selected' : ''}`}
-                onClick={() => {
-                  const next = !isSomeday;
-                  setIsSomeday(next);
-                  if (next) {
-                    setScheduledDate('');
-                    setScheduledTime('');
-                  }
-                }}
-                title="Park this task in Someday (excluded from Today, Overdue, and daily Bandwidth)"
-              >
-                <Icon name="cloud_queue" size={14} />
-                Someday
-              </button>
-            </div>
-
-            <div className="grid-2" style={{ gap: 14 }}>
-              <div className="field-group">
-                <label className="field-label">Scheduled Date</label>
-                <input
-                  type="date"
-                  className="m3-input"
-                  value={scheduledDate}
-                  onChange={(e) => {
-                    setScheduledDate(e.target.value);
-                    if (e.target.value) setIsSomeday(false);
-                  }}
-                />
-              </div>
-              <div className="field-group">
-                <label className="field-label">Start Time (syncs to Calendar)</label>
-                <input
-                  type="time"
-                  className="m3-input"
-                  value={scheduledTime}
-                  disabled={isSomeday}
-                  onChange={(e) => setScheduledTime(e.target.value)}
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* SECTION 3: Bandwidth & Effort */}
+          {/* SECTION 2: Bandwidth & Effort (above Schedule) */}
           <div className="editor-section">
             <div className="editor-section-header">
               <div>
@@ -885,6 +800,199 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
             </div>
           </div>
 
+          {/* SECTION 3: Schedule & Push Reminders */}
+          <div className="editor-section">
+            <div className="editor-section-header">
+              <div>
+                <div className="editor-section-title">
+                  <Icon name="calendar_today" size={17} style={{ color: 'var(--md-primary)' }} />
+                  Schedule &amp; Reminders
+                </div>
+                <div className="editor-section-subtitle">
+                  Pick a date, park in Someday, or schedule push reminders
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className={`chip ${!isSomeday && scheduledDate === getTodayString() ? 'selected' : ''}`}
+                onClick={() => {
+                  const nextDate = getTodayString();
+                  setIsSomeday(false);
+                  setScheduledDate(nextDate);
+                  if (reminders.length === 0) {
+                    const timeSuffix = remDateTime.includes('T') ? remDateTime.slice(10) : 'T09:00';
+                    setRemDateTime(`${nextDate}${timeSuffix}`);
+                  }
+                }}
+              >
+                <Icon name="today" size={14} />
+                Today
+              </button>
+              <button
+                type="button"
+                className={`chip ${!isSomeday && scheduledDate === getTomorrowString() ? 'selected' : ''}`}
+                onClick={() => {
+                  const nextDate = getTomorrowString();
+                  setIsSomeday(false);
+                  setScheduledDate(nextDate);
+                  if (reminders.length === 0) {
+                    const timeSuffix = remDateTime.includes('T') ? remDateTime.slice(10) : 'T09:00';
+                    setRemDateTime(`${nextDate}${timeSuffix}`);
+                  }
+                }}
+              >
+                <Icon name="event" size={14} />
+                Tomorrow
+              </button>
+              <button
+                type="button"
+                className={`chip ${!isSomeday && !scheduledDate ? 'selected' : ''}`}
+                onClick={() => {
+                  setIsSomeday(false);
+                  setScheduledDate('');
+                  setScheduledTime('');
+                }}
+              >
+                <Icon name="event_busy" size={14} />
+                No Date
+              </button>
+              <button
+                type="button"
+                className={`chip ${isSomeday ? 'selected' : ''}`}
+                onClick={() => {
+                  const next = !isSomeday;
+                  setIsSomeday(next);
+                  if (next) {
+                    setScheduledDate('');
+                    setScheduledTime('');
+                  }
+                }}
+                title="Park this task in Someday (excluded from Today, Overdue, and daily Bandwidth)"
+              >
+                <Icon name="cloud_queue" size={14} />
+                Someday
+              </button>
+            </div>
+
+            <div className="grid-2" style={{ gap: 14 }}>
+              <div className="field-group">
+                <label className="field-label">Scheduled Date</label>
+                <input
+                  type="date"
+                  className="m3-input"
+                  value={scheduledDate}
+                  onChange={(e) => {
+                    const nextDate = e.target.value;
+                    setScheduledDate(nextDate);
+                    if (nextDate) {
+                      setIsSomeday(false);
+                      if (reminders.length === 0) {
+                        const timeSuffix = remDateTime.includes('T') ? remDateTime.slice(10) : 'T09:00';
+                        setRemDateTime(`${nextDate}${timeSuffix}`);
+                      }
+                    }
+                  }}
+                />
+              </div>
+              <div className="field-group">
+                <label className="field-label">Start Time (syncs to Calendar)</label>
+                <input
+                  type="time"
+                  className="m3-input"
+                  value={scheduledTime}
+                  disabled={isSomeday}
+                  onChange={(e) => setScheduledTime(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="editor-divider" />
+
+            {/* Grouped Push Reminders */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div className="editor-section-header" style={{ marginBottom: 0 }}>
+                <div className="editor-section-title" style={{ fontSize: 13.5 }}>
+                  <Icon name="notifications_active" size={16} style={{ color: 'var(--md-primary)' }} />
+                  Scheduled Push Reminders
+                </div>
+                {reminders.length > 0 && <span className="meta-badge">{reminders.length}</span>}
+              </div>
+              {reminders.map((r) => {
+                const target = allMembers.find((m) => m.uid === r.targetUid);
+                return (
+                  <div
+                    key={r.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '6px 10px',
+                      borderRadius: 10,
+                      background: 'var(--md-surface-container)',
+                      fontSize: 12.5,
+                    }}
+                  >
+                    <span>
+                      Notify <strong>{target?.displayName || 'Member'}</strong> at{' '}
+                      {formatDateTimeShort(r.triggerAt)}
+                      {r.note ? ` — "${r.note}"` : ''}
+                    </span>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      style={{ width: 26, height: 26 }}
+                      aria-label="Remove reminder"
+                      onClick={() => setReminders((prev) => prev.filter((item) => item.id !== r.id))}
+                    >
+                      <Icon name="close" size={15} />
+                    </button>
+                  </div>
+                );
+              })}
+              <div className="grid-2" style={{ gap: 12 }}>
+                <input
+                  type="datetime-local"
+                  className="m3-input"
+                  value={remDateTime}
+                  onChange={(e) => setRemDateTime(e.target.value)}
+                />
+                <select
+                  className="m3-select"
+                  value={isPrivate ? currentUser.uid : remTargetUid}
+                  disabled={isPrivate}
+                  onChange={(e) => setRemTargetUid(e.target.value)}
+                >
+                  {allMembers.map((m) => (
+                    <option key={m.uid} value={m.uid}>
+                      Notify {m.displayName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <input
+                  type="text"
+                  className="m3-input"
+                  placeholder="Optional reminder note (e.g., Pharmacy closes at 6!)"
+                  value={remNote}
+                  onChange={(e) => setRemNote(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      addReminder();
+                    }
+                  }}
+                />
+                <button type="button" className="btn btn-tonal" onClick={addReminder}>
+                  Add Reminder
+                </button>
+              </div>
+            </div>
+          </div>
+
           {/* SECTION 4: Organization (List, Priority, Assignee, Tags, Privacy) */}
           <div className="editor-section">
             <div className="editor-section-header">
@@ -945,6 +1053,11 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
               <label className="field-label">
                 Assigned To {allMembers.length > 1 && !isPrivate ? '(select one or more)' : ''}
               </label>
+              {existingTask?.assignmentStatus === 'declined' && (
+                <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)', marginBottom: 4 }}>
+                  Returned to you after decline — tap a teammate to reassign (unselect yourself if you don&apos;t want a copy too), or save to keep it yourself.
+                </div>
+              )}
               <MemberPickerChips
                 members={allMembers}
                 currentUserUid={currentUser.uid}
@@ -1252,87 +1365,6 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
                 </div>
               </>
             )}
-          </div>
-
-          {/* SECTION 7: Partner / Self Push Reminders */}
-          <div className="editor-section">
-            <div className="editor-section-header">
-              <div className="editor-section-title">
-                <Icon name="notifications_active" size={17} style={{ color: 'var(--md-primary)' }} />
-                Scheduled Push Reminders
-              </div>
-              {reminders.length > 0 && <span className="meta-badge">{reminders.length}</span>}
-            </div>
-            {reminders.map((r) => {
-              const target = allMembers.find((m) => m.uid === r.targetUid);
-              return (
-                <div
-                  key={r.id}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '6px 10px',
-                    borderRadius: 10,
-                    background: 'var(--md-surface-container)',
-                    fontSize: 12.5,
-                  }}
-                >
-                  <span>
-                    Notify <strong>{target?.displayName || 'Member'}</strong> at{' '}
-                    {formatDateTimeShort(r.triggerAt)}
-                    {r.note ? ` — "${r.note}"` : ''}
-                  </span>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    style={{ width: 26, height: 26 }}
-                    aria-label="Remove reminder"
-                    onClick={() => setReminders((prev) => prev.filter((item) => item.id !== r.id))}
-                  >
-                    <Icon name="close" size={15} />
-                  </button>
-                </div>
-              );
-            })}
-            <div className="grid-2" style={{ gap: 12 }}>
-              <input
-                type="datetime-local"
-                className="m3-input"
-                value={remDateTime}
-                onChange={(e) => setRemDateTime(e.target.value)}
-              />
-              <select
-                className="m3-select"
-                value={isPrivate ? currentUser.uid : remTargetUid}
-                disabled={isPrivate}
-                onChange={(e) => setRemTargetUid(e.target.value)}
-              >
-                {allMembers.map((m) => (
-                  <option key={m.uid} value={m.uid}>
-                    Notify {m.displayName}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <input
-                type="text"
-                className="m3-input"
-                placeholder="Optional reminder note (e.g., Pharmacy closes at 6!)"
-                value={remNote}
-                onChange={(e) => setRemNote(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    addReminder();
-                  }
-                }}
-              />
-              <button type="button" className="btn btn-tonal" onClick={addReminder}>
-                Add Reminder
-              </button>
-            </div>
           </div>
 
           {createdLabel && (
