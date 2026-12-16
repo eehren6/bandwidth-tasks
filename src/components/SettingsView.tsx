@@ -10,7 +10,7 @@ import { MATERIAL_YOU_PRESETS } from '../lib/theme';
 import { COMPLEXITY_META } from '../lib/bandwidth';
 import { SORT_MODE_OPTIONS } from '../lib/taskSorting';
 import { getLocalTimezone } from '../lib/morningBriefing';
-import { parseTickTickCsv } from '../lib/ticktickImport';
+import { parseTasksCsv } from '../lib/ticktickImport';
 import { buildWorkspaceExportCsv, exportCsvFile } from '../lib/dataExport';
 import { getTodayString } from '../lib/dateUtils';
 import {
@@ -282,7 +282,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
 
   const tickTickPreview = useMemo(() => {
     if (!tickTickCsvText) return null;
-    return parseTickTickCsv(tickTickCsvText, {
+    return parseTasksCsv(tickTickCsvText, {
       includeCompleted,
       mapPriorityToComplexity: mapPriority,
     });
@@ -1915,15 +1915,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <Icon name="upload_file" size={22} style={{ color: 'var(--md-primary)' }} />
             <div>
-              <h2 style={{ fontSize: 18 }}>Import from TickTick</h2>
+              <h2 style={{ fontSize: 18 }}>Import Tasks from CSV</h2>
               <div style={{ fontSize: 12.5, color: 'var(--md-on-surface-variant)' }}>
-                Export your CSV in TickTick (Settings → Backup &amp; Restore → Generate Backup) and load it here
+                Import tasks &amp; notes from TickTick, Todoist, Microsoft To Do, Google Tasks, Asana, Trello, Bandwidth, or any CSV with matching columns
               </div>
             </div>
           </div>
           <label className="btn btn-filled btn-sm" style={{ cursor: 'pointer' }}>
             <Icon name="folder_open" size={16} />
-            Choose TickTick CSV
+            Choose CSV File
             <input type="file" accept=".csv,text/csv" onChange={handleTickTickFile} style={{ display: 'none' }} />
           </label>
         </div>
@@ -1943,14 +1943,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onPreviewMorningBrie
               checked={mapPriority}
               onChange={(e) => setMapPriority(e.target.checked)}
             />
-            Map TickTick Priority → Complexity
+            Map Priority → Complexity
           </label>
         </div>
 
         {tickTickPreview && (
           <div className="m3-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ fontWeight: 700, fontSize: 13.5 }}>
-              Preview: {tickTickFileName}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+              <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+                Preview: {tickTickFileName}
+              </div>
+              {tickTickPreview.detectedSource && (
+                <span className="meta-badge">Detected: {tickTickPreview.detectedSource}</span>
+              )}
             </div>
             {tickTickPreview.warnings.length > 0 ? (
               <div className="bw-banner error">{tickTickPreview.warnings[0]}</div>

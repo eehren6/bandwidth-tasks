@@ -4,6 +4,7 @@ import {
   RecurrenceRule,
   RecurrenceUnit,
   Subtask,
+  TaskPriority,
 } from '../types/models';
 
 export interface ParsedTickTickTask {
@@ -17,7 +18,9 @@ export interface ParsedTickTickTask {
   status: 'todo' | 'done';
   scheduledDate: string | null;
   scheduledTime: string | null;
+  durationMinutes?: number | null;
   complexity: ComplexityLevel | null;
+  priority?: TaskPriority;
   recurrence: RecurrenceRule | null;
   completedAt: string | null;
   createdAt: string | null;
@@ -32,6 +35,7 @@ export interface ParsedTickTickNote {
 }
 
 export interface TickTickImportPreview {
+  detectedSource?: string;
   listNames: string[];
   tagNames: string[];
   tasks: ParsedTickTickTask[];
@@ -44,6 +48,9 @@ export interface TickTickImportOptions {
   includeCompleted: boolean;
   mapPriorityToComplexity: boolean;
 }
+
+export type CsvImportPreview = TickTickImportPreview;
+export type CsvImportOptions = TickTickImportOptions;
 
 /**
  * RFC-4180 compliant CSV parser supporting multiline quoted values & escaped "".
@@ -165,15 +172,26 @@ function parseTickTickDate(
   // If the string has an explicit timezone offset (e.g. "+0000", "+05:30", "Z"), parse as an instant
   // and format in the row's IANA Timezone column (falling back to local timezone if omitted/invalid).
   const offsetMatch = trimmed.match(
-    /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::(\d{2}))?(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})$/i
+    /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}:\d{2})(?::(\d{2}))?(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})$/i
   );
   if (offsetMatch) {
-    const normalizedOffset = offsetMatch[4].toUpperCase() === 'Z'
+    const oy = Number(offsetMatch[1]);
+    const om = Number(offsetMatch[2]);
+    const od = Number(offsetMatch[3]);
+    const dateProbe = new Date(Date.UTC(oy, om - 1, od));
+    if (
+      dateProbe.getUTCFullYear() !== oy ||
+      dateProbe.getUTCMonth() !== om - 1 ||
+      dateProbe.getUTCDate() !== od
+    ) {
+      return { date: null, time: null };
+    }
+    const normalizedOffset = offsetMatch[6].toUpperCase() === 'Z'
       ? 'Z'
-      : offsetMatch[4].includes(':')
-        ? offsetMatch[4]
-        : `${offsetMatch[4].slice(0, 3)}:${offsetMatch[4].slice(3)}`;
-    const iso = `${offsetMatch[1]}T${offsetMatch[2]}:${offsetMatch[3] || '00'}${normalizedOffset}`;
+      : offsetMatch[6].includes(':')
+        ? offsetMatch[6]
+        : `${offsetMatch[6].slice(0, 3)}:${offsetMatch[6].slice(3)}`;
+    const iso = `${offsetMatch[1]}-${offsetMatch[2]}-${offsetMatch[3]}T${offsetMatch[4]}:${offsetMatch[5] || '00'}${normalizedOffset}`;
     const instant = new Date(iso);
     if (!Number.isNaN(instant.getTime())) {
       const tz = timezone?.trim() || undefined;
@@ -205,20 +223,170 @@ function parseTickTickDate(
     }
   }
 
-  // Fallback for floating/offset-less dates like "2026-11-28 09:00:00" or "2026-11-28"
-  const match = trimmed.match(/^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}))?/);
-  if (!match) return { date: null, time: null };
-  const date = match[1];
-  const time = !isAllDay && match[2] ? match[2] : null;
-  return { date, time };
+  // Fallback for floating/offset-less dates like "2026-11-28 09:00:00", "2026-11-28", or "2026/11/28"
+  const isoMatch = trimmed.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T ](\d{1,2}:\d{2}))?/);
+  if (isoMatch) {
+    const y = Number(isoMatch[1]);
+    const m = Number(isoMatch[2]);
+    const d = Number(isoMatch[3]);
+    const probe = new Date(Date.UTC(y, m - 1, d));
+    if (probe.getUTCFullYear() === y && probe.getUTCMonth() === m - 1 && probe.getUTCDate() === d) {
+      const date = `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const time = !isAllDay && isoMatch[4] ? isoMatch[4].padStart(5, '0') : null;
+      return { date, time };
+    }
+    return { date: null, time: null };
+  }
+
+  // US-style dates like "11/28/2026" (common in Asana/Trello/Excel/Microsoft To Do CSV exports)
+  const usMatch = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[T ](\d{1,2}:\d{2}))?/);
+  if (usMatch) {
+    const m = Number(usMatch[1]);
+    const d = Number(usMatch[2]);
+    const y = Number(usMatch[3]);
+    const probe = new Date(Date.UTC(y, m - 1, d));
+    if (probe.getUTCFullYear() === y && probe.getUTCMonth() === m - 1 && probe.getUTCDate() === d) {
+      const date = `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const time = !isAllDay && usMatch[4] ? usMatch[4].padStart(5, '0') : null;
+      return { date, time };
+    }
+  }
+
+  return { date: null, time: null };
 }
 
-function mapTickTickPriority(raw: string): ComplexityLevel | null {
-  const num = Number(raw);
-  if (num === 5) return 'high';
-  if (num === 3) return 'medium';
-  if (num === 1) return 'low';
+function parsePriorityAndComplexity(
+  raw: string,
+  source: string
+): { priority: TaskPriority; complexity: ComplexityLevel | null } {
+  const cleaned = raw.trim().toLowerCase();
+  if (!cleaned) return { priority: 'none', complexity: null };
+
+  // Text priorities (Bandwidth, Asana, Microsoft To Do, Todoist p1-p4, generic)
+  if (cleaned === 'high' || cleaned === 'urgent' || cleaned === 'p1' || cleaned === 'critical') {
+    return { priority: 'high', complexity: 'high' };
+  }
+  if (cleaned === 'medium' || cleaned === 'med' || cleaned === 'normal' || cleaned === 'p2') {
+    return { priority: 'medium', complexity: 'medium' };
+  }
+  if (cleaned === 'low' || cleaned === 'p3') {
+    return { priority: 'low', complexity: 'low' };
+  }
+  if (cleaned === 'none' || cleaned === 'p4' || cleaned === '0') {
+    return { priority: 'none', complexity: null };
+  }
+
+  const num = Number(cleaned);
+  if (Number.isFinite(num)) {
+    if (source === 'Todoist') {
+      // Todoist CSV exports PRIORITY 1 (highest/p1) to 4 (lowest/p4)
+      if (num === 1) return { priority: 'high', complexity: 'high' };
+      if (num === 2) return { priority: 'medium', complexity: 'medium' };
+      if (num === 3) return { priority: 'low', complexity: 'low' };
+      return { priority: 'none', complexity: null };
+    }
+    // TickTick (5 = high, 3 = medium, 1 = low) & generic numeric scale
+    if (num >= 5 || num === 4) return { priority: 'high', complexity: 'high' };
+    if (num === 3 || num === 2) return { priority: 'medium', complexity: 'medium' };
+    if (num === 1) return { priority: 'low', complexity: 'low' };
+  }
+  return { priority: 'none', complexity: null };
+}
+
+function parseExplicitComplexity(raw: string): ComplexityLevel | null {
+  const cleaned = raw.trim().toLowerCase();
+  if (cleaned === 'low' || cleaned === 'medium' || cleaned === 'high') {
+    return cleaned;
+  }
+  if (cleaned === 'med') return 'medium';
+  if (cleaned === 'heavy' || cleaned === 'extreme') return 'high';
   return null;
+}
+
+function parseDurationMinutes(raw: string): number | null {
+  const cleaned = raw.trim().toLowerCase();
+  if (!cleaned) return null;
+  const plainNum = Number(cleaned);
+  if (Number.isFinite(plainNum) && plainNum > 0 && plainNum <= 720) {
+    return Math.round(plainNum);
+  }
+  const hmMatch = cleaned.match(/^(?:(\d+)\s*h)?\s*(?:(\d+)\s*m(?:in)?)?$/);
+  if (hmMatch && (hmMatch[1] || hmMatch[2])) {
+    const mins = (Number(hmMatch[1] || 0) * 60) + Number(hmMatch[2] || 0);
+    if (mins > 0 && mins <= 720) return mins;
+  }
+  return null;
+}
+
+function isRowCompleted(statusRaw: string, completedAtRaw: string): boolean {
+  const s = statusRaw.trim().toLowerCase();
+  if (s === '1' || s === '2' || s === 'true' || s === 'yes' || s === 'y' || s === 'done' || s === 'completed' || s === 'complete' || s === 'closed' || s === 'checked') {
+    return true;
+  }
+  if (s === '0' || s === 'false' || s === 'no' || s === 'n' || s === 'todo' || s === 'open' || s === 'active' || s === 'incomplete') {
+    return false;
+  }
+  return Boolean(completedAtRaw.trim());
+}
+
+const TITLE_HEADERS = ['title', 'task', 'task name', 'name', 'subject', 'card name', 'summary', 'item', 'todo'];
+const LIST_HEADERS = ['list name', 'list', 'project', 'projects', 'folder', 'folder name', 'board', 'section', 'section/column', 'category', 'group', 'bucket'];
+const NOTES_HEADERS = ['notes / description', 'notes', 'description', 'details', 'body', 'card description', 'memo', 'comment', 'content'];
+const STATUS_HEADERS = ['status', 'completed', 'done', 'is completed', 'state', 'checked'];
+const DATE_HEADERS = ['due date', 'scheduled date', 'due', 'date', 'start date', 'due at', 'deadline', 'target date'];
+const TIME_HEADERS = ['scheduled time', 'due time', 'start time', 'time'];
+const TAGS_HEADERS = ['tags', 'labels', 'label', 'tag', 'categories'];
+const PRIORITY_HEADERS = ['priority', 'importance', 'urgency'];
+const COMPLEXITY_HEADERS = ['complexity', 'energy', 'effort'];
+const DURATION_HEADERS = ['duration (min)', 'duration', 'duration_minutes', 'estimate', 'estimated minutes', 'time estimate'];
+const REPEAT_HEADERS = ['repeat', 'recurrence', 'rrule', 'recurring'];
+const KIND_HEADERS = ['kind', 'type', 'item type'];
+const SUBTASKS_HEADERS = ['subtasks / checklist', 'subtasks', 'checklist', 'steps'];
+const ID_HEADERS = ['taskid', 'task id', 'id', 'uid'];
+const PARENT_ID_HEADERS = ['parentid', 'parent id', 'parent'];
+const COMPLETED_AT_HEADERS = ['completed time', 'completed at', 'completed date', 'date completed'];
+const CREATED_AT_HEADERS = ['created time', 'created at', 'created date', 'date created'];
+
+function fnv1aHex(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+function parseDelimitedSubtasks(raw: string): Array<{ text: string; done: boolean }> {
+  if (!raw.trim()) return [];
+  return raw
+    .split(/\s*\|\s*|\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((part) => ({
+      done: /^\[[xX]\]/.test(part),
+      text: part.replace(/^\[[xX ]\]\s*/, '').trim(),
+    }))
+    .filter((item) => Boolean(item.text));
+}
+
+function detectCsvSource(headers: string[]): string {
+  const set = new Set(headers);
+  if (set.has('list name') && (set.has('taskid') || set.has('is check list') || set.has('is all day'))) {
+    return 'TickTick';
+  }
+  if (set.has('type') && set.has('content') && (set.has('indent') || set.has('author'))) {
+    return 'Todoist';
+  }
+  if (set.has('type') && set.has('scheduled date') && set.has('bandwidth %')) {
+    return 'Bandwidth';
+  }
+  if (set.has('task id') && set.has('section/column')) {
+    return 'Asana';
+  }
+  if (set.has('card name') && set.has('list name')) {
+    return 'Trello';
+  }
+  return 'CSV';
 }
 
 function parseChecklistContent(content: string): { plainNotes: string; items: { text: string; done: boolean }[] } {
@@ -245,37 +413,62 @@ function parseChecklistContent(content: string): { plainNotes: string; items: { 
 }
 
 /**
- * Parses a TickTick CSV backup export into structured Lists, Tags, Tasks (with subtasks), and Notes.
+ * Parses a CSV export from TickTick, Todoist, Bandwidth, Asana, Trello, Microsoft To Do,
+ * Google Tasks, or any generic task CSV with matching columns into structured Lists, Tags,
+ * Tasks (with subtasks), and Notes.
  */
-export function parseTickTickCsv(
+export function parseTasksCsv(
   csvText: string,
   options: TickTickImportOptions = { includeCompleted: false, mapPriorityToComplexity: true }
 ): TickTickImportPreview {
   const rows = parseCsvRows(csvText);
   const warnings: string[] = [];
 
-  // TickTick backups start with 4-7 metadata lines before the actual header row
-  const headerIndex = rows.findIndex(
-    (r) =>
-      r.some((c) => c.trim().toLowerCase() === 'title') &&
-      r.some((c) => c.trim().toLowerCase() === 'list name' || c.trim().toLowerCase() === 'status')
-  );
+  // Some exports (e.g., TickTick backups) start with 4-7 metadata lines before the actual header row.
+  const headerIndex = rows.findIndex((r) => {
+    const normalized = r.map((c) => c.trim().toLowerCase());
+    const hasTitle = normalized.some((c) => TITLE_HEADERS.includes(c));
+    const isTodoistHeader = normalized.includes('type') && normalized.includes('content');
+    const hasSecondary = normalized.some(
+      (c) =>
+        LIST_HEADERS.includes(c) ||
+        STATUS_HEADERS.includes(c) ||
+        DATE_HEADERS.includes(c) ||
+        NOTES_HEADERS.includes(c) ||
+        PRIORITY_HEADERS.includes(c) ||
+        TAGS_HEADERS.includes(c)
+    );
+    return (hasTitle && (hasSecondary || normalized.filter(Boolean).length >= 1)) || isTodoistHeader;
+  });
 
   if (headerIndex === -1) {
     return {
+      detectedSource: 'CSV',
       listNames: [],
       tagNames: [],
       tasks: [],
       notes: [],
       skippedCompletedCount: 0,
-      warnings: ['Could not locate the TickTick CSV header row (expected "List Name" and "Title" columns).'],
+      warnings: [
+        'Could not locate a task CSV header row (expected a Title/Task/Name/Content column).',
+      ],
     };
   }
 
   const headers = rows[headerIndex].map((h) => h.trim().toLowerCase());
-  const col = (row: string[], name: string): string => {
-    const idx = headers.indexOf(name.toLowerCase());
-    return idx >= 0 && idx < row.length ? (row[idx] || '').trim() : '';
+  const detectedSource = detectCsvSource(headers);
+  const useContentAsTitle =
+    !headers.some((h) => TITLE_HEADERS.includes(h)) && headers.includes('content');
+
+  const colAny = (row: string[], candidates: string[]): string => {
+    for (const name of candidates) {
+      const idx = headers.indexOf(name);
+      if (idx >= 0 && idx < row.length) {
+        const val = (row[idx] || '').trim();
+        if (val) return val;
+      }
+    }
+    return '';
   };
 
   const listSet = new Set<string>();
@@ -283,24 +476,47 @@ export function parseTickTickCsv(
   const rawTasks: ParsedTickTickTask[] = [];
   const notes: ParsedTickTickNote[] = [];
   let skippedCompletedCount = 0;
+  let activeTodoistSection = '';
+  let lastParentTaskForIndent: ParsedTickTickTask | null = null;
+  const contentHashCounts = new Map<string, number>();
+
+  const nextDeterministicId = (keyParts: string[]): string => {
+    const base = fnv1aHex(keyParts.join('|'));
+    const count = (contentHashCounts.get(base) || 0) + 1;
+    contentHashCounts.set(base, count);
+    return `csv-${base}-${count}`;
+  };
 
   for (let i = headerIndex + 1; i < rows.length; i++) {
     const row = rows[i];
     if (!row || row.every((c) => !c.trim())) continue;
 
-    const title = col(row, 'title');
+    const kind = colAny(row, KIND_HEADERS).toUpperCase();
+    // Skip Todoist meta rows and capture Todoist section rows as list names
+    if (detectedSource === 'Todoist') {
+      if (kind === 'META' || kind === 'NOTE') continue;
+      if (kind === 'SECTION') {
+        const secName = colAny(row, ['content', ...TITLE_HEADERS]);
+        if (secName) activeTodoistSection = secName;
+        continue;
+      }
+    }
+
+    const title = useContentAsTitle
+      ? colAny(row, ['content'])
+      : colAny(row, TITLE_HEADERS);
     if (!title) continue;
 
-    const kind = col(row, 'kind').toUpperCase();
-    const statusNum = Number(col(row, 'status') || '0');
-    const isCompleted = statusNum === 1 || statusNum === 2;
+    const statusRaw = colAny(row, STATUS_HEADERS);
+    const completedAtRaw = colAny(row, COMPLETED_AT_HEADERS);
+    const isCompleted = isRowCompleted(statusRaw, completedAtRaw);
 
     if (isCompleted && !options.includeCompleted && kind !== 'NOTE') {
       skippedCompletedCount += 1;
       continue;
     }
 
-    const rawTags = col(row, 'tags');
+    const rawTags = colAny(row, TAGS_HEADERS);
     const tags = rawTags
       ? rawTags
           .split(/[,;]+/)
@@ -309,19 +525,32 @@ export function parseTickTickCsv(
       : [];
     tags.forEach((t) => tagSet.add(t));
 
-    const content = col(row, 'content');
-    const isChecklist = col(row, 'is check list').toUpperCase() === 'Y' || kind === 'CHECKLIST';
-    const tickTickId = col(row, 'taskid') || `tt-row-${i}`;
-    const parentId = col(row, 'parentid');
+    const notesCandidates = useContentAsTitle
+      ? NOTES_HEADERS.filter((h) => h !== 'content')
+      : NOTES_HEADERS;
+    const content = colAny(row, notesCandidates);
+    const isChecklist =
+      colAny(row, ['is check list']).toUpperCase() === 'Y' || kind === 'CHECKLIST';
+    const explicitId = colAny(row, ID_HEADERS);
+    const parentId = colAny(row, PARENT_ID_HEADERS);
+    const createdAtRaw = colAny(row, CREATED_AT_HEADERS) || null;
+    const rawSubtasksCol = colAny(row, SUBTASKS_HEADERS);
 
     if (kind === 'NOTE') {
-      const parsedList = isChecklist ? parseChecklistContent(content) : { plainNotes: content, items: [] };
+      const parsedList = isChecklist
+        ? parseChecklistContent(content)
+        : { plainNotes: content, items: [] };
+      const checklistItems =
+        parsedList.items.length > 0 ? parsedList.items : parseDelimitedSubtasks(rawSubtasksCol);
+      const noteId =
+        explicitId ||
+        nextDeterministicId([detectedSource, 'NOTE', title, createdAtRaw || '']);
       notes.push({
-        tickTickId,
+        tickTickId: noteId,
         title,
         content: parsedList.plainNotes,
-        checklist: parsedList.items.map((it, idx) => ({
-          id: `tt-nc-${i}-${idx}`,
+        checklist: checklistItems.map((it, idx) => ({
+          id: `csv-nc-${i}-${idx}`,
           text: it.text,
           done: it.done,
         })),
@@ -330,24 +559,60 @@ export function parseTickTickCsv(
       continue;
     }
 
-    const listName = col(row, 'list name') || 'Inbox (TickTick)';
+    const fallbackListName =
+      detectedSource === 'TickTick'
+        ? 'Inbox (TickTick)'
+        : activeTodoistSection || `Inbox (${detectedSource})`;
+    const listName = colAny(row, LIST_HEADERS) || fallbackListName;
     listSet.add(listName);
 
-    const isAllDay = col(row, 'is all day').toLowerCase() === 'true';
-    const rowTimeZone = col(row, 'timezone');
-    const dueParsed = parseTickTickDate(
-      col(row, 'due date') || col(row, 'start date'),
-      isAllDay,
-      rowTimeZone
-    );
-    const parsedCheck = isChecklist ? parseChecklistContent(content) : { plainNotes: content, items: [] };
+    const isAllDay = colAny(row, ['is all day']).toLowerCase() === 'true';
+    const rowTimeZone = colAny(row, ['timezone', 'time zone']);
+    const dueParsed = parseTickTickDate(colAny(row, DATE_HEADERS), isAllDay, rowTimeZone);
+    const explicitTime = colAny(row, TIME_HEADERS);
+    const scheduledTime =
+      dueParsed.time ||
+      (!isAllDay && /^\d{1,2}:\d{2}/.test(explicitTime)
+        ? explicitTime.slice(0, 5).padStart(5, '0')
+        : null);
+
+    const parsedCheck = isChecklist
+      ? parseChecklistContent(content)
+      : { plainNotes: content, items: [] };
     const subtasks: Subtask[] = parsedCheck.items.map((it, idx) => ({
-      id: `tt-st-${i}-${idx}`,
+      id: `csv-st-${i}-${idx}`,
       title: it.text,
       done: it.done,
     }));
 
-    rawTasks.push({
+    // Also parse explicit Subtasks / Checklist column (e.g., Bandwidth CSV export separated by " | ")
+    if (rawSubtasksCol && subtasks.length === 0) {
+      parseDelimitedSubtasks(rawSubtasksCol).forEach((item, idx) => {
+        subtasks.push({ id: `csv-subcol-${i}-${idx}`, title: item.text, done: item.done });
+      });
+    }
+
+    const { priority, complexity: priorityComplexity } = parsePriorityAndComplexity(
+      colAny(row, PRIORITY_HEADERS),
+      detectedSource
+    );
+    const explicitComplexity = parseExplicitComplexity(colAny(row, COMPLEXITY_HEADERS));
+    const complexity =
+      explicitComplexity ?? (options.mapPriorityToComplexity ? priorityComplexity : null);
+    const durationMinutes = parseDurationMinutes(colAny(row, DURATION_HEADERS));
+
+    const tickTickId =
+      explicitId ||
+      nextDeterministicId([
+        detectedSource,
+        'TASK',
+        listName,
+        title,
+        dueParsed.date || '',
+        createdAtRaw || '',
+      ]);
+
+    const taskRecord: ParsedTickTickTask = {
       tickTickId,
       parentId,
       listName,
@@ -357,12 +622,28 @@ export function parseTickTickCsv(
       subtasks,
       status: isCompleted ? 'done' : 'todo',
       scheduledDate: dueParsed.date,
-      scheduledTime: dueParsed.time,
-      complexity: options.mapPriorityToComplexity ? mapTickTickPriority(col(row, 'priority')) : null,
-      recurrence: parseTickTickRecurrence(col(row, 'repeat')),
-      completedAt: isCompleted ? col(row, 'completed time') || new Date().toISOString() : null,
-      createdAt: col(row, 'created time') || null,
-    });
+      scheduledTime,
+      durationMinutes,
+      complexity,
+      priority,
+      recurrence: parseTickTickRecurrence(colAny(row, REPEAT_HEADERS)),
+      completedAt: isCompleted ? completedAtRaw || new Date().toISOString() : null,
+      createdAt: createdAtRaw,
+    };
+
+    // Support Todoist INDENT > 1 as subtask of previous top-level task
+    const indentNum = Number(colAny(row, ['indent']) || '1');
+    if (detectedSource === 'Todoist' && indentNum > 1 && lastParentTaskForIndent) {
+      lastParentTaskForIndent.subtasks.push({
+        id: `csv-ind-${i}`,
+        title: taskRecord.title,
+        done: taskRecord.status === 'done',
+      });
+      continue;
+    }
+
+    lastParentTaskForIndent = taskRecord;
+    rawTasks.push(taskRecord);
   }
 
   // Nest child tasks (parentId) as subtasks inside their parent task when present
@@ -384,6 +665,7 @@ export function parseTickTickCsv(
   }
 
   return {
+    detectedSource,
     listNames: Array.from(listSet),
     tagNames: Array.from(tagSet),
     tasks: topLevelTasks,
@@ -392,3 +674,6 @@ export function parseTickTickCsv(
     warnings,
   };
 }
+
+/** Backward-compatible alias for parseTasksCsv */
+export const parseTickTickCsv = parseTasksCsv;

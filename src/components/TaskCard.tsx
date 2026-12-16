@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Task } from '../types/models';
+import React, { useRef, useState } from 'react';
+import { RecurrenceEditScope, Task } from '../types/models';
 import { useAppStore } from '../data/store';
 import {
   COMPLEXITY_META,
@@ -14,7 +14,11 @@ import { openExternalUrl } from '../lib/androidBridge';
 import { getCalendarDayUrl } from '../lib/googleCalendar';
 import { fireMiniConfetti } from '../lib/confetti';
 import { Icon } from './Icon';
-import { ImageLightbox } from './ModalDialog';
+import { ImageLightbox, ModalDialog } from './ModalDialog';
+import { RecurringScopeDialog } from './RecurringScopeDialog';
+
+const SWIPE_MAX_OFFSET = 144;
+const SWIPE_SNAP_THRESHOLD = 54;
 
 interface TaskCardProps {
   task: Task;
@@ -44,6 +48,8 @@ export const TaskCard: React.FC<TaskCardProps> = ({
     toggleSubtask,
     setTaskActualBandwidth,
     pushTaskToCalendar,
+    archiveTask,
+    deleteTask,
   } = useAppStore();
 
   const [editingActual, setEditingActual] = useState(false);
@@ -51,6 +57,108 @@ export const TaskCard: React.FC<TaskCardProps> = ({
   const [showSubtasks, setShowSubtasks] = useState(false);
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
   const [pushingToCal, setPushingToCal] = useState(false);
+
+  // Swipe-to-archive / delete gesture state
+  const [swipeOffset, setSwipeOffset] = useState(0);
+  const [isSwiping, setIsSwiping] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<'archive' | 'delete' | null>(null);
+  const swipeStateRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    baseOffset: number;
+    locked: 'none' | 'horizontal' | 'vertical';
+  } | null>(null);
+  const suppressClickUntilRef = useRef(0);
+
+  const handleCardClick = () => {
+    if (Date.now() < suppressClickUntilRef.current) return;
+    if (swipeOffset !== 0) {
+      setSwipeOffset(0);
+      return;
+    }
+    onEdit(task);
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    const target = e.target as HTMLElement | null;
+    if (
+      target?.closest(
+        '.task-drag-handle, input, textarea, select, a, .task-swipe-action-btn'
+      )
+    ) {
+      return;
+    }
+    swipeStateRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      baseOffset: swipeOffset,
+      locked: 'none',
+    };
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLElement>) => {
+    const st = swipeStateRef.current;
+    if (!st || st.pointerId !== e.pointerId) return;
+    const dx = e.clientX - st.startX;
+    const dy = e.clientY - st.startY;
+    if (st.locked === 'none') {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      if (Math.abs(dy) > Math.abs(dx)) {
+        st.locked = 'vertical';
+        return;
+      }
+      // Only start horizontal swipe when swiping left, or swiping right while tray is open
+      if (dx > 0 && st.baseOffset === 0) {
+        st.locked = 'vertical';
+        return;
+      }
+      st.locked = 'horizontal';
+      setIsSwiping(true);
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if pointer capture is unavailable
+      }
+    }
+    if (st.locked === 'horizontal') {
+      const nextOffset = Math.max(-SWIPE_MAX_OFFSET, Math.min(0, st.baseOffset + dx));
+      setSwipeOffset(nextOffset);
+    }
+  };
+
+  const finishSwipe = (e: React.PointerEvent<HTMLElement>) => {
+    const st = swipeStateRef.current;
+    if (!st || st.pointerId !== e.pointerId) return;
+    const wasHorizontal = st.locked === 'horizontal';
+    swipeStateRef.current = null;
+    if (wasHorizontal) {
+      suppressClickUntilRef.current = Date.now() + 250;
+      setIsSwiping(false);
+      setSwipeOffset((cur) => (cur <= -SWIPE_SNAP_THRESHOLD ? -SWIPE_MAX_OFFSET : 0));
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignore
+      }
+    }
+  };
+
+  const handleConfirmArchive = () => {
+    setConfirmAction(null);
+    setSwipeOffset(0);
+    archiveTask(task.id);
+  };
+
+  const handleConfirmDelete = (scope?: RecurrenceEditScope) => {
+    setConfirmAction(null);
+    setSwipeOffset(0);
+    deleteTask(task.id, scope);
+  };
 
   const isDone = task.status === 'done';
   const plannedPct = getEffectiveTaskBandwidth(task, currentUser.bandwidth);
@@ -82,42 +190,80 @@ export const TaskCard: React.FC<TaskCardProps> = ({
   };
 
   return (
-    <article className={`task-card ${isDone ? 'done' : ''} ${dragHandle ? 'has-drag-handle' : ''}`}>
-      <div className="task-card-top">
-        {dragHandle}
+    <div className="task-swipe-container">
+      {/* Revealed swipe actions behind the card */}
+      <div className="task-swipe-actions" aria-hidden={swipeOffset === 0}>
         <button
           type="button"
-          role="checkbox"
-          aria-checked={isDone}
-          className={`task-check-btn ${isDone ? 'checked' : ''}`}
+          className="task-swipe-action-btn archive"
+          tabIndex={swipeOffset < 0 ? 0 : -1}
+          aria-label={`Archive "${task.title}"`}
           onClick={(e) => {
-            if (!isDone) {
-              const rect = e.currentTarget.getBoundingClientRect();
-              const cx = rect.width > 0 ? rect.left + rect.width / 2 : e.clientX;
-              const cy = rect.height > 0 ? rect.top + rect.height / 2 : e.clientY;
-              fireMiniConfetti(cx, cy);
-            }
-            toggleTaskComplete(task.id);
+            e.stopPropagation();
+            setConfirmAction('archive');
           }}
-          aria-label={isDone ? `Mark "${task.title}" as incomplete` : `Mark "${task.title}" as complete`}
         >
-          {isDone && <Icon name="check" size={15} />}
+          <Icon name="archive" size={20} />
+          <span>Archive</span>
         </button>
-
-        <div
-          className="task-body"
-          role="button"
-          tabIndex={0}
-          aria-label={`Edit task: ${task.title}`}
-          onClick={() => onEdit(task)}
-          onKeyDown={(e) => {
-            if (e.target !== e.currentTarget) return;
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              onEdit(task);
-            }
+        <button
+          type="button"
+          className="task-swipe-action-btn delete"
+          tabIndex={swipeOffset < 0 ? 0 : -1}
+          aria-label={`Delete "${task.title}"`}
+          onClick={(e) => {
+            e.stopPropagation();
+            setConfirmAction('delete');
           }}
         >
+          <Icon name="delete" size={20} />
+          <span>Delete</span>
+        </button>
+      </div>
+
+      <article
+        className={`task-card ${isDone ? 'done' : ''} ${dragHandle ? 'has-drag-handle' : ''} ${isSwiping ? 'swiping' : ''}`}
+        style={swipeOffset !== 0 ? { transform: `translateX(${swipeOffset}px)` } : undefined}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={finishSwipe}
+        onPointerCancel={finishSwipe}
+      >
+        <div className="task-card-top">
+          {dragHandle}
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={isDone}
+            className={`task-check-btn ${isDone ? 'checked' : ''}`}
+            onClick={(e) => {
+              if (!isDone) {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const cx = rect.width > 0 ? rect.left + rect.width / 2 : e.clientX;
+                const cy = rect.height > 0 ? rect.top + rect.height / 2 : e.clientY;
+                fireMiniConfetti(cx, cy);
+              }
+              toggleTaskComplete(task.id);
+            }}
+            aria-label={isDone ? `Mark "${task.title}" as incomplete` : `Mark "${task.title}" as complete`}
+          >
+            {isDone && <Icon name="check" size={15} />}
+          </button>
+
+          <div
+            className="task-body"
+            role="button"
+            tabIndex={0}
+            aria-label={`Edit task: ${task.title}`}
+            onClick={handleCardClick}
+            onKeyDown={(e) => {
+              if (e.target !== e.currentTarget) return;
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                handleCardClick();
+              }
+            }}
+          >
           <div className="task-title-row">
             <span className="task-title">{task.title}</span>
             {taskPriority !== 'none' && (
@@ -237,7 +383,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
         </div>
       </div>
 
-      <div className="task-card-details" onClick={() => onEdit(task)}>
+      <div className="task-card-details" onClick={handleCardClick}>
         <div className="task-meta-row">
           {showListBadge && list && (
             <span className="meta-badge">
@@ -525,6 +671,120 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           </form>
         )}
       </div>
-    </article>
+      </article>
+
+      {confirmAction === 'archive' && (
+        <ModalDialog
+          onClose={() => {
+            setConfirmAction(null);
+            setSwipeOffset(0);
+          }}
+          ariaLabel="Confirm archive task"
+        >
+          <div className="dialog-header">
+            <h2 style={{ fontSize: 17 }}>Archive task?</h2>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => {
+                setConfirmAction(null);
+                setSwipeOffset(0);
+              }}
+              aria-label="Close"
+            >
+              <Icon name="close" />
+            </button>
+          </div>
+          <div className="dialog-body">
+            <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.5 }}>
+              Archive <strong>{task.title}</strong>? It will be cleared from your active lists while keeping past Bandwidth history intact.
+            </p>
+          </div>
+          <div className="dialog-footer">
+            <button
+              type="button"
+              className="btn btn-text btn-sm"
+              onClick={() => {
+                setConfirmAction(null);
+                setSwipeOffset(0);
+              }}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-filled btn-sm"
+              onClick={handleConfirmArchive}
+            >
+              <Icon name="archive" size={16} />
+              Archive
+            </button>
+          </div>
+        </ModalDialog>
+      )}
+
+      {confirmAction === 'delete' && Boolean(task.recurrence) && (
+        <RecurringScopeDialog
+          mode="delete"
+          taskTitle={task.title}
+          onSelect={(scope) => handleConfirmDelete(scope)}
+          onCancel={() => {
+            setConfirmAction(null);
+            setSwipeOffset(0);
+          }}
+        />
+      )}
+
+      {confirmAction === 'delete' && !task.recurrence && (
+        <ModalDialog
+          onClose={() => {
+            setConfirmAction(null);
+            setSwipeOffset(0);
+          }}
+          ariaLabel="Confirm delete task"
+        >
+          <div className="dialog-header">
+            <h2 style={{ fontSize: 17, color: 'var(--md-error)' }}>Delete task?</h2>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => {
+                setConfirmAction(null);
+                setSwipeOffset(0);
+              }}
+              aria-label="Close"
+            >
+              <Icon name="close" />
+            </button>
+          </div>
+          <div className="dialog-body">
+            <p style={{ margin: 0, fontSize: 13.5, lineHeight: 1.5 }}>
+              Delete <strong>{task.title}</strong>? You can still undo immediately after deleting.
+            </p>
+          </div>
+          <div className="dialog-footer">
+            <button
+              type="button"
+              className="btn btn-text btn-sm"
+              onClick={() => {
+                setConfirmAction(null);
+                setSwipeOffset(0);
+              }}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-filled btn-sm"
+              style={{ background: 'var(--md-error)', color: 'var(--md-on-error)' }}
+              onClick={() => handleConfirmDelete()}
+            >
+              <Icon name="delete" size={16} />
+              Delete
+            </button>
+          </div>
+        </ModalDialog>
+      )}
+    </div>
   );
 };
