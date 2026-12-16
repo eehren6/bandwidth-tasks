@@ -42,6 +42,31 @@
 
         </activity>
 
+        <activity
+            android:name=".VoiceCaptureActivity"
+            android:label="Bandwidth Voice"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <activity-alias
+            android:name=".BandwidthVoiceLauncher"
+            android:targetActivity=".VoiceCaptureActivity"
+            android:label="Bandwidth Voice"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:exported="true"
+            android:enabled="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity-alias>
+
         <receiver
             android:name=".BandwidthWidgetProvider"
             android:exported="true"

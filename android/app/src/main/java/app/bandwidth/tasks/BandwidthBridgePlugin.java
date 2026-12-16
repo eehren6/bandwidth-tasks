@@ -10,7 +10,10 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
+import android.widget.Toast;
 
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.FileProvider;
@@ -84,6 +87,15 @@ public class BandwidthBridgePlugin extends Plugin {
         BandwidthBridgePlugin instance = activeInstanceRef.get();
         if (instance != null && payload != null) {
             instance.notifyListeners("shareReceived", payload, true);
+            return true;
+        }
+        return false;
+    }
+
+    public static boolean dispatchVoicePayload(JSObject payload) {
+        BandwidthBridgePlugin instance = activeInstanceRef.get();
+        if (instance != null && payload != null) {
+            instance.notifyListeners("voiceTranscript", payload, true);
             return true;
         }
         return false;
@@ -570,6 +582,73 @@ public class BandwidthBridgePlugin extends Plugin {
         res.put("isAndroid", true);
         res.put("widgetAlpha", prefs.getInt(BandwidthWidgetProvider.KEY_ALPHA_PERCENT, 88));
         res.put("quickAddNotificationEnabled", QuickAddNotificationHelper.isEnabled(ctx));
+        res.put("voiceLauncherEnabled", VoiceCaptureActivity.isLauncherEnabled(ctx));
+        res.put("voiceSaveMode", VoiceCaptureActivity.getVoiceSaveMode(ctx));
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void setVoiceLauncherEnabled(PluginCall call) {
+        boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", false));
+        boolean actual = VoiceCaptureActivity.setLauncherEnabled(getContext(), enabled);
+        JSObject res = new JSObject();
+        res.put("enabled", actual);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void setVoiceSaveMode(PluginCall call) {
+        String rawMode = call.getString("mode", VoiceCaptureActivity.MODE_KEYWORD);
+        String saved = VoiceCaptureActivity.setVoiceSaveMode(getContext(), rawMode);
+        JSObject res = new JSObject();
+        res.put("mode", saved);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void pinVoiceShortcut(PluginCall call) {
+        boolean ok = VoiceCaptureActivity.pinHomeShortcut(getContext());
+        JSObject res = new JSObject();
+        res.put("ok", ok);
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void startVoiceCapture(PluginCall call) {
+        Context ctx = getContext();
+        Intent voiceIntent = new Intent(ctx, VoiceCaptureActivity.class);
+        voiceIntent.putExtra(VoiceCaptureActivity.EXTRA_LAUNCHED_EXTERNALLY, false);
+        voiceIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            ctx.startActivity(voiceIntent);
+            JSObject res = new JSObject();
+            res.put("ok", true);
+            call.resolve(res);
+        } catch (Exception e) {
+            call.reject("Could not start voice capture: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void completeVoiceAutoSave(PluginCall call) {
+        String message = call.getString("message", "");
+        boolean closeApp = Boolean.TRUE.equals(call.getBoolean("closeApp", false));
+        final Context appCtx = getContext().getApplicationContext();
+        Handler mainHandler = new Handler(Looper.getMainLooper());
+        mainHandler.post(() -> {
+            if (message != null && !message.trim().isEmpty()) {
+                Toast.makeText(appCtx, message.trim(), Toast.LENGTH_SHORT).show();
+            }
+            if (closeApp && getActivity() != null) {
+                mainHandler.postDelayed(() -> {
+                    if (getActivity() != null) {
+                        getActivity().moveTaskToBack(true);
+                    }
+                }, 250);
+            }
+        });
+        JSObject res = new JSObject();
+        res.put("ok", true);
         call.resolve(res);
     }
 
@@ -590,6 +669,24 @@ public class BandwidthBridgePlugin extends Plugin {
             res.put("title", pending.getString("title", ""));
             res.put("text", pending.getString("text", ""));
             res.put("images", pending.optJSONArray("images"));
+        }
+        call.resolve(res);
+    }
+
+    @PluginMethod
+    public void consumeVoicePayload(PluginCall call) {
+        JSObject pending = MainActivity.consumePendingVoicePayload();
+        JSObject res = new JSObject();
+        res.put("hasVoice", pending != null);
+        if (pending != null) {
+            res.put("transcript", pending.getString("transcript", ""));
+            res.put("launchedExternally", pending.optBoolean("launchedExternally", true));
+            res.put(
+                "saveMode",
+                VoiceCaptureActivity.normalizeVoiceSaveMode(
+                    pending.getString("saveMode", VoiceCaptureActivity.MODE_KEYWORD)
+                )
+            );
         }
         call.resolve(res);
     }

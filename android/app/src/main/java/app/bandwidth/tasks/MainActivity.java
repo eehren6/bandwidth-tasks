@@ -34,8 +34,11 @@ import java.util.concurrent.atomic.AtomicReference;
 public class MainActivity extends BridgeActivity {
 
     public static final String EXTRA_QUICK_ACTION = "quick_action";
+    public static final String EXTRA_VOICE_TRANSCRIPT = "voice_transcript";
+    public static final String EXTRA_VOICE_EXTERNAL = "voice_external";
     private static final AtomicReference<String> PENDING_QUICK_ACTION = new AtomicReference<>(null);
     private static final AtomicReference<JSObject> PENDING_SHARE_PAYLOAD = new AtomicReference<>(null);
+    private static final AtomicReference<JSObject> PENDING_VOICE_PAYLOAD = new AtomicReference<>(null);
     private static final ExecutorService SHARE_EXECUTOR = Executors.newSingleThreadExecutor();
     private static final int MAX_SHARED_IMAGES = 4;
     private static final int MAX_IMAGE_BYTES = 12 * 1024 * 1024; // 12 MB safety cap per shared image
@@ -116,6 +119,22 @@ public class MainActivity extends BridgeActivity {
             intent.removeExtra(EXTRA_QUICK_ACTION);
             if (!notifyNow || !BandwidthBridgePlugin.dispatchQuickAction(quickAction)) {
                 PENDING_QUICK_ACTION.set(quickAction);
+            }
+            return;
+        }
+
+        // 1b. Bandwidth Voice Capture transcript handoff
+        String voiceTranscript = intent.getStringExtra(EXTRA_VOICE_TRANSCRIPT);
+        if (voiceTranscript != null && !voiceTranscript.trim().isEmpty()) {
+            boolean launchedExternally = intent.getBooleanExtra(EXTRA_VOICE_EXTERNAL, true);
+            intent.removeExtra(EXTRA_VOICE_TRANSCRIPT);
+            intent.removeExtra(EXTRA_VOICE_EXTERNAL);
+            JSObject voicePayload = new JSObject();
+            voicePayload.put("transcript", voiceTranscript.trim());
+            voicePayload.put("launchedExternally", launchedExternally);
+            voicePayload.put("saveMode", VoiceCaptureActivity.getVoiceSaveMode(getApplicationContext()));
+            if (!notifyNow || !BandwidthBridgePlugin.dispatchVoicePayload(voicePayload)) {
+                PENDING_VOICE_PAYLOAD.set(voicePayload);
             }
             return;
         }
@@ -267,5 +286,9 @@ public class MainActivity extends BridgeActivity {
 
     public static JSObject consumePendingSharePayload() {
         return PENDING_SHARE_PAYLOAD.getAndSet(null);
+    }
+
+    public static JSObject consumePendingVoicePayload() {
+        return PENDING_VOICE_PAYLOAD.getAndSet(null);
     }
 }
