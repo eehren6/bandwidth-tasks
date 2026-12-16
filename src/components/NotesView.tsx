@@ -3,7 +3,13 @@ import { Note, NoteCustomField, NoteList } from '../types/models';
 import { useAppStore } from '../data/store';
 import { maskPhoneNumber, toTelHref } from '../lib/phoneUtils';
 import { openExternalUrl } from '../lib/androidBridge';
-import { formatFileSize, getFileIconName, isImageAttachment } from '../lib/storage';
+import {
+  formatFileSize,
+  getFileIconName,
+  getSafeAttachmentHref,
+  isImageAttachment,
+  openNoteAttachment,
+} from '../lib/storage';
 import { resolveIsDark } from '../lib/theme';
 import { NoteEditorDialog } from './NoteEditorDialog';
 import { NoteListDialog } from './NoteListDialog';
@@ -553,13 +559,13 @@ export const NotesView: React.FC = () => {
                     {fileAttachments.map((att) => (
                       <a
                         key={att.id}
-                        href={att.dataUrl}
+                        href={getSafeAttachmentHref(att.dataUrl) ?? '#'}
                         target="_blank"
                         rel="noreferrer"
                         onClick={(e) => {
                           e.preventDefault();
                           e.stopPropagation();
-                          void openExternalUrl(att.dataUrl);
+                          void openNoteAttachment(att);
                         }}
                         style={{
                           display: 'flex',

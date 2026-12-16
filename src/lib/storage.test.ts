@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   formatFileSize,
   getFileIconName,
+  getSafeAttachmentHref,
   isImageAttachment,
   MAX_ATTACHMENT_BYTES,
   validateAttachmentFile,
@@ -34,7 +35,7 @@ describe('validateAttachmentFile', () => {
     ).toBe(false);
   });
 
-  it('rejects HTML, SVG, JS, and executable files by MIME or extension', () => {
+  it('rejects HTML, SVG, XML, JS, and executable files by MIME or extension', () => {
     expect(
       validateAttachmentFile({ name: 'xss.html', size: 512, type: 'text/html' }).ok
     ).toBe(false);
@@ -42,11 +43,29 @@ describe('validateAttachmentFile', () => {
       validateAttachmentFile({ name: 'icon.svg', size: 512, type: 'image/svg+xml' }).ok
     ).toBe(false);
     expect(
+      validateAttachmentFile({ name: 'feed.xml', size: 512, type: 'application/xml' }).ok
+    ).toBe(false);
+    expect(
+      validateAttachmentFile({ name: 'script.js', size: 512, type: 'text/ecmascript' }).ok
+    ).toBe(false);
+    expect(
       validateAttachmentFile({ name: 'payload.exe', size: 512, type: 'application/octet-stream' }).ok
     ).toBe(false);
     expect(
       validateAttachmentFile({ name: 'script.sh', size: 512, type: '' }).ok
     ).toBe(false);
+  });
+
+  it('validates attachment href schemes safely', () => {
+    expect(getSafeAttachmentHref('https://firebasestorage.googleapis.com/v0/b/x/o/doc.pdf')).toBe(
+      'https://firebasestorage.googleapis.com/v0/b/x/o/doc.pdf'
+    );
+    expect(getSafeAttachmentHref('data:application/pdf;base64,JVBERi0=')).toBe(
+      'data:application/pdf;base64,JVBERi0='
+    );
+    expect(getSafeAttachmentHref('javascript:alert(1)')).toBeNull();
+    expect(getSafeAttachmentHref('data:text/html;base64,PHNjcmlwdD4=')).toBeNull();
+    expect(getSafeAttachmentHref('data:image/svg+xml;base64,PHN2Zz4=')).toBeNull();
   });
 });
 

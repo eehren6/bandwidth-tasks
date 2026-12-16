@@ -110,6 +110,7 @@ export const NoteListDialog: React.FC<NoteListDialogProps> = ({
             type="text"
             className="m3-input"
             placeholder="e.g. Home Reference, Recipes, Travel Docs"
+            maxLength={120}
             value={name}
             onChange={(e) => setName(e.target.value)}
             autoFocus
@@ -126,6 +127,7 @@ export const NoteListDialog: React.FC<NoteListDialogProps> = ({
             type="text"
             className="m3-input"
             placeholder="Short note about what belongs here…"
+            maxLength={1000}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
           />

@@ -18,12 +18,14 @@ import {
   deleteAttachmentFromStorage,
   formatFileSize,
   getFileIconName,
+  getSafeAttachmentHref,
   isImageAttachment,
+  openNoteAttachment,
   uploadNoteFile,
   uploadNoteImage,
 } from '../lib/storage';
 import { formatCreatedDateTime } from '../lib/dateUtils';
-import { openExternalUrl, shareTextOut } from '../lib/androidBridge';
+import { shareTextOut } from '../lib/androidBridge';
 import { formatNoteForShare } from '../lib/shareFormat';
 import { MemberPickerChips } from './MemberPickerChips';
 import { Icon } from './Icon';
@@ -81,8 +83,9 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
     pushToast,
   } = useAppStore();
 
-  const initialNoteListId = existingNote?.noteListId ?? prefill?.noteListId ?? null;
-  const initialNoteList = visibleNoteLists.find((l) => l.id === initialNoteListId);
+  const rawInitialNoteListId = existingNote?.noteListId ?? prefill?.noteListId ?? null;
+  const initialNoteList = visibleNoteLists.find((l) => l.id === rawInitialNoteListId);
+  const initialNoteListId = initialNoteList ? initialNoteList.id : null;
 
   const [title, setTitle] = useState(existingNote?.title ?? prefill?.title ?? '');
   const [content, setContent] = useState(existingNote?.content ?? prefill?.content ?? '');
@@ -734,12 +737,12 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
                       }}
                     >
                       <a
-                        href={att.dataUrl}
+                        href={getSafeAttachmentHref(att.dataUrl) ?? '#'}
                         target="_blank"
                         rel="noreferrer"
                         onClick={(e) => {
                           e.preventDefault();
-                          void openExternalUrl(att.dataUrl);
+                          void openNoteAttachment(att);
                         }}
                         style={{
                           display: 'flex',
