@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { parseTasksCsv, parseTickTickCsv, parseTickTickRecurrence } from './ticktickImport';
+import { buildWorkspaceExportCsv } from './dataExport';
+import { DEFAULT_BANDWIDTH_SETTINGS } from './bandwidth';
 
 const SAMPLE_TICKTICK_CSV = `"Date: 2026-11-27+0000"
 "Version: 7.1"
@@ -129,5 +131,122 @@ Bad date task,Product,2026-02-30,1h,medium,,false,Should drop rolled-over invali
     // Invalid Feb 30 date must not roll over to March
     expect(result.tasks[1].scheduledDate).toBeNull();
     expect(result.tasks[1].durationMinutes).toBe(60);
+  });
+
+  it('rejects invalid calendar dates with timezone offsets (e.g. 2026-02-30T10:00:00Z)', () => {
+    const csv = `Title,Due Date
+Bad offset date,2026-02-30T10:00:00Z
+`;
+    const result = parseTasksCsv(csv);
+    expect(result.tasks).toHaveLength(1);
+    expect(result.tasks[0].scheduledDate).toBeNull();
+    expect(result.tasks[0].scheduledTime).toBeNull();
+  });
+
+  it('generates stable content-hash IDs for ID-less CSVs without cross-file collisions', () => {
+    const csvA = `Title,List,Due Date
+Walk the dog,Home,2026-12-20
+`;
+    const csvB = `Title,List,Due Date
+Prepare slides,Work,2026-12-21
+`;
+    const firstA = parseTasksCsv(csvA);
+    const secondA = parseTasksCsv(csvA);
+    const firstB = parseTasksCsv(csvB);
+
+    // Re-importing the same CSV produces identical deterministic IDs
+    expect(firstA.tasks[0].tickTickId).toBe(secondA.tasks[0].tickTickId);
+    // Importing a different ID-less CSV does not collide with row 1 of the first CSV
+    expect(firstA.tasks[0].tickTickId).not.toBe(firstB.tasks[0].tickTickId);
+  });
+
+  it('round-trips Bandwidth CSV exports preserving task notes, subtasks, and note checklists', () => {
+    const exported = buildWorkspaceExportCsv({
+      tasks: [
+        {
+          id: 'task-rt-1',
+          householdId: 'hh-1',
+          listId: 'list-1',
+          isPrivate: false,
+          ownerId: 'u1',
+          assigneeId: 'u1',
+          assignmentStatus: 'accepted',
+          title: 'Ship release',
+          notes: 'Verify Android icons first',
+          attachments: [],
+          tagIds: ['tag-1'],
+          subtasks: [
+            { id: 's1', title: 'Run tests', done: true },
+            { id: 's2', title: 'Tag release', done: false },
+          ],
+          status: 'todo',
+          scheduledDate: '2026-12-22',
+          scheduledTime: '14:30',
+          durationMinutes: 45,
+          complexity: 'medium',
+          priority: 'high',
+          bandwidthOverridePct: null,
+          actualBandwidthPct: null,
+          recurrence: null,
+          reminders: [],
+          googleCalendarEventId: null,
+          gmailSource: null,
+          completedAt: null,
+          createdAt: '2026-12-15T10:00:00Z',
+          updatedAt: '2026-12-15T10:00:00Z',
+        },
+      ],
+      notes: [
+        {
+          id: 'note-rt-1',
+          householdId: 'hh-1',
+          ownerId: 'u1',
+          isPrivate: false,
+          pinned: false,
+          title: 'Packing list',
+          content: 'Remember chargers',
+          color: null,
+          tagIds: ['tag-1'],
+          checklist: [
+            { id: 'c1', text: 'Passport', done: true },
+            { id: 'c2', text: 'Laptop', done: false },
+          ],
+          attachments: [],
+          customFields: [],
+          createdAt: '2026-12-15T10:00:00Z',
+          updatedAt: '2026-12-15T10:00:00Z',
+        },
+      ],
+      lists: [
+        {
+          id: 'list-1',
+          householdId: 'hh-1',
+          name: 'Engineering',
+          icon: 'code',
+          color: '#1a73e8',
+          isPrivate: false,
+          ownerId: 'u1',
+          defaultSort: 'bandwidth_desc',
+          defaultGroup: 'none',
+          order: 0,
+        },
+      ],
+      tags: [{ id: 'tag-1', householdId: 'hh-1', name: 'Release', color: '#1a73e8' }],
+      members: [],
+      bandwidthSettings: DEFAULT_BANDWIDTH_SETTINGS,
+    });
+
+    const parsed = parseTasksCsv(exported.csv);
+    expect(parsed.detectedSource).toBe('Bandwidth');
+    expect(parsed.tasks).toHaveLength(1);
+    expect(parsed.tasks[0].notes).toBe('Verify Android icons first');
+    expect(parsed.tasks[0].subtasks).toHaveLength(2);
+    expect(parsed.tasks[0].subtasks[0]).toMatchObject({ title: 'Run tests', done: true });
+    expect(parsed.tasks[0].subtasks[1]).toMatchObject({ title: 'Tag release', done: false });
+    expect(parsed.notes).toHaveLength(1);
+    expect(parsed.notes[0].content).toBe('Remember chargers');
+    expect(parsed.notes[0].checklist).toHaveLength(2);
+    expect(parsed.notes[0].checklist[0]).toMatchObject({ text: 'Passport', done: true });
+    expect(parsed.notes[0].checklist[1]).toMatchObject({ text: 'Laptop', done: false });
   });
 });

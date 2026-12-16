@@ -285,7 +285,7 @@ export function useNoteListTagActions({
       }
 
       pushToast(
-        `Imported ${built.newTasks.length} tasks, ${built.newNotes.length} notes, and ${built.newLists.length} new lists from TickTick!`
+        `Imported ${built.newTasks.length} tasks, ${built.newNotes.length} notes, and ${built.newLists.length} new lists from ${preview.detectedSource || 'CSV'}!`
       );
 
       return built.stats;

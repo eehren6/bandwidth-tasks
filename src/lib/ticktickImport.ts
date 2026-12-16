@@ -172,15 +172,26 @@ function parseTickTickDate(
   // If the string has an explicit timezone offset (e.g. "+0000", "+05:30", "Z"), parse as an instant
   // and format in the row's IANA Timezone column (falling back to local timezone if omitted/invalid).
   const offsetMatch = trimmed.match(
-    /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::(\d{2}))?(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})$/i
+    /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}:\d{2})(?::(\d{2}))?(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})$/i
   );
   if (offsetMatch) {
-    const normalizedOffset = offsetMatch[4].toUpperCase() === 'Z'
+    const oy = Number(offsetMatch[1]);
+    const om = Number(offsetMatch[2]);
+    const od = Number(offsetMatch[3]);
+    const dateProbe = new Date(Date.UTC(oy, om - 1, od));
+    if (
+      dateProbe.getUTCFullYear() !== oy ||
+      dateProbe.getUTCMonth() !== om - 1 ||
+      dateProbe.getUTCDate() !== od
+    ) {
+      return { date: null, time: null };
+    }
+    const normalizedOffset = offsetMatch[6].toUpperCase() === 'Z'
       ? 'Z'
-      : offsetMatch[4].includes(':')
-        ? offsetMatch[4]
-        : `${offsetMatch[4].slice(0, 3)}:${offsetMatch[4].slice(3)}`;
-    const iso = `${offsetMatch[1]}T${offsetMatch[2]}:${offsetMatch[3] || '00'}${normalizedOffset}`;
+      : offsetMatch[6].includes(':')
+        ? offsetMatch[6]
+        : `${offsetMatch[6].slice(0, 3)}:${offsetMatch[6].slice(3)}`;
+    const iso = `${offsetMatch[1]}-${offsetMatch[2]}-${offsetMatch[3]}T${offsetMatch[4]}:${offsetMatch[5] || '00'}${normalizedOffset}`;
     const instant = new Date(iso);
     if (!Number.isNaN(instant.getTime())) {
       const tz = timezone?.trim() || undefined;
@@ -320,7 +331,7 @@ function isRowCompleted(statusRaw: string, completedAtRaw: string): boolean {
 
 const TITLE_HEADERS = ['title', 'task', 'task name', 'name', 'subject', 'card name', 'summary', 'item', 'todo'];
 const LIST_HEADERS = ['list name', 'list', 'project', 'projects', 'folder', 'folder name', 'board', 'section', 'section/column', 'category', 'group', 'bucket'];
-const NOTES_HEADERS = ['notes', 'description', 'details', 'body', 'card description', 'memo', 'comment', 'content'];
+const NOTES_HEADERS = ['notes / description', 'notes', 'description', 'details', 'body', 'card description', 'memo', 'comment', 'content'];
 const STATUS_HEADERS = ['status', 'completed', 'done', 'is completed', 'state', 'checked'];
 const DATE_HEADERS = ['due date', 'scheduled date', 'due', 'date', 'start date', 'due at', 'deadline', 'target date'];
 const TIME_HEADERS = ['scheduled time', 'due time', 'start time', 'time'];
@@ -330,11 +341,33 @@ const COMPLEXITY_HEADERS = ['complexity', 'energy', 'effort'];
 const DURATION_HEADERS = ['duration (min)', 'duration', 'duration_minutes', 'estimate', 'estimated minutes', 'time estimate'];
 const REPEAT_HEADERS = ['repeat', 'recurrence', 'rrule', 'recurring'];
 const KIND_HEADERS = ['kind', 'type', 'item type'];
-const SUBTASKS_HEADERS = ['subtasks', 'checklist', 'steps'];
+const SUBTASKS_HEADERS = ['subtasks / checklist', 'subtasks', 'checklist', 'steps'];
 const ID_HEADERS = ['taskid', 'task id', 'id', 'uid'];
 const PARENT_ID_HEADERS = ['parentid', 'parent id', 'parent'];
 const COMPLETED_AT_HEADERS = ['completed time', 'completed at', 'completed date', 'date completed'];
 const CREATED_AT_HEADERS = ['created time', 'created at', 'created date', 'date created'];
+
+function fnv1aHex(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+function parseDelimitedSubtasks(raw: string): Array<{ text: string; done: boolean }> {
+  if (!raw.trim()) return [];
+  return raw
+    .split(/\s*\|\s*|\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((part) => ({
+      done: /^\[[xX]\]/.test(part),
+      text: part.replace(/^\[[xX ]\]\s*/, '').trim(),
+    }))
+    .filter((item) => Boolean(item.text));
+}
 
 function detectCsvSource(headers: string[]): string {
   const set = new Set(headers);
@@ -445,6 +478,14 @@ export function parseTasksCsv(
   let skippedCompletedCount = 0;
   let activeTodoistSection = '';
   let lastParentTaskForIndent: ParsedTickTickTask | null = null;
+  const contentHashCounts = new Map<string, number>();
+
+  const nextDeterministicId = (keyParts: string[]): string => {
+    const base = fnv1aHex(keyParts.join('|'));
+    const count = (contentHashCounts.get(base) || 0) + 1;
+    contentHashCounts.set(base, count);
+    return `csv-${base}-${count}`;
+  };
 
   for (let i = headerIndex + 1; i < rows.length; i++) {
     const row = rows[i];
@@ -490,18 +531,25 @@ export function parseTasksCsv(
     const content = colAny(row, notesCandidates);
     const isChecklist =
       colAny(row, ['is check list']).toUpperCase() === 'Y' || kind === 'CHECKLIST';
-    const tickTickId = colAny(row, ID_HEADERS) || `csv-row-${i}`;
+    const explicitId = colAny(row, ID_HEADERS);
     const parentId = colAny(row, PARENT_ID_HEADERS);
+    const createdAtRaw = colAny(row, CREATED_AT_HEADERS) || null;
+    const rawSubtasksCol = colAny(row, SUBTASKS_HEADERS);
 
     if (kind === 'NOTE') {
       const parsedList = isChecklist
         ? parseChecklistContent(content)
         : { plainNotes: content, items: [] };
+      const checklistItems =
+        parsedList.items.length > 0 ? parsedList.items : parseDelimitedSubtasks(rawSubtasksCol);
+      const noteId =
+        explicitId ||
+        nextDeterministicId([detectedSource, 'NOTE', title, createdAtRaw || '']);
       notes.push({
-        tickTickId,
+        tickTickId: noteId,
         title,
         content: parsedList.plainNotes,
-        checklist: parsedList.items.map((it, idx) => ({
+        checklist: checklistItems.map((it, idx) => ({
           id: `csv-nc-${i}-${idx}`,
           text: it.text,
           done: it.done,
@@ -537,16 +585,10 @@ export function parseTasksCsv(
       done: it.done,
     }));
 
-    // Also parse explicit Subtasks column (e.g., Bandwidth CSV export "Subtasks" separated by " | " or ";")
-    const rawSubtasksCol = colAny(row, SUBTASKS_HEADERS);
+    // Also parse explicit Subtasks / Checklist column (e.g., Bandwidth CSV export separated by " | ")
     if (rawSubtasksCol && subtasks.length === 0) {
-      const subParts = rawSubtasksCol.split(/\s*\|\s*|\r?\n/).map((s) => s.trim()).filter(Boolean);
-      subParts.forEach((part, idx) => {
-        const done = /^\[[xX]\]/.test(part);
-        const cleanTitle = part.replace(/^\[[xX ]\]\s*/, '').trim();
-        if (cleanTitle) {
-          subtasks.push({ id: `csv-subcol-${i}-${idx}`, title: cleanTitle, done });
-        }
+      parseDelimitedSubtasks(rawSubtasksCol).forEach((item, idx) => {
+        subtasks.push({ id: `csv-subcol-${i}-${idx}`, title: item.text, done: item.done });
       });
     }
 
@@ -558,6 +600,17 @@ export function parseTasksCsv(
     const complexity =
       explicitComplexity ?? (options.mapPriorityToComplexity ? priorityComplexity : null);
     const durationMinutes = parseDurationMinutes(colAny(row, DURATION_HEADERS));
+
+    const tickTickId =
+      explicitId ||
+      nextDeterministicId([
+        detectedSource,
+        'TASK',
+        listName,
+        title,
+        dueParsed.date || '',
+        createdAtRaw || '',
+      ]);
 
     const taskRecord: ParsedTickTickTask = {
       tickTickId,
@@ -575,7 +628,7 @@ export function parseTasksCsv(
       priority,
       recurrence: parseTickTickRecurrence(colAny(row, REPEAT_HEADERS)),
       completedAt: isCompleted ? completedAtRaw || new Date().toISOString() : null,
-      createdAt: colAny(row, CREATED_AT_HEADERS) || null,
+      createdAt: createdAtRaw,
     };
 
     // Support Todoist INDENT > 1 as subtask of previous top-level task
