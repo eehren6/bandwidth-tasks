@@ -1,11 +1,8 @@
 # Bandwidth — Project Plan & Task Tracker
 
 ## Up Next (Features & Adjustments — Synced from Live `"Bandwidth project"` List)
-- [ ] **Daily Email Not Working** `[Bug]`: Configure Gmail SMTP (single app-level sender via Firebase Secrets) or Resend for `dispatchMorningBriefings` Cloud Function so daily morning briefing emails deliver reliably.
-- [ ] **Separate Default Settings for Individual Task Lists**: Per-list defaults for Difficulty/Complexity, Scheduled Date, Assignee, and Tags applied when creating new tasks in that list.
-- [ ] **Groups / Lists for Notes** `[Feature]`: Dedicated Note Lists/Folders (name, color, icon, favorites, private/shared) displayed separately inside the Notes UI.
-- [ ] **General Note Attachments (up to 10 MB)** `[Feature]`: Upload any file type (PDFs, docs, etc.) via Firebase Storage with click-to-open on web & Android (optional Google Drive `drive.file` backend as follow-up).
-- [ ] **New Task Section Icons** `[Improvement]`: Wire in chosen section icon style after reviewing mock-up.
+- [ ] **Optional Google Drive Note Attachments** *(Follow-up)*: Optional Settings toggle to store note attachments in the user's Google Drive (`drive.file` scope) as an alternative to Firebase Storage.
+- [ ] **Jump to Task Difficulty Settings** *(On hold)*: Potential quick link from `TaskEditorDialog` to Difficulty settings after evaluating the new section order.
 - [ ] **Quick Task Options** `[Question]` `[Feature]` *(Paused — revisiting later)*: Potential second Quick Task button on persistent notification + Settings option for `+` FAB default behavior.
 - [ ] **Get Full Authorization for the App** `[Feature]`: (Manual / Google Cloud Console) Complete Google OAuth verification for `calendar.readonly` and `calendar.events` using `https://bandwidth-tasks-app.web.app/privacy.html` and a short demo video so any Google user can connect Calendar sync without Test User limits.
 
@@ -56,6 +53,14 @@
   - `[Bug]` Renamed `"Manual Order"` → `"Manual Sort"`, made it directly toggleable on Today's header, and added pointer drag activation thresholds (8px vertical on mouse; 150ms hold + 12px vertical with horizontal-swipe cancellation on touch) to stop accidental drags.
   - `[Bug]` Fixed declined tasks remaining in the Declined Assignment queue when edited/reassigned via `TaskEditorDialog` (explicitly clearing `assignmentStatus`/`declinedByUid`/`declineReason` when keeping/multi-assigning from a declined task, plus clarifying guidance under Assigned To).
   - `[Adjustment]` Reordered `TaskEditorDialog` so **Bandwidth Estimate (Time & Complexity)** appears above **Schedule & Reminders**, and grouped **Scheduled Push Reminders** directly inside the **Schedule & Reminders** card (auto-syncing the default reminder date when picking a scheduled date).
+- [x] **Style A Section Icons & Per-List Default Task Settings (`feat/editor-icons-and-list-defaults`):**
+  - `[Improvement]` Added color-coded Style A (Soft Tinted Badges) section icons across all 6 main sections of `TaskEditorDialog`.
+  - `[Feature]` Added per-list **Default New Task Settings** (Default Difficulty/Complexity, Default Scheduled Date, Default Assignee, and Default Tags) configurable in both `CreateListDialog` and `ListView` customizer and automatically applied in `TaskEditorDialog` and `QuickAddBar`.
+- [x] **Dedicated Note Lists & 10 MB General Note Attachments (`feat/note-lists-and-file-attachments`):**
+  - `[Feature]` Added dedicated **Note Lists / Folders** (`noteLists` collection with Firestore security rules + tests, split `onSnapshot` subscriptions, `NoteListDialog`, folder strip inside `NotesView`, and Note List selector in `NoteEditorDialog`) kept cleanly separate from Task Lists.
+  - `[Feature]` Expanded Note attachments to support general files up to **10 MB** (PDFs, spreadsheets, docs, archives, etc.) via Firebase Storage with hardened `storage.rules` (blocking HTML/SVG/XML/JS/executables), click-to-open on Web & Android, and reference-counted deferred Storage cleanup.
+- [x] **Gmail SMTP Morning Briefing Emails (`fix/morning-briefing-gmail-smtp`):**
+  - `[Bug]` Upgraded `dispatchMorningBriefings` Cloud Function to send HTML + plain-text daily morning briefing emails via **Gmail SMTP** (`nodemailer` + `SMTP_USER` / `SMTP_PASS` Firebase Secrets, with optional Resend fallback), filtered out `archived`/`isSomeday` tasks, and only marks `lastSentDate` when delivery succeeds.
 
 ## Notes / Parking Lot
 - **Dedicated Project Folder (`Bandwidth App`):** When moving the project into `Projects\Bandwidth App`, keep `AGENTS.md`, `CONTEXT.md`, `PLAN.md`, and `.env.local` in the `Bandwidth App` root (and note that the path contains a space when quoting in PowerShell).

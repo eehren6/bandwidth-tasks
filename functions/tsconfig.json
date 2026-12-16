@@ -4,6 +4,8 @@
     "noImplicitReturns": true,
     "noUnusedLocals": true,
     "outDir": "lib",
+    "skipLibCheck": true,
+    "esModuleInterop": true,
     "sourceMap": true,
     "strict": true,
     "target": "es2022"
