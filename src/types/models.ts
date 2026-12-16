@@ -157,7 +157,26 @@ export interface NoteAttachment {
   /** Optional Firebase Storage path for cleanup on delete */
   storagePath?: string;
   mimeType: string;
+  /** Optional file size in bytes (for non-image or general file attachments) */
+  sizeBytes?: number;
+  /** Distinguishes inline image previews from general file attachments (PDFs, docs, etc.) */
+  kind?: 'image' | 'file';
   addedAt: string;
+}
+
+export interface NoteList {
+  id: string;
+  householdId: string;
+  name: string;
+  description?: string;
+  icon: string;
+  color: string;
+  isPrivate: boolean;
+  isFavorite?: boolean;
+  ownerId: string;
+  order: number;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export type NoteFieldType = 'phone' | 'text' | 'secret' | 'url' | 'email' | 'address';
@@ -175,6 +194,8 @@ export interface Note {
   id: string;
   householdId: string;
   ownerId: string;
+  /** Optional NoteList ID organizing this note inside the Notes view */
+  noteListId?: string | null;
   /** Optional workspace member UIDs this note is assigned/shared with */
   assignedUserIds?: string[];
   isPrivate: boolean;

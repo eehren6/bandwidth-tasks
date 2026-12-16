@@ -87,6 +87,7 @@ test('unauthenticated requests are denied across collections', async () => {
   await assertFails(getDoc(doc(anonDb, 'households', 'hh-1')));
   await assertFails(getDoc(doc(anonDb, 'invites', 'ALPHA1')));
   await assertFails(getDoc(doc(anonDb, 'users', 'alice')));
+  await assertFails(getDoc(doc(anonDb, 'noteLists', 'nl-1')));
   await assertFails(getDoc(doc(anonDb, 'calendarSecrets', 'alice')));
 });
 
@@ -649,5 +650,233 @@ test('tasks queries require workspace membership and departed members lose all a
         where('ownerId', '==', 'bob')
       )
     )
+  );
+});
+
+test('noteLists enforce workspace membership, private isolation, privacy-escalation guard, immutability, and schema validation', async () => {
+  await seedWorkspace();
+  const aliceDb = testEnv.authenticatedContext('alice').firestore();
+  const bobDb = testEnv.authenticatedContext('bob').firestore();
+  const eveDb = testEnv.authenticatedContext('eve').firestore();
+
+  const baseNoteList = {
+    id: 'nl-shared',
+    householdId: 'hh-1',
+    ownerId: 'alice',
+    name: 'Recipes',
+    description: 'Family favorites',
+    icon: 'utensils',
+    color: '#2563eb',
+    isPrivate: false,
+    isFavorite: false,
+    order: 0,
+    createdAt: '2026-05-12T10:00:00.000Z',
+    updatedAt: '2026-05-12T10:00:00.000Z',
+  };
+
+  // Owner creates shared and private note lists
+  await assertSucceeds(setDoc(doc(aliceDb, 'noteLists', 'nl-shared'), baseNoteList));
+  await assertSucceeds(
+    setDoc(doc(aliceDb, 'noteLists', 'nl-priv'), {
+      ...baseNoteList,
+      id: 'nl-priv',
+      name: 'Alice Journal',
+      isPrivate: true,
+      order: 1,
+    })
+  );
+
+  // Negative create cases: outsider, ownerId spoofing, id mismatch, extraneous field, oversized name
+  await assertFails(
+    setDoc(doc(eveDb, 'noteLists', 'nl-eve'), {
+      ...baseNoteList,
+      id: 'nl-eve',
+      ownerId: 'eve',
+    })
+  );
+  await assertFails(
+    setDoc(doc(aliceDb, 'noteLists', 'nl-spoof-owner'), {
+      ...baseNoteList,
+      id: 'nl-spoof-owner',
+      ownerId: 'bob',
+    })
+  );
+  await assertFails(
+    setDoc(doc(aliceDb, 'noteLists', 'nl-id-mismatch'), {
+      ...baseNoteList,
+      id: 'different-id',
+    })
+  );
+  await assertFails(
+    setDoc(doc(aliceDb, 'noteLists', 'nl-extra'), {
+      ...baseNoteList,
+      id: 'nl-extra',
+      extraField: 'not-allowed',
+    })
+  );
+  await assertFails(
+    setDoc(doc(aliceDb, 'noteLists', 'nl-huge-name'), {
+      ...baseNoteList,
+      id: 'nl-huge-name',
+      name: 'x'.repeat(121),
+    })
+  );
+
+  // Statically provable listener queries (matching lists)
+  await assertSucceeds(
+    getDocs(
+      query(
+        collection(aliceDb, 'noteLists'),
+        where('householdId', '==', 'hh-1'),
+        where('isPrivate', '==', false)
+      )
+    )
+  );
+  await assertSucceeds(
+    getDocs(
+      query(
+        collection(bobDb, 'noteLists'),
+        where('householdId', '==', 'hh-1'),
+        where('isPrivate', '==', false)
+      )
+    )
+  );
+  await assertFails(
+    getDocs(
+      query(
+        collection(eveDb, 'noteLists'),
+        where('householdId', '==', 'hh-1'),
+        where('isPrivate', '==', false)
+      )
+    )
+  );
+  await assertSucceeds(
+    getDocs(query(collection(aliceDb, 'noteLists'), where('ownerId', '==', 'alice')))
+  );
+  await assertFails(
+    getDocs(query(collection(bobDb, 'noteLists'), where('ownerId', '==', 'alice')))
+  );
+
+  // Private isolation: Bob cannot read, update, or delete Alice's private note list
+  await assertSucceeds(getDoc(doc(aliceDb, 'noteLists', 'nl-priv')));
+  await assertFails(getDoc(doc(bobDb, 'noteLists', 'nl-priv')));
+  await assertFails(updateDoc(doc(bobDb, 'noteLists', 'nl-priv'), { name: 'Sneak' }));
+  await assertFails(deleteDoc(doc(bobDb, 'noteLists', 'nl-priv')));
+
+  // Shared collaboration: Bob can read and update metadata, but cannot flip isPrivate -> true
+  await assertSucceeds(getDoc(doc(bobDb, 'noteLists', 'nl-shared')));
+  await assertSucceeds(
+    updateDoc(doc(bobDb, 'noteLists', 'nl-shared'), {
+      name: 'Shared Recipes',
+      isFavorite: true,
+      updatedAt: '2026-05-12T11:00:00.000Z',
+    })
+  );
+  await assertFails(
+    updateDoc(doc(bobDb, 'noteLists', 'nl-shared'), {
+      isPrivate: true,
+      updatedAt: '2026-05-12T11:05:00.000Z',
+    })
+  );
+
+  // Owner CAN toggle isPrivate on their own note list
+  await assertSucceeds(
+    updateDoc(doc(aliceDb, 'noteLists', 'nl-shared'), {
+      isPrivate: true,
+      updatedAt: '2026-05-12T11:10:00.000Z',
+    })
+  );
+  await assertSucceeds(
+    updateDoc(doc(aliceDb, 'noteLists', 'nl-shared'), {
+      isPrivate: false,
+      updatedAt: '2026-05-12T11:15:00.000Z',
+    })
+  );
+
+  // Immutability & schema validation on update
+  await assertFails(updateDoc(doc(aliceDb, 'noteLists', 'nl-shared'), { householdId: 'hh-other' }));
+  await assertFails(updateDoc(doc(aliceDb, 'noteLists', 'nl-shared'), { ownerId: 'bob' }));
+  await assertFails(updateDoc(doc(aliceDb, 'noteLists', 'nl-shared'), { id: 'nl-other' }));
+  await assertFails(
+    updateDoc(doc(aliceDb, 'noteLists', 'nl-shared'), { createdAt: '2020-01-01T00:00:00.000Z' })
+  );
+  await assertFails(
+    updateDoc(doc(aliceDb, 'noteLists', 'nl-shared'), { description: 'd'.repeat(1001) })
+  );
+  await assertFails(
+    updateDoc(doc(aliceDb, 'noteLists', 'nl-shared'), { order: 'not-a-number' })
+  );
+
+  // Delete rules: Bob can delete shared, owner can delete private
+  await assertSucceeds(deleteDoc(doc(bobDb, 'noteLists', 'nl-shared')));
+  await assertSucceeds(deleteDoc(doc(aliceDb, 'noteLists', 'nl-priv')));
+
+  // Departed member loses update/delete access on noteLists
+  await assertSucceeds(
+    setDoc(doc(bobDb, 'noteLists', 'nl-bob-owned'), {
+      ...baseNoteList,
+      id: 'nl-bob-owned',
+      ownerId: 'bob',
+      isPrivate: true,
+    })
+  );
+  await assertSucceeds(
+    updateDoc(doc(bobDb, 'households', 'hh-1'), {
+      memberUids: ['alice'],
+      memberEmails: ['alice@example.com'],
+    })
+  );
+  await assertFails(updateDoc(doc(bobDb, 'noteLists', 'nl-bob-owned'), { name: 'Stale edit' }));
+  await assertFails(deleteDoc(doc(bobDb, 'noteLists', 'nl-bob-owned')));
+});
+
+test('notes allow optional noteListId (string, null, deleted) and attachment sizeBytes/kind fields', async () => {
+  await seedWorkspace();
+  const aliceDb = testEnv.authenticatedContext('alice').firestore();
+  const bobDb = testEnv.authenticatedContext('bob').firestore();
+
+  await assertSucceeds(
+    setDoc(doc(aliceDb, 'notes', 'n-with-folder'), {
+      id: 'n-with-folder',
+      householdId: 'hh-1',
+      ownerId: 'alice',
+      isPrivate: false,
+      noteListId: 'nl-shared',
+      title: 'Pasta Recipe',
+      attachments: [
+        {
+          id: 'att-1',
+          name: 'recipe.pdf',
+          dataUrl: 'https://example.com/recipe.pdf',
+          mimeType: 'application/pdf',
+          sizeBytes: 42000,
+          kind: 'file',
+          addedAt: '2026-05-12T10:00:00.000Z',
+        },
+      ],
+    })
+  );
+
+  await assertSucceeds(
+    updateDoc(doc(bobDb, 'notes', 'n-with-folder'), {
+      noteListId: null,
+      attachments: [
+        {
+          id: 'att-2',
+          name: 'photo.jpg',
+          dataUrl: 'https://example.com/photo.jpg',
+          mimeType: 'image/jpeg',
+          sizeBytes: 18500,
+          kind: 'image',
+          addedAt: '2026-05-12T10:05:00.000Z',
+        },
+      ],
+    })
+  );
+
+  await assertSucceeds(
+    updateDoc(doc(aliceDb, 'notes', 'n-with-folder'), {
+      noteListId: deleteField(),
+    })
   );
 });

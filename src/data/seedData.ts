@@ -4,6 +4,7 @@ import {
   DailyCapacityOverride,
   Household,
   Note,
+  NoteList,
   Tag,
   Task,
   TaskList,
@@ -17,6 +18,7 @@ export interface HouseholdStateSnapshot {
   household: Household;
   users: Record<string, UserProfile>;
   lists: TaskList[];
+  noteLists: NoteList[];
   tags: Tag[];
   tasks: Task[];
   notes: Note[];
@@ -472,11 +474,42 @@ export function createSeedData(): HouseholdStateSnapshot {
     },
   ];
 
+  const noteLists: NoteList[] = [
+    {
+      id: 'nlist-home-ref',
+      householdId,
+      name: 'Home Reference',
+      description: 'Contacts, codes, and household details',
+      icon: 'home',
+      color: '#1a73e8',
+      isPrivate: false,
+      isFavorite: true,
+      ownerId: uid1,
+      order: 0,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+    {
+      id: 'nlist-shopping',
+      householdId,
+      name: 'Shopping & Lists',
+      description: 'Running store lists and ideas',
+      icon: 'shopping_cart',
+      color: '#137333',
+      isPrivate: false,
+      ownerId: uid1,
+      order: 1,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+  ];
+
   const notes: Note[] = [
     {
       id: 'note-1',
       householdId,
       ownerId: uid1,
+      noteListId: 'nlist-home-ref',
       isPrivate: false,
       pinned: true,
       title: 'Home Services & Emergency Contacts',
@@ -498,6 +531,7 @@ export function createSeedData(): HouseholdStateSnapshot {
       id: 'note-2',
       householdId,
       ownerId: uid1,
+      noteListId: 'nlist-shopping',
       isPrivate: false,
       pinned: false,
       title: 'Weekend Costco Run Ideas',
@@ -584,6 +618,7 @@ export function createSeedData(): HouseholdStateSnapshot {
     household,
     users,
     lists,
+    noteLists,
     tags,
     tasks,
     notes,

@@ -146,6 +146,7 @@ export function loadDemoSnapshot(): HouseholdStateSnapshot {
       if (parsed && parsed.household && parsed.users && Array.isArray(parsed.tasks)) {
         return {
           ...parsed,
+          noteLists: Array.isArray(parsed.noteLists) ? parsed.noteLists : [],
           notes: Array.isArray(parsed.notes) ? parsed.notes : [],
         };
       }
@@ -168,6 +169,7 @@ export function createEmptyLiveSnapshot(): HouseholdStateSnapshot {
     },
     users: {},
     lists: [],
+    noteLists: [],
     tags: [],
     tasks: [],
     notes: [],

@@ -1,10 +1,119 @@
-import { ref, uploadString, getDownloadURL, deleteObject } from 'firebase/storage';
+import { ref, uploadBytes, uploadString, getDownloadURL, deleteObject } from 'firebase/storage';
+import { NoteAttachment } from '../types/models';
 import { getFirebaseStorage, isFirebaseConfigured, getFirebaseAuth } from './firebase';
 import { compressImageFile } from './phoneUtils';
+
+export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024; // 10 MB
+const MAX_DEMO_INLINE_FILE_BYTES = 512 * 1024; // 512 KB for local preview mode
+
+const BLOCKED_MIME_PATTERNS = [
+  /^text\/html/i,
+  /^application\/xhtml\+xml/i,
+  /^image\/svg\+xml/i,
+  /^(text|application)\/(x-)?javascript/i,
+  /^application\/x-msdownload/i,
+  /^application\/x-(sh|csh|executable|dosexec)/i,
+  /^application\/vnd\.microsoft\.portable-executable/i,
+];
+
+const BLOCKED_EXTENSIONS = new Set([
+  '.html',
+  '.htm',
+  '.xhtml',
+  '.svg',
+  '.js',
+  '.mjs',
+  '.cjs',
+  '.exe',
+  '.bat',
+  '.cmd',
+  '.sh',
+  '.msi',
+  '.ps1',
+  '.vbs',
+  '.com',
+  '.scr',
+]);
 
 export interface UploadedNoteImage {
   dataUrl: string;
   storagePath?: string;
+}
+
+export interface UploadedNoteAttachment {
+  dataUrl: string;
+  storagePath?: string;
+  mimeType: string;
+  sizeBytes: number;
+  kind: 'image' | 'file';
+}
+
+export function validateAttachmentFile(file: {
+  name: string;
+  size: number;
+  type: string;
+}): { ok: true } | { ok: false; error: string } {
+  if (file.size <= 0) {
+    return { ok: false, error: 'Selected file is empty.' };
+  }
+  if (file.size > MAX_ATTACHMENT_BYTES) {
+    return { ok: false, error: 'File exceeds the 10 MB attachment limit.' };
+  }
+  const mime = (file.type || '').trim();
+  if (mime && BLOCKED_MIME_PATTERNS.some((rx) => rx.test(mime))) {
+    return { ok: false, error: 'Executable and HTML/SVG files cannot be attached for security.' };
+  }
+  const dotIdx = file.name.lastIndexOf('.');
+  if (dotIdx >= 0) {
+    const ext = file.name.slice(dotIdx).toLowerCase();
+    if (BLOCKED_EXTENSIONS.has(ext)) {
+      return { ok: false, error: `Files ending in ${ext} cannot be attached for security.` };
+    }
+  }
+  return { ok: true };
+}
+
+export function isImageAttachment(att: Pick<NoteAttachment, 'kind' | 'mimeType'>): boolean {
+  if (att.kind === 'file') return false;
+  if (att.kind === 'image') return true;
+  return Boolean(att.mimeType && att.mimeType.startsWith('image/'));
+}
+
+export function formatFileSize(bytes?: number): string {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function getFileIconName(mimeType?: string, fileName?: string): string {
+  const mime = (mimeType || '').toLowerCase();
+  const name = (fileName || '').toLowerCase();
+  if (mime === 'application/pdf' || name.endsWith('.pdf')) return 'picture_as_pdf';
+  if (
+    mime.includes('spreadsheet') ||
+    mime.includes('excel') ||
+    mime === 'text/csv' ||
+    /\.(xlsx?|csv|ods)$/.test(name)
+  ) {
+    return 'table_chart';
+  }
+  if (
+    mime.includes('wordprocessing') ||
+    mime.includes('msword') ||
+    mime === 'text/plain' ||
+    mime === 'text/markdown' ||
+    /\.(docx?|txt|md|rtf|odt)$/.test(name)
+  ) {
+    return 'description';
+  }
+  if (mime.includes('zip') || mime.includes('compressed') || /\.(zip|rar|7z|tar|gz)$/.test(name)) {
+    return 'folder_zip';
+  }
+  if (mime.startsWith('audio/')) return 'audio_file';
+  if (mime.startsWith('video/')) return 'video_file';
+  if (mime.startsWith('image/')) return 'image';
+  return 'attach_file';
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
@@ -19,6 +128,15 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
         window.clearTimeout(timer);
         reject(err);
       });
+  });
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Failed to read file'));
+    reader.readAsDataURL(file);
   });
 }
 
@@ -53,6 +171,72 @@ export async function uploadNoteImage(
   return { dataUrl: inlineDataUrl };
 }
 
+/**
+ * Uploads any safe file attachment (up to 10 MB) to Firebase Storage.
+ * Raster images are compressed via `uploadNoteImage`; PDFs/documents/etc. are
+ * uploaded raw via `uploadBytes` so they open cleanly in the browser or native viewer.
+ */
+export async function uploadNoteFile(
+  file: File,
+  householdId: string,
+  uid: string
+): Promise<UploadedNoteAttachment> {
+  const validation = validateAttachmentFile(file);
+  if (!validation.ok) {
+    throw new Error(validation.error);
+  }
+
+  // Compress raster images through the existing image pipeline
+  if (file.type && /^image\/(jpeg|png|webp|gif)$/i.test(file.type)) {
+    const uploaded = await uploadNoteImage(file, householdId, uid);
+    return {
+      dataUrl: uploaded.dataUrl,
+      storagePath: uploaded.storagePath,
+      mimeType: 'image/jpeg',
+      sizeBytes: file.size,
+      kind: 'image',
+    };
+  }
+
+  const storage = getFirebaseStorage();
+  const auth = getFirebaseAuth();
+  const contentType = file.type || 'application/octet-stream';
+
+  if (isFirebaseConfigured && storage && auth?.currentUser) {
+    const safeName = (file.name || 'attachment').replace(/[^a-zA-Z0-9._-]/g, '_');
+    const storagePath = `workspaces/${householdId}/notes/${uid}/${Date.now()}-${safeName}`;
+    const storageRef = ref(storage, storagePath);
+    try {
+      await withTimeout(uploadBytes(storageRef, file, { contentType }), 15000);
+      const downloadUrl = await withTimeout(getDownloadURL(storageRef), 5000);
+      return {
+        dataUrl: downloadUrl,
+        storagePath,
+        mimeType: contentType,
+        sizeBytes: file.size,
+        kind: 'file',
+      };
+    } catch {
+      throw new Error(
+        'Could not upload file to cloud storage. Check your connection or ensure Firebase Storage is enabled.'
+      );
+    }
+  }
+
+  // Preview / demo mode fallback for small files
+  if (file.size <= MAX_DEMO_INLINE_FILE_BYTES) {
+    const dataUrl = await readFileAsDataUrl(file);
+    return {
+      dataUrl,
+      mimeType: contentType,
+      sizeBytes: file.size,
+      kind: 'file',
+    };
+  }
+
+  throw new Error('Sign in with Google to attach files larger than 512 KB.');
+}
+
 export async function deleteNoteImageFromStorage(storagePath?: string): Promise<void> {
   if (!storagePath || !isFirebaseConfigured) return;
   const storage = getFirebaseStorage();
@@ -63,3 +247,5 @@ export async function deleteNoteImageFromStorage(storagePath?: string): Promise<
     // Ignore if already deleted or offline
   }
 }
+
+export const deleteAttachmentFromStorage = deleteNoteImageFromStorage;

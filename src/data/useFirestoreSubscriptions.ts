@@ -6,6 +6,7 @@ import {
   DailyCapacityOverride,
   Household,
   Note,
+  NoteList,
   Tag,
   Task,
   TaskList,
@@ -16,6 +17,7 @@ import { getFirebaseAuth, getFirebaseDb, isFirebaseConfigured } from '../lib/fir
 import { captureAppError } from '../lib/monitoring';
 import {
   normalizeNote,
+  normalizeNoteList,
   normalizeTask,
   normalizeTaskList,
   normalizeUserProfile,
@@ -296,6 +298,44 @@ export function useFirestoreSubscriptions({
             emitLists();
           },
           onListenerError('ownedLists')
+        )
+      );
+
+      const sharedNoteLists = new Map<string, NoteList>();
+      const ownedNoteLists = new Map<string, NoteList>();
+      const emitNoteLists = () => {
+        const merged = new Map<string, NoteList>([...sharedNoteLists, ...ownedNoteLists]);
+        const sorted = Array.from(merged.values()).sort((a, b) => a.order - b.order);
+        setSnapshot((prev) => ({ ...prev, noteLists: sorted }));
+      };
+      householdCleanups.push(
+        onSnapshot(
+          query(
+            collection(db, 'noteLists'),
+            where('householdId', '==', hhId),
+            where('isPrivate', '==', false)
+          ),
+          (qs) => {
+            sharedNoteLists.clear();
+            qs.docs.forEach((d) =>
+              sharedNoteLists.set(d.id, normalizeNoteList(d.data() as Partial<NoteList>, d.id))
+            );
+            emitNoteLists();
+          },
+          onListenerError('sharedNoteLists')
+        )
+      );
+      householdCleanups.push(
+        onSnapshot(
+          query(collection(db, 'noteLists'), where('ownerId', '==', firebaseUser.uid)),
+          (qs) => {
+            ownedNoteLists.clear();
+            qs.docs.forEach((d) =>
+              ownedNoteLists.set(d.id, normalizeNoteList(d.data() as Partial<NoteList>, d.id))
+            );
+            emitNoteLists();
+          },
+          onListenerError('ownedNoteLists')
         )
       );
 

@@ -1,4 +1,4 @@
-import { Note, Task, TaskList, UserProfile } from '../types/models';
+import { Note, NoteList, Task, TaskList, UserProfile } from '../types/models';
 import { DEFAULT_BANDWIDTH_SETTINGS } from './bandwidth';
 import { normalizeTaskListDefaults } from './listDefaults';
 import { DEFAULT_THEME_SETTINGS } from './theme';
@@ -79,11 +79,34 @@ export function normalizeTaskList(
   };
 }
 
+export function normalizeNoteList(
+  raw: Partial<NoteList> & { id?: string },
+  fallbackId = ''
+): NoteList {
+  return {
+    id: raw.id || fallbackId,
+    householdId: raw.householdId || '',
+    name: typeof raw.name === 'string' && raw.name.trim() ? raw.name : 'Untitled Note List',
+    ...(typeof raw.description === 'string' && raw.description.trim()
+      ? { description: raw.description }
+      : {}),
+    icon: typeof raw.icon === 'string' && raw.icon ? raw.icon : 'folder',
+    color: typeof raw.color === 'string' && raw.color ? raw.color : '#1a73e8',
+    isPrivate: Boolean(raw.isPrivate),
+    ...(raw.isFavorite ? { isFavorite: true } : {}),
+    ownerId: raw.ownerId || '',
+    order: typeof raw.order === 'number' ? raw.order : 0,
+    createdAt: raw.createdAt || new Date(0).toISOString(),
+    updatedAt: raw.updatedAt || new Date(0).toISOString(),
+  };
+}
+
 export function normalizeNote(raw: Partial<Note> & { id?: string }, fallbackId = ''): Note {
   return {
     id: raw.id || fallbackId,
     householdId: raw.householdId || '',
     ownerId: raw.ownerId || '',
+    noteListId: typeof raw.noteListId === 'string' && raw.noteListId.trim() ? raw.noteListId : null,
     assignedUserIds: Array.isArray(raw.assignedUserIds) ? raw.assignedUserIds : [],
     isPrivate: Boolean(raw.isPrivate),
     pinned: Boolean(raw.pinned),

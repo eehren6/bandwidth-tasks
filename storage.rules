@@ -7,13 +7,19 @@ service firebase.storage {
         request.auth.uid in firestore.get(/databases/(default)/documents/households/$(householdId)).data.memberUids;
     }
 
+    function isSafeAttachmentContentType(ct) {
+      return ct != null &&
+        !ct.matches('(?i).*(text/html|application/xhtml\\+xml|image/svg\\+xml|text/javascript|application/javascript|application/x-javascript|application/x-msdownload|application/x-sh|application/x-csh|application/x-executable|application/x-dosexec|application/vnd\\.microsoft\\.portable-executable).*');
+    }
+
     match /workspaces/{householdId}/notes/{ownerUid}/{fileName} {
-      // Only members of this workspace can read shared note/task images; only owner can upload/delete raster images
+      // Only members of this workspace can read shared note/task attachments;
+      // only the owner can upload (up to 10 MB, non-executable/non-HTML/non-SVG) or delete.
       allow read: if isWorkspaceMember(householdId);
       allow create, update: if isWorkspaceMember(householdId) &&
         request.auth.uid == ownerUid &&
         request.resource.size < 10 * 1024 * 1024 &&
-        request.resource.contentType.matches('image/(jpeg|png|webp|gif)');
+        isSafeAttachmentContentType(request.resource.contentType);
       allow delete: if request.auth != null && request.auth.uid == ownerUid;
     }
   }

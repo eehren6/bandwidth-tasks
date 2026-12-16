@@ -9,6 +9,7 @@ import {
   Household,
   MorningBriefingSettings,
   Note,
+  NoteList,
   RecurrenceEditScope,
   Tag,
   Task,
@@ -58,6 +59,7 @@ export interface AppStateContextValue {
   visibleOtherMembers: UserProfile[];
   allMembers: UserProfile[];
   visibleLists: TaskList[];
+  visibleNoteLists: NoteList[];
   visibleTasks: Task[];
   pendingAssignedTasks: Task[];
   declinedAssignedTasks: Task[];
@@ -111,6 +113,11 @@ export interface AppActionsContextValue {
   createList: (input: Omit<TaskList, 'id' | 'householdId' | 'ownerId' | 'order'>) => TaskList;
   updateList: (listId: string, patch: Partial<TaskList>) => void;
   deleteList: (listId: string) => void;
+  createNoteList: (
+    input: Omit<NoteList, 'id' | 'householdId' | 'ownerId' | 'order' | 'createdAt' | 'updatedAt'>
+  ) => NoteList;
+  updateNoteList: (noteListId: string, patch: Partial<NoteList>) => void;
+  deleteNoteList: (noteListId: string) => void;
   createTag: (name: string, color: string) => Tag;
   deleteTag: (tagId: string) => void;
 
@@ -262,6 +269,15 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       snapshot.lists.filter((l) => !l.isPrivate || l.ownerId === currentUser.uid)
     );
   }, [snapshot.lists, currentUser.uid]);
+
+  const visibleNoteLists = useMemo(() => {
+    return (snapshot.noteLists || [])
+      .filter((l) => !l.isPrivate || l.ownerId === currentUser.uid)
+      .sort((a, b) => {
+        if (Boolean(a.isFavorite) !== Boolean(b.isFavorite)) return a.isFavorite ? -1 : 1;
+        return a.order - b.order;
+      });
+  }, [snapshot.noteLists, currentUser.uid]);
 
   const visibleListIds = useMemo(() => new Set(visibleLists.map((l) => l.id)), [visibleLists]);
 
@@ -448,6 +464,7 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       visibleOtherMembers,
       allMembers,
       visibleLists,
+      visibleNoteLists,
       visibleTasks,
       pendingAssignedTasks,
       declinedAssignedTasks,
@@ -471,6 +488,7 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       visibleOtherMembers,
       allMembers,
       visibleLists,
+      visibleNoteLists,
       visibleTasks,
       pendingAssignedTasks,
       declinedAssignedTasks,
@@ -518,6 +536,9 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       createList: noteListTagActions.createList,
       updateList: noteListTagActions.updateList,
       deleteList: noteListTagActions.deleteList,
+      createNoteList: noteListTagActions.createNoteList,
+      updateNoteList: noteListTagActions.updateNoteList,
+      deleteNoteList: noteListTagActions.deleteNoteList,
       createTag: noteListTagActions.createTag,
       deleteTag: noteListTagActions.deleteTag,
       importTickTickBackup: noteListTagActions.importTickTickBackup,
@@ -574,6 +595,9 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       noteListTagActions.createList,
       noteListTagActions.updateList,
       noteListTagActions.deleteList,
+      noteListTagActions.createNoteList,
+      noteListTagActions.updateNoteList,
+      noteListTagActions.deleteNoteList,
       noteListTagActions.createTag,
       noteListTagActions.deleteTag,
       noteListTagActions.importTickTickBackup,
