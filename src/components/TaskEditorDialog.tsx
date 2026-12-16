@@ -18,6 +18,7 @@ import { getTaskPriority, PRIORITY_META, PRIORITY_ORDER } from '../lib/taskSorti
 import { getMetricTerminology } from '../config/terminology';
 import { formatRecurrenceSummary } from '../lib/recurrence';
 import { formatCreatedDateTime, formatDateTimeShort, getTodayString, getTomorrowString } from '../lib/dateUtils';
+import { resolveListDefaults } from '../lib/listDefaults';
 import { openExternalUrl, shareTextOut } from '../lib/androidBridge';
 import { formatTaskForShare } from '../lib/shareFormat';
 import { deleteNoteImageFromStorage, uploadNoteImage } from '../lib/storage';
@@ -59,6 +60,28 @@ const WEEKDAY_BUTTONS = [
 
 const COMPLEXITY_LIST: ComplexityLevel[] = ['low', 'medium', 'high', 'draining'];
 const DURATION_PRESETS = [15, 30, 45, 60, 90, 120];
+
+const SECTION_BADGES = {
+  details: { icon: 'edit_note', color: '#4f46e5', bg: 'rgba(79, 70, 229, 0.12)' },
+  bandwidth: { icon: 'speed', color: '#1a73e8', bg: 'rgba(26, 115, 232, 0.12)' },
+  schedule: { icon: 'calendar_today', color: '#0d9488', bg: 'rgba(13, 148, 136, 0.12)' },
+  organization: { icon: 'folder_open', color: '#7c3aed', bg: 'rgba(124, 58, 237, 0.12)' },
+  subtasks: { icon: 'checklist', color: '#16a34a', bg: 'rgba(22, 163, 74, 0.12)' },
+  recurrence: { icon: 'repeat', color: '#d97706', bg: 'rgba(217, 119, 6, 0.14)' },
+} as const;
+
+const SectionBadge: React.FC<{ kind: keyof typeof SECTION_BADGES }> = ({ kind }) => {
+  const meta = SECTION_BADGES[kind];
+  return (
+    <span
+      className="editor-section-badge"
+      style={{ background: meta.bg, color: meta.color }}
+      aria-hidden="true"
+    >
+      <Icon name={meta.icon} size={17} />
+    </span>
+  );
+};
 
 export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
   existingTask,
@@ -103,25 +126,53 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
   const [uploadingCount, setUploadingCount] = useState(0);
   const uploadingImage = uploadingCount > 0;
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
-  const [listId, setListId] = useState(
-    existingTask?.listId ?? prefill?.listId ?? visibleLists[0]?.id ?? ''
+  const initialListId = existingTask?.listId ?? prefill?.listId ?? visibleLists[0]?.id ?? '';
+  const initialList = visibleLists.find((l) => l.id === initialListId);
+  const initialListDefaults = !existingTask
+    ? resolveListDefaults(initialList, {
+        todayStr: getTodayString(),
+        tomorrowStr: getTomorrowString(),
+        currentUserUid: currentUser.uid,
+        validMemberUids: allMembers.map((m) => m.uid),
+        validTagIds: tags.map((t) => t.id),
+      })
+    : null;
+
+  const touchedDefaultsRef = useRef({
+    complexity: prefill?.complexity !== undefined && prefill.complexity !== null,
+    schedule: prefill?.isSomeday !== undefined || prefill?.scheduledDate !== undefined,
+    assignee: Boolean(prefill?.assigneeId || (prefill?.assigneeIds && prefill.assigneeIds.length > 0)),
+    tags: Boolean(prefill?.tagIds && prefill.tagIds.length > 0),
+  });
+
+  const [listId, setListId] = useState(initialListId);
+  const [isPrivate, setIsPrivate] = useState(
+    existingTask?.isPrivate ?? Boolean(initialList?.isPrivate)
   );
-  const [isPrivate, setIsPrivate] = useState(existingTask?.isPrivate ?? false);
   const [assigneeIds, setAssigneeIds] = useState<string[]>(() => {
     if (existingTask) return [existingTask.assigneeId];
     if (prefill?.assigneeIds && prefill.assigneeIds.length > 0) return prefill.assigneeIds;
-    return [prefill?.assigneeId ?? currentUser.uid];
+    if (prefill?.assigneeId) return [prefill.assigneeId];
+    if (initialListDefaults?.hasAssigneeDefault && initialListDefaults.assigneeId) {
+      return [initialListDefaults.assigneeId];
+    }
+    return [currentUser.uid];
   });
-  const [isSomeday, setIsSomeday] = useState<boolean>(
-    Boolean(existingTask?.isSomeday ?? prefill?.isSomeday)
-  );
-  const [scheduledDate, setScheduledDate] = useState(
-    existingTask?.isSomeday || prefill?.isSomeday
-      ? ''
-      : existingTask?.scheduledDate ??
-          (prefill?.scheduledDate === undefined ? getTodayString() : prefill.scheduledDate) ??
-          ''
-  );
+  const [isSomeday, setIsSomeday] = useState<boolean>(() => {
+    if (existingTask) return Boolean(existingTask.isSomeday);
+    if (prefill?.isSomeday !== undefined) return Boolean(prefill.isSomeday);
+    if (prefill?.scheduledDate !== undefined) return false;
+    return Boolean(initialListDefaults?.hasScheduleDefault && initialListDefaults.isSomeday);
+  });
+  const [scheduledDate, setScheduledDate] = useState<string>(() => {
+    if (existingTask) return existingTask.isSomeday ? '' : existingTask.scheduledDate ?? '';
+    if (prefill?.isSomeday) return '';
+    if (prefill?.scheduledDate !== undefined) return prefill.scheduledDate ?? '';
+    if (initialListDefaults?.hasScheduleDefault) {
+      return initialListDefaults.isSomeday ? '' : initialListDefaults.scheduledDate;
+    }
+    return getTodayString();
+  });
   const [scheduledTime, setScheduledTime] = useState(
     existingTask?.isSomeday || prefill?.isSomeday
       ? ''
@@ -130,18 +181,22 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
   const [durationMinutes, setDurationMinutes] = useState<number | null>(
     existingTask?.durationMinutes ?? prefill?.durationMinutes ?? null
   );
-  const [complexity, setComplexity] = useState<ComplexityLevel | null>(
-    existingTask?.complexity ?? prefill?.complexity ?? null
-  );
+  const [complexity, setComplexity] = useState<ComplexityLevel | null>(() => {
+    if (existingTask) return existingTask.complexity ?? null;
+    if (prefill?.complexity !== undefined && prefill.complexity !== null) return prefill.complexity;
+    return initialListDefaults?.hasComplexityDefault ? initialListDefaults.complexity : null;
+  });
   const [priority, setPriority] = useState<TaskPriority>(
     existingTask ? getTaskPriority(existingTask) : prefill?.priority ?? 'none'
   );
   const [bandwidthOverride, setBandwidthOverride] = useState<number | null>(
     existingTask?.bandwidthOverridePct ?? prefill?.bandwidthOverridePct ?? null
   );
-  const [tagIds, setTagIds] = useState<string[]>(
-    existingTask?.tagIds ?? prefill?.tagIds ?? []
-  );
+  const [tagIds, setTagIds] = useState<string[]>(() => {
+    if (existingTask) return existingTask.tagIds;
+    if (prefill?.tagIds && prefill.tagIds.length > 0) return prefill.tagIds;
+    return initialListDefaults?.hasTagsDefault ? initialListDefaults.tagIds : [];
+  });
   const [tagPopupOpen, setTagPopupOpen] = useState(false);
   const [newTagName, setNewTagName] = useState('');
   const [newTagColor, setNewTagColor] = useState('#1a73e8');
@@ -295,6 +350,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
   const handleQuickTagCreate = () => {
     if (!newTagName.trim()) return;
     const created = createTag(newTagName.trim(), newTagColor);
+    touchedDefaultsRef.current.tags = true;
     setTagIds((prev) => [...prev, created.id]);
     setNewTagName('');
     setTagPopupOpen(false);
@@ -554,6 +610,12 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
         <div className="dialog-body task-editor-body">
           {/* SECTION 1: Title, Notes & Images */}
           <div className="editor-section">
+            <div className="editor-section-header">
+              <div className="editor-section-title">
+                <SectionBadge kind="details" />
+                Task Details
+              </div>
+            </div>
             <div className="field-group">
               <label className="field-label">Task Title</label>
               <input
@@ -692,7 +754,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
             <div className="editor-section-header">
               <div>
                 <div className="editor-section-title">
-                  <Icon name="speed" size={18} style={{ color: 'var(--md-primary)' }} />
+                  <SectionBadge kind="bandwidth" />
                   {metric.singular} Estimate
                 </div>
                 <div className="editor-section-subtitle">
@@ -712,6 +774,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
                   type="button"
                   className={`chip ${durationMinutes === 5 && complexity === 'low' ? 'selected' : ''}`}
                   onClick={() => {
+                    touchedDefaultsRef.current.complexity = true;
                     if (durationMinutes === 5 && complexity === 'low') {
                       setDurationMinutes(null);
                       setComplexity(null);
@@ -760,7 +823,10 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
                     type="button"
                     className={`chip ${complexity === lvl ? 'selected' : ''}`}
                     style={{ justifyContent: 'center', padding: '7px 10px', flex: '1 1 auto' }}
-                    onClick={() => setComplexity(complexity === lvl ? null : lvl)}
+                    onClick={() => {
+                    touchedDefaultsRef.current.complexity = true;
+                    setComplexity(complexity === lvl ? null : lvl);
+                  }}
                     title={COMPLEXITY_META[lvl].description}
                   >
                     <Icon name={COMPLEXITY_META[lvl].icon} size={15} />
@@ -805,7 +871,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
             <div className="editor-section-header">
               <div>
                 <div className="editor-section-title">
-                  <Icon name="calendar_today" size={17} style={{ color: 'var(--md-primary)' }} />
+                  <SectionBadge kind="schedule" />
                   Schedule &amp; Reminders
                 </div>
                 <div className="editor-section-subtitle">
@@ -819,6 +885,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
                 type="button"
                 className={`chip ${!isSomeday && scheduledDate === getTodayString() ? 'selected' : ''}`}
                 onClick={() => {
+                  touchedDefaultsRef.current.schedule = true;
                   const nextDate = getTodayString();
                   setIsSomeday(false);
                   setScheduledDate(nextDate);
@@ -835,6 +902,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
                 type="button"
                 className={`chip ${!isSomeday && scheduledDate === getTomorrowString() ? 'selected' : ''}`}
                 onClick={() => {
+                  touchedDefaultsRef.current.schedule = true;
                   const nextDate = getTomorrowString();
                   setIsSomeday(false);
                   setScheduledDate(nextDate);
@@ -851,6 +919,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
                 type="button"
                 className={`chip ${!isSomeday && !scheduledDate ? 'selected' : ''}`}
                 onClick={() => {
+                  touchedDefaultsRef.current.schedule = true;
                   setIsSomeday(false);
                   setScheduledDate('');
                   setScheduledTime('');
@@ -863,6 +932,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
                 type="button"
                 className={`chip ${isSomeday ? 'selected' : ''}`}
                 onClick={() => {
+                  touchedDefaultsRef.current.schedule = true;
                   const next = !isSomeday;
                   setIsSomeday(next);
                   if (next) {
@@ -885,6 +955,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
                   className="m3-input"
                   value={scheduledDate}
                   onChange={(e) => {
+                    touchedDefaultsRef.current.schedule = true;
                     const nextDate = e.target.value;
                     setScheduledDate(nextDate);
                     if (nextDate) {
@@ -904,7 +975,10 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
                   className="m3-input"
                   value={scheduledTime}
                   disabled={isSomeday}
-                  onChange={(e) => setScheduledTime(e.target.value)}
+                  onChange={(e) => {
+                    touchedDefaultsRef.current.schedule = true;
+                    setScheduledTime(e.target.value);
+                  }}
                 />
               </div>
             </div>
@@ -997,7 +1071,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
           <div className="editor-section">
             <div className="editor-section-header">
               <div className="editor-section-title">
-                <Icon name="folder_open" size={17} style={{ color: 'var(--md-primary)' }} />
+                <SectionBadge kind="organization" />
                 Organization &amp; Assignment
               </div>
             </div>
@@ -1015,9 +1089,53 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
                   style={{ fontWeight: 600 }}
                   value={listId}
                   onChange={(e) => {
-                    setListId(e.target.value);
-                    const chosen = visibleLists.find((l) => l.id === e.target.value);
+                    const nextListId = e.target.value;
+                    setListId(nextListId);
+                    const chosen = visibleLists.find((l) => l.id === nextListId);
                     if (chosen?.isPrivate) setIsPrivate(true);
+                    if (!existingTask && chosen) {
+                      const nextDefaults = resolveListDefaults(chosen, {
+                        todayStr: getTodayString(),
+                        tomorrowStr: getTomorrowString(),
+                        currentUserUid: currentUser.uid,
+                        validMemberUids: allMembers.map((m) => m.uid),
+                        validTagIds: tags.map((t) => t.id),
+                      });
+                      if (!touchedDefaultsRef.current.complexity) {
+                        setComplexity(
+                          nextDefaults.hasComplexityDefault ? nextDefaults.complexity : null
+                        );
+                      }
+                      if (!touchedDefaultsRef.current.schedule) {
+                        const nextDate = nextDefaults.hasScheduleDefault
+                          ? nextDefaults.isSomeday
+                            ? ''
+                            : nextDefaults.scheduledDate
+                          : getTodayString();
+                        setIsSomeday(nextDefaults.hasScheduleDefault && nextDefaults.isSomeday);
+                        setScheduledDate(nextDate);
+                        if (!nextDate) {
+                          setScheduledTime('');
+                        }
+                        if (reminders.length === 0 && nextDate) {
+                          const timeSuffix = remDateTime.includes('T')
+                            ? remDateTime.slice(10)
+                            : 'T09:00';
+                          setRemDateTime(`${nextDate}${timeSuffix}`);
+                        }
+                      }
+                      if (!touchedDefaultsRef.current.assignee) {
+                        const nextAssignee =
+                          nextDefaults.hasAssigneeDefault && nextDefaults.assigneeId
+                            ? nextDefaults.assigneeId
+                            : currentUser.uid;
+                        setAssigneeIds([nextAssignee]);
+                        setRemTargetUid(nextAssignee);
+                      }
+                      if (!touchedDefaultsRef.current.tags) {
+                        setTagIds(nextDefaults.hasTagsDefault ? nextDefaults.tagIds : []);
+                      }
+                    }
                   }}
                 >
                   {visibleLists.map((l) => (
@@ -1053,7 +1171,8 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
               <label className="field-label">
                 Assigned To {allMembers.length > 1 && !isPrivate ? '(select one or more)' : ''}
               </label>
-              {existingTask?.assignmentStatus === 'declined' && (
+              {existingTask?.assignmentStatus === 'declined' &&
+                existingTask.assigneeId === currentUser.uid && (
                 <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)', marginBottom: 4 }}>
                   Returned to you after decline — tap a teammate to reassign (unselect yourself if you don&apos;t want a copy too), or save to keep it yourself.
                 </div>
@@ -1064,6 +1183,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
                 selectedUids={isPrivate ? [currentUser.uid] : assigneeIds}
                 disabled={isPrivate}
                 onChange={(next) => {
+                  touchedDefaultsRef.current.assignee = true;
                   setAssigneeIds(next);
                   if (next[0]) setRemTargetUid(next[0]);
                 }}
@@ -1082,11 +1202,12 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
                       type="button"
                       className={`chip ${selected ? 'selected' : ''}`}
                       style={selected ? { background: `${tag.color}22`, color: tag.color } : undefined}
-                      onClick={() =>
+                      onClick={() => {
+                        touchedDefaultsRef.current.tags = true;
                         setTagIds((prev) =>
                           prev.includes(tag.id) ? prev.filter((id) => id !== tag.id) : [...prev, tag.id]
-                        )
-                      }
+                        );
+                      }}
                     >
                       <span
                         style={{
@@ -1204,7 +1325,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
           <div className="editor-section">
             <div className="editor-section-header">
               <div className="editor-section-title">
-                <Icon name="checklist" size={17} style={{ color: 'var(--md-primary)' }} />
+                <SectionBadge kind="subtasks" />
                 Subtasks
               </div>
               <span className="meta-badge">
@@ -1261,8 +1382,8 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
           {/* SECTION 6: Recurrence Builder */}
           <div className="editor-section">
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Icon name="repeat" size={18} style={{ color: 'var(--md-primary)' }} />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <SectionBadge kind="recurrence" />
                 <div>
                   <div style={{ fontWeight: 700, fontSize: 13.5 }}>Repeat / Recurrence</div>
                   <div style={{ fontSize: 11.5, color: 'var(--md-on-surface-variant)' }}>

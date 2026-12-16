@@ -1,5 +1,6 @@
-import { Note, Task, UserProfile } from '../types/models';
+import { Note, Task, TaskList, UserProfile } from '../types/models';
 import { DEFAULT_BANDWIDTH_SETTINGS } from './bandwidth';
+import { normalizeTaskListDefaults } from './listDefaults';
 import { DEFAULT_THEME_SETTINGS } from './theme';
 
 /**
@@ -51,6 +52,30 @@ export function normalizeTask(raw: Partial<Task> & { id?: string }, fallbackId =
     archived: Boolean(raw.archived),
     createdAt: raw.createdAt || new Date(0).toISOString(),
     updatedAt: raw.updatedAt || new Date(0).toISOString(),
+  };
+}
+
+export function normalizeTaskList(
+  raw: Partial<TaskList> & { id?: string },
+  fallbackId = ''
+): TaskList {
+  const defaults = normalizeTaskListDefaults(raw.defaults);
+  return {
+    id: raw.id || fallbackId,
+    householdId: raw.householdId || '',
+    name: typeof raw.name === 'string' && raw.name.trim() ? raw.name : 'Untitled List',
+    ...(typeof raw.description === 'string' && raw.description.trim()
+      ? { description: raw.description }
+      : {}),
+    icon: typeof raw.icon === 'string' && raw.icon ? raw.icon : 'checklist',
+    color: typeof raw.color === 'string' && raw.color ? raw.color : '#1a73e8',
+    isPrivate: Boolean(raw.isPrivate),
+    ...(raw.isFavorite ? { isFavorite: true } : {}),
+    ownerId: raw.ownerId || '',
+    defaultSort: raw.defaultSort || 'bandwidth_desc',
+    defaultGroup: raw.defaultGroup || 'none',
+    order: typeof raw.order === 'number' ? raw.order : 0,
+    ...(defaults ? { defaults } : {}),
   };
 }
 

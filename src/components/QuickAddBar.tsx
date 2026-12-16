@@ -4,6 +4,8 @@ import { calculateDefaultBandwidth, COMPLEXITY_META } from '../lib/bandwidth';
 import { PRIORITY_META, PRIORITY_ORDER } from '../lib/taskSorting';
 import { ComplexityLevel, TaskPriority } from '../types/models';
 import { useTodayDate } from '../lib/useTodayDate';
+import { getTomorrowString } from '../lib/dateUtils';
+import { resolveListDefaults } from '../lib/listDefaults';
 import { ParsedTokenKind, parseNaturalTaskInput } from '../lib/naturalLanguage';
 import { MemberPickerChips } from './MemberPickerChips';
 import { Icon } from './Icon';
@@ -39,14 +41,40 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
   placeholder,
   onOpenFullEditor,
 }) => {
-  const { currentUser, allMembers, tags } = useAppState();
+  const { currentUser, allMembers, visibleLists, tags } = useAppState();
   const { createTask } = useAppActions();
   const liveToday = useTodayDate();
-  const resolvedDefaultDate = defaultDate === undefined ? liveToday : defaultDate;
+  const selectedList = useMemo(
+    () => (defaultListId ? visibleLists.find((l) => l.id === defaultListId) : undefined),
+    [defaultListId, visibleLists]
+  );
+  const listDefaults = useMemo(
+    () =>
+      resolveListDefaults(selectedList, {
+        todayStr: liveToday,
+        tomorrowStr: getTomorrowString(),
+        currentUserUid: currentUser.uid,
+        validMemberUids: allMembers.map((m) => m.uid),
+        validTagIds: tags.map((t) => t.id),
+      }),
+    [selectedList, liveToday, currentUser.uid, allMembers, tags]
+  );
+  const resolvedDefaultDate =
+    defaultDate !== undefined
+      ? defaultDate
+      : listDefaults.hasScheduleDefault
+      ? listDefaults.isSomeday
+        ? null
+        : listDefaults.scheduledDate || null
+      : liveToday;
+  const resolvedDefaultSomeday =
+    defaultSomeday || (defaultDate === undefined && listDefaults.hasScheduleDefault && listDefaults.isSomeday);
   const [rawText, setRawText] = useState('');
   const [expanded, setExpanded] = useState(false);
   const [manualDuration, setManualDuration] = useState<number | null>(null);
-  const [manualComplexity, setManualComplexity] = useState<ComplexityLevel | null>(null);
+  const [manualComplexity, setManualComplexity] = useState<ComplexityLevel | null | undefined>(
+    undefined
+  );
   const [manualPriority, setManualPriority] = useState<TaskPriority | null>(null);
   const [manualAssigneeIds, setManualAssigneeIds] = useState<string[] | null>(null);
   const [ignoredKinds, setIgnoredKinds] = useState<Set<ParsedTokenKind>>(new Set());
@@ -67,15 +95,27 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
   );
 
   const effectiveDuration = manualDuration ?? parsed.durationMinutes;
-  const effectiveComplexity = manualComplexity ?? parsed.complexity;
+  const effectiveComplexity =
+    manualComplexity !== undefined
+      ? manualComplexity
+      : parsed.complexity ?? (listDefaults.hasComplexityDefault ? listDefaults.complexity : null);
   const effectivePriority: TaskPriority = manualPriority ?? parsed.priority ?? 'none';
   const effectiveAssignees =
     manualAssigneeIds && manualAssigneeIds.length > 0
       ? manualAssigneeIds
-      : [parsed.assigneeId ?? currentUser.uid];
+      : [
+          parsed.assigneeId ??
+            (listDefaults.hasAssigneeDefault && listDefaults.assigneeId
+              ? listDefaults.assigneeId
+              : currentUser.uid),
+        ];
   const effectiveSomeday =
-    parsed.scheduledDate !== null ? false : parsed.isSomeday || defaultSomeday;
+    parsed.scheduledDate !== null ? false : parsed.isSomeday || resolvedDefaultSomeday;
   const effectiveDate = effectiveSomeday ? null : parsed.scheduledDate ?? resolvedDefaultDate;
+  const effectiveTagIds = useMemo(
+    () => Array.from(new Set([...listDefaults.tagIds, ...parsed.tagIds])),
+    [listDefaults.tagIds, parsed.tagIds]
+  );
 
   const previewPct =
     parsed.bandwidthOverridePct ??
@@ -88,7 +128,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
   const resetQuickAdd = () => {
     setRawText('');
     setManualDuration(null);
-    setManualComplexity(null);
+    setManualComplexity(undefined);
     setManualPriority(null);
     setManualAssigneeIds(null);
     setIgnoredKinds(new Set());
@@ -112,7 +152,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
         scheduledDate: effectiveDate,
         scheduledTime: effectiveSomeday ? null : parsed.scheduledTime,
         isSomeday: effectiveSomeday,
-        tagIds: parsed.tagIds,
+        tagIds: effectiveTagIds,
       });
     }
     resetQuickAdd();
@@ -314,7 +354,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
                 listId: defaultListId,
                 scheduledDate: effectiveDate,
                 scheduledTime: parsed.scheduledTime,
-                tagIds: parsed.tagIds,
+                tagIds: effectiveTagIds,
                 bandwidthOverridePct: parsed.bandwidthOverridePct,
                 isSomeday: effectiveSomeday,
               };

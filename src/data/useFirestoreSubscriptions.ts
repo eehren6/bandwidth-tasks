@@ -14,7 +14,12 @@ import {
 import { HouseholdStateSnapshot } from './seedData';
 import { getFirebaseAuth, getFirebaseDb, isFirebaseConfigured } from '../lib/firebase';
 import { captureAppError } from '../lib/monitoring';
-import { normalizeNote, normalizeTask, normalizeUserProfile } from '../lib/normalize';
+import {
+  normalizeNote,
+  normalizeTask,
+  normalizeTaskList,
+  normalizeUserProfile,
+} from '../lib/normalize';
 import {
   createDefaultUserProfile,
   createEmptyLiveSnapshot,
@@ -272,7 +277,9 @@ export function useFirestoreSubscriptions({
           query(collection(db, 'lists'), where('householdId', '==', hhId), where('isPrivate', '==', false)),
           (qs) => {
             sharedLists.clear();
-            qs.docs.forEach((d) => sharedLists.set(d.id, d.data() as TaskList));
+            qs.docs.forEach((d) =>
+              sharedLists.set(d.id, normalizeTaskList(d.data() as Partial<TaskList>, d.id))
+            );
             emitLists();
           },
           onListenerError('sharedLists')
@@ -283,7 +290,9 @@ export function useFirestoreSubscriptions({
           query(collection(db, 'lists'), where('ownerId', '==', firebaseUser.uid)),
           (qs) => {
             ownedLists.clear();
-            qs.docs.forEach((d) => ownedLists.set(d.id, d.data() as TaskList));
+            qs.docs.forEach((d) =>
+              ownedLists.set(d.id, normalizeTaskList(d.data() as Partial<TaskList>, d.id))
+            );
             emitLists();
           },
           onListenerError('ownedLists')
