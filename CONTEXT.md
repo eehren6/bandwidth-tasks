@@ -63,7 +63,7 @@ npm.cmd --prefix desktop start
 │   │   ├── firestoreRepo.ts        # Promise<boolean> Firestore writes + Sentry error reporting
 │   │   ├── useAuthWorkspaceActions.ts / useTaskActions.ts / useNoteListTagActions.ts / useCalendarProfileActions.ts
 │   │   ├── toastContext.tsx        # Isolated ToastContext (prevents app-tree re-renders)
-│   │   ├── useFirestoreSubscriptions.ts # 15 household onSnapshot listeners (split for rules)
+│   │   ├── useFirestoreSubscriptions.ts # 15 Firestore onSnapshot listeners (3 user + 12 household, split for rules)
 │   │   ├── useTaskAlertEffects.ts  # Live notification & >=90% celebration effects
 │   │   ├── storeHelpers.ts         # Firestore sanitization (strip undefined), diffing helpers
 │   │   ├── ticktickStoreImport.ts  # Store-level universal CSV batch import
@@ -83,7 +83,7 @@ npm.cmd --prefix desktop start
 │   │   ├── monitoring.ts           # Opt-in Sentry error tracking with PII scrubbing
 │   │   ├── updater.ts              # GitHub Releases APK update checker
 │   │   ├── firebase.ts             # Firebase app initialization
-│   │   └── *.test.ts               # 21 Vitest suites (118 tests)
+│   │   └── *.test.ts               # 20 Vitest suites in src/lib (+ storeHelpers.test.ts in src/data = 21 suites, 118 tests)
 │   └── components/                 # Views (Today, Upcoming, AllTasks, Someday, Notes, History, Settings, etc.),
 │                                   # Editors (TaskEditorDialog, NoteEditorDialog), ModalDialog, ErrorBoundary
 ├── android/                        # Capacitor Android project
@@ -121,9 +121,9 @@ npm.cmd --prefix desktop start
 
 - **Personal-Only Bandwidth:** Never expose one user's Bandwidth to another workspace member. Always read the metric name via `src/config/terminology.ts`.
 - **State & Purity:** Keep pure task transitions in `src/lib/taskTransitions.ts` (never let `reassignedToOther` heuristics clobber explicit `patch.assignmentStatus` or Undo patches). Filter actionable tasks via `isActionableTask()` (`src/lib/bandwidth.ts`). Never call `syncDoc` or `pushToast` inside `setSnapshot` updaters; read `snapshotRef.current` outside. Keep `ToastContext` separate from memoized `AppStoreContext`.
-- **Firestore & Rules:** Always strip `undefined` before `setDoc`/`updateDoc`. Keep `onSnapshot` queries statically provable by `firestore.rules` (split shared/owner/assignee queries and merge by ID). Track `subscribedHouseholdId` so `users/{uid}` edits don't tear down the 15 household listeners. Gate live alerts/confetti on `tasksHydrated`. Never initialize live Firebase mode with demo seed accounts on refresh.
+- **Firestore & Rules:** Always strip `undefined` before `setDoc`/`updateDoc`. Keep `onSnapshot` queries statically provable by `firestore.rules` (split shared/owner/assignee queries and merge by ID). Track `subscribedHouseholdId` so `users/{uid}` edits don't tear down the 12 household listeners. Gate live alerts/confetti on `tasksHydrated`. Never initialize live Firebase mode with demo seed accounts on refresh.
 - **Firebase Storage Uploads:** Read `file.arrayBuffer()` → `Uint8Array` before `uploadBytes` (reliable on Android WebView `content://` files), enforce timeouts, fall back to compressed inline data URLs for images if Storage is unreachable, defer attachment deletions until **Save** (reference-counted), and clean up unsaved uploads on **Cancel**.
-- **Security Rules & Cloud Functions:** `households` readable only by `memberUids`; workspace joins via exact `get` on `/invites/{code}` (`allow list: if false`); `dailyOverrides`/`calendarEvents` split into `read, delete` vs `create` vs `update`; `householdId`/`ownerId` immutable on `update`. In `functions/src/index.ts`: transactional joins, dead FCM token pruning, `bridgeApi` `cors: false` + header-only `crypto.timingSafeEqual` + `getUserByEmail()` + `householdId` check + `<= 450`-op batches.
+- **Security Rules & Cloud Functions:** `households` readable only by `memberUids`; all workspace joins go exclusively through the rate-limited `joinWorkspaceByCode` Cloud Function callable (`/invites/{code}` is `create`-only, `allow list: if false`, and `allow get` for existing workspace members only); `dailyOverrides`/`calendarEvents` split into `read, delete` vs `create` vs `update`; `householdId`/`ownerId` immutable on `update`. In `functions/src/index.ts`: transactional joins, dead FCM token pruning, `bridgeApi` `cors: false` + header-only `crypto.timingSafeEqual` + `getUserByEmail()` + `householdId` check + `<= 450`-op batches.
 - **Native Android Constraints:**
   - **Auth:** Never use Firebase Web `signInWithPopup`/`signInWithRedirect` in Capacitor WebView — always use `@capacitor-firebase/authentication` + `signInWithCredential` (`isNativeAndroid()`), backed by CI secrets `ANDROID_GOOGLE_SERVICES_JSON_B64` and `ANDROID_DEBUG_KEYSTORE_B64`.
   - **No Service Worker on Android:** Keep `isNativeAndroid()` SW unregister + cache wipe in `src/main.tsx`.

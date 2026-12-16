@@ -15,7 +15,7 @@ This document records the engineering decisions, tradeoffs, and intentionally de
 ## 2. Persistence, Diffing & Store Decomposition (`P3`, `P4`, `P5`, `H5`)
 
 - **What is implemented**:
-  - `src/data/store.tsx` (~580 lines, down from ~2,217 lines) is now a lean coordinator delegating domain actions to four focused hook modules: `useAuthWorkspaceActions.ts`, `useTaskActions.ts`, `useNoteListTagActions.ts`, and `useCalendarProfileActions.ts`.
+  - `src/data/store.tsx` (~660 lines, down from ~2,217 lines) is now a lean coordinator delegating domain actions to four focused hook modules: `useAuthWorkspaceActions.ts`, `useTaskActions.ts`, `useNoteListTagActions.ts`, and `useCalendarProfileActions.ts`.
   - `AppStoreContext` is split into strongly typed `AppStateContext` (`useAppState`) + `AppActionsContext` (`useAppActions`), alongside backwards-compatible `useAppStore` so components can adopt `useAppActions()` incrementally without a flag-day rewrite.
   - `src/data/firestoreRepo.ts` (`writeFirestoreDoc`, `patchFirestoreDoc`, `deleteFirestoreDoc`) returns `Promise<boolean>` and routes all failures to Sentry via `captureAppError`.
   - All 15 `onSnapshot` listeners in `src/data/useFirestoreSubscriptions.ts` attach error callbacks reporting to `captureAppError`.
