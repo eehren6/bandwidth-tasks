@@ -1,37 +1,87 @@
 import React, { useMemo, useState } from 'react';
-import { Note, NoteCustomField } from '../types/models';
+import { Note, NoteCustomField, NoteList } from '../types/models';
 import { useAppStore } from '../data/store';
 import { maskPhoneNumber, toTelHref } from '../lib/phoneUtils';
 import { openExternalUrl } from '../lib/androidBridge';
+import {
+  formatFileSize,
+  getFileIconName,
+  getSafeAttachmentHref,
+  isImageAttachment,
+  openNoteAttachment,
+} from '../lib/storage';
 import { resolveIsDark } from '../lib/theme';
 import { NoteEditorDialog } from './NoteEditorDialog';
+import { NoteListDialog } from './NoteListDialog';
 import { Icon } from './Icon';
 import { ImageLightbox } from './ModalDialog';
 
 export const NotesView: React.FC = () => {
-  const { currentUser, visibleNotes, allMembers, tags, toggleNoteChecklistItem, updateNote, pushToast } = useAppStore();
+  const {
+    currentUser,
+    visibleNotes,
+    visibleNoteLists,
+    allMembers,
+    tags,
+    toggleNoteChecklistItem,
+    updateNote,
+    pushToast,
+  } = useAppStore();
 
   const [search, setSearch] = useState('');
   const [filterMode, setFilterMode] = useState<'all' | 'pinned' | 'private'>('all');
+  const [selectedListId, setSelectedListId] = useState<string>('all');
+  const [listDialogTarget, setListDialogTarget] = useState<NoteList | 'new' | null>(null);
   const [editorNote, setEditorNote] = useState<Note | null | 'new'>(null);
   const [revealedFields, setRevealedFields] = useState<Record<string, boolean>>({});
   const [lightboxImage, setLightboxImage] = useState<{ src: string; name: string } | null>(null);
 
+  const visibleNoteListMap = useMemo(
+    () => new Map(visibleNoteLists.map((l) => [l.id, l])),
+    [visibleNoteLists]
+  );
+
+  const activeSelectedListId =
+    selectedListId !== 'all' &&
+    selectedListId !== 'uncategorized' &&
+    !visibleNoteListMap.has(selectedListId)
+      ? 'all'
+      : selectedListId;
+
+  const listCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    let uncategorized = 0;
+    for (const n of visibleNotes) {
+      if (n.noteListId && visibleNoteListMap.has(n.noteListId)) {
+        counts.set(n.noteListId, (counts.get(n.noteListId) || 0) + 1);
+      } else {
+        uncategorized += 1;
+      }
+    }
+    return { counts, uncategorized };
+  }, [visibleNotes, visibleNoteListMap]);
+
   const filteredNotes = useMemo(() => {
     const q = search.trim().toLowerCase();
     return visibleNotes.filter((n) => {
+      if (activeSelectedListId === 'uncategorized') {
+        if (n.noteListId && visibleNoteListMap.has(n.noteListId)) return false;
+      } else if (activeSelectedListId !== 'all') {
+        if (n.noteListId !== activeSelectedListId) return false;
+      }
       if (filterMode === 'pinned' && !n.pinned) return false;
       if (filterMode === 'private' && !n.isPrivate) return false;
       if (!q) return true;
       const inTitle = n.title.toLowerCase().includes(q);
       const inBody = n.content.toLowerCase().includes(q);
       const inCheck = n.checklist.some((c) => c.text.toLowerCase().includes(q));
+      const inAttachments = n.attachments.some((a) => a.name.toLowerCase().includes(q));
       const inFields = n.customFields.some(
         (f) => f.label.toLowerCase().includes(q) || (!f.masked && f.value.toLowerCase().includes(q))
       );
-      return inTitle || inBody || inCheck || inFields;
+      return inTitle || inBody || inCheck || inAttachments || inFields;
     });
-  }, [visibleNotes, search, filterMode]);
+  }, [visibleNotes, search, filterMode, activeSelectedListId, visibleNoteListMap]);
 
   const toggleReveal = (fieldId: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -257,6 +307,91 @@ export const NotesView: React.FC = () => {
         </div>
       </div>
 
+      {/* Dedicated Note Lists / Folders Strip */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 6,
+          flexWrap: 'wrap',
+        }}
+        role="region"
+        aria-label="Note Lists"
+      >
+        <button
+          type="button"
+          className={`chip ${activeSelectedListId === 'all' ? 'selected' : ''}`}
+          aria-pressed={activeSelectedListId === 'all'}
+          onClick={() => setSelectedListId('all')}
+        >
+          <Icon name="sticky_note_2" size={15} />
+          All Notes ({visibleNotes.length})
+        </button>
+
+        {visibleNoteLists.map((nl) => {
+          const isSelected = activeSelectedListId === nl.id;
+          const count = listCounts.counts.get(nl.id) || 0;
+          return (
+            <div key={nl.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+              <button
+                type="button"
+                className={`chip ${isSelected ? 'selected' : ''}`}
+                aria-pressed={isSelected}
+                style={
+                  isSelected
+                    ? { background: `${nl.color}20`, color: nl.color, borderColor: `${nl.color}66` }
+                    : undefined
+                }
+                onClick={() => setSelectedListId(nl.id)}
+                title={nl.description || nl.name}
+              >
+                <Icon name={nl.icon} size={15} style={{ color: nl.color }} />
+                <span>{nl.name}</span>
+                {nl.isFavorite && (
+                  <Icon name="star" size={13} filled style={{ color: '#d97706' }} />
+                )}
+                {nl.isPrivate && <Icon name="lock" size={12} />}
+                <span style={{ opacity: 0.72, fontSize: 11.5 }}>({count})</span>
+              </button>
+              {isSelected && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  style={{ width: 26, height: 26 }}
+                  aria-label={`Edit note list ${nl.name}`}
+                  title={`Edit "${nl.name}"`}
+                  onClick={() => setListDialogTarget(nl)}
+                >
+                  <Icon name="edit" size={15} />
+                </button>
+              )}
+            </div>
+          );
+        })}
+
+        {visibleNoteLists.length > 0 && (
+          <button
+            type="button"
+            className={`chip ${activeSelectedListId === 'uncategorized' ? 'selected' : ''}`}
+            aria-pressed={activeSelectedListId === 'uncategorized'}
+            onClick={() => setSelectedListId('uncategorized')}
+          >
+            <Icon name="folder_off" size={15} />
+            Uncategorized ({listCounts.uncategorized})
+          </button>
+        )}
+
+        <button
+          type="button"
+          className="chip"
+          style={{ borderStyle: 'dashed' }}
+          onClick={() => setListDialogTarget('new')}
+        >
+          <Icon name="create_new_folder" size={15} />
+          New List
+        </button>
+      </div>
+
       {/* Masonry-like Responsive Grid */}
       {filteredNotes.length === 0 ? (
         <div className="m3-card" style={{ textAlign: 'center', padding: 36 }}>
@@ -277,6 +412,9 @@ export const NotesView: React.FC = () => {
         >
           {filteredNotes.map((note) => {
             const noteTags = tags.filter((t) => note.tagIds.includes(t.id));
+            const noteList = note.noteListId ? visibleNoteListMap.get(note.noteListId) : undefined;
+            const imageAttachments = note.attachments.filter((a) => isImageAttachment(a));
+            const fileAttachments = note.attachments.filter((a) => !isImageAttachment(a));
             const isDark = resolveIsDark(currentUser.theme.mode);
             const cardBg = note.color && !isDark ? note.color : 'var(--md-surface-container-lowest)';
 
@@ -307,6 +445,19 @@ export const NotesView: React.FC = () => {
                 <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                     <h3 style={{ fontSize: 15.5, fontWeight: 700 }}>{note.title}</h3>
+                    {activeSelectedListId === 'all' && noteList && (
+                      <span
+                        className="meta-badge"
+                        style={{
+                          background: `${noteList.color}18`,
+                          color: noteList.color,
+                          border: `1px solid ${noteList.color}40`,
+                        }}
+                      >
+                        <Icon name={noteList.icon} size={11} />
+                        {noteList.name}
+                      </span>
+                    )}
                     {note.isPrivate && (
                       <span className="meta-badge private">
                         <Icon name="lock" size={11} />
@@ -371,17 +522,17 @@ export const NotesView: React.FC = () => {
                 )}
 
                 {/* Image thumbnails */}
-                {note.attachments.length > 0 && (
+                {imageAttachments.length > 0 && (
                   <div
                     style={{
                       display: 'grid',
                       gridTemplateColumns:
-                        note.attachments.length === 1 ? '1fr' : 'repeat(2, 1fr)',
+                        imageAttachments.length === 1 ? '1fr' : 'repeat(2, 1fr)',
                       gap: 6,
                     }}
                     onClick={(e) => e.stopPropagation()}
                   >
-                    {note.attachments.map((att) => (
+                    {imageAttachments.map((att) => (
                       <img
                         key={att.id}
                         src={att.dataUrl}
@@ -389,12 +540,87 @@ export const NotesView: React.FC = () => {
                         onClick={() => setLightboxImage({ src: att.dataUrl, name: att.name })}
                         style={{
                           width: '100%',
-                          height: note.attachments.length === 1 ? 150 : 96,
+                          height: imageAttachments.length === 1 ? 150 : 96,
                           objectFit: 'cover',
                           borderRadius: 10,
                           border: '1px solid var(--md-outline-variant)',
                         }}
                       />
+                    ))}
+                  </div>
+                )}
+
+                {/* General File Attachments (PDFs, docs, etc.) — click to open */}
+                {fileAttachments.length > 0 && (
+                  <div
+                    style={{ display: 'flex', flexDirection: 'column', gap: 5 }}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {fileAttachments.map((att) => (
+                      <a
+                        key={att.id}
+                        href={getSafeAttachmentHref(att.dataUrl) ?? '#'}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          void openNoteAttachment(att);
+                        }}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          padding: '6px 10px',
+                          borderRadius: 10,
+                          background: 'var(--md-surface-container-lowest)',
+                          border: '1px solid var(--md-outline-variant)',
+                          textDecoration: 'none',
+                          color: 'var(--md-on-surface)',
+                          fontSize: 12.5,
+                        }}
+                        title={`Open ${att.name}`}
+                      >
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 7,
+                            minWidth: 0,
+                            flex: 1,
+                          }}
+                        >
+                          <Icon
+                            name={getFileIconName(att.mimeType, att.name)}
+                            size={16}
+                            style={{ color: 'var(--md-primary)', flexShrink: 0 }}
+                          />
+                          <span
+                            style={{
+                              fontWeight: 600,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {att.name}
+                          </span>
+                        </span>
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                            fontSize: 11,
+                            color: 'var(--md-on-surface-variant)',
+                            flexShrink: 0,
+                          }}
+                        >
+                          {att.sizeBytes ? formatFileSize(att.sizeBytes) : ''}
+                          <Icon name="open_in_new" size={13} />
+                        </span>
+                      </a>
                     ))}
                   </div>
                 )}
@@ -463,7 +689,26 @@ export const NotesView: React.FC = () => {
       {editorNote !== null && (
         <NoteEditorDialog
           existingNote={editorNote === 'new' ? null : editorNote}
+          prefill={
+            editorNote === 'new' &&
+            activeSelectedListId !== 'all' &&
+            activeSelectedListId !== 'uncategorized'
+              ? { noteListId: activeSelectedListId }
+              : undefined
+          }
           onClose={() => setEditorNote(null)}
+        />
+      )}
+
+      {/* Create / Edit Note List Dialog */}
+      {listDialogTarget !== null && (
+        <NoteListDialog
+          existingList={listDialogTarget === 'new' ? null : listDialogTarget}
+          onClose={() => setListDialogTarget(null)}
+          onSaved={(savedId) => setSelectedListId(savedId)}
+          onDeleted={(deletedId) => {
+            if (activeSelectedListId === deletedId) setSelectedListId('all');
+          }}
         />
       )}
 

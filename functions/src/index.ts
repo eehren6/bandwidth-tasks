@@ -771,14 +771,16 @@ export const deleteUserAccount = onCall(async (request) => {
 
       if (remainingUids.length === 0) {
         // Solo workspace: delete all workspace collections and invite code
-        const [tasksSnap, listsSnap, notesSnap, tagsSnap] = await Promise.all([
+        const [tasksSnap, listsSnap, noteListsSnap, notesSnap, tagsSnap] = await Promise.all([
           db.collection('tasks').where('householdId', '==', householdId).get(),
           db.collection('lists').where('householdId', '==', householdId).get(),
+          db.collection('noteLists').where('householdId', '==', householdId).get(),
           db.collection('notes').where('householdId', '==', householdId).get(),
           db.collection('tags').where('householdId', '==', householdId).get(),
         ]);
         tasksSnap.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
         listsSnap.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
+        noteListsSnap.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
         notesSnap.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
         tagsSnap.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
 
@@ -788,14 +790,16 @@ export const deleteUserAccount = onCall(async (request) => {
         ops.push((batch) => batch.delete(hhRef));
       } else {
         // Shared workspace: delete private items owned by uid, reassign remaining shared tasks
-        const [ownedTasks, assignedTasks, ownedLists, ownedNotes] = await Promise.all([
+        const [ownedTasks, assignedTasks, ownedLists, ownedNoteLists, ownedNotes] = await Promise.all([
           db.collection('tasks').where('ownerId', '==', uid).where('isPrivate', '==', true).get(),
           db.collection('tasks').where('assigneeId', '==', uid).where('isPrivate', '==', false).get(),
           db.collection('lists').where('ownerId', '==', uid).where('isPrivate', '==', true).get(),
+          db.collection('noteLists').where('ownerId', '==', uid).where('isPrivate', '==', true).get(),
           db.collection('notes').where('ownerId', '==', uid).where('isPrivate', '==', true).get(),
         ]);
         ownedTasks.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
         ownedLists.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
+        ownedNoteLists.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
         ownedNotes.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
 
         const fallbackUid = remainingUids[0];

@@ -7,13 +7,25 @@ service firebase.storage {
         request.auth.uid in firestore.get(/databases/(default)/documents/households/$(householdId)).data.memberUids;
     }
 
+    function isSafeAttachmentContentType(ct) {
+      return ct != null &&
+        !ct.matches('(?i).*(text/html|application/xhtml\\+xml|image/svg\\+xml|text/xml|application/xml|text/xsl|application/xslt\\+xml|text/javascript|application/javascript|application/x-javascript|text/ecmascript|application/ecmascript|application/x-msdownload|application/x-sh|application/x-csh|application/x-executable|application/x-dosexec|application/vnd\\.microsoft\\.portable-executable).*');
+    }
+
+    function isSafeAttachmentFileName(fileName) {
+      return fileName != null &&
+        !fileName.matches('(?i).*\\.(html?|xhtml|svg|xml|xslt?|m?js|cjs|exe|bat|cmd|sh|msi|ps1|vbs|com|scr)$');
+    }
+
     match /workspaces/{householdId}/notes/{ownerUid}/{fileName} {
-      // Only members of this workspace can read shared note/task images; only owner can upload/delete raster images
+      // Only members of this workspace can read shared note/task attachments;
+      // only the owner can upload (up to 10 MB, non-executable/non-HTML/non-SVG/non-XML) or delete.
       allow read: if isWorkspaceMember(householdId);
       allow create, update: if isWorkspaceMember(householdId) &&
         request.auth.uid == ownerUid &&
-        request.resource.size < 10 * 1024 * 1024 &&
-        request.resource.contentType.matches('image/(jpeg|png|webp|gif)');
+        request.resource.size <= 10 * 1024 * 1024 &&
+        isSafeAttachmentContentType(request.resource.contentType) &&
+        isSafeAttachmentFileName(fileName);
       allow delete: if request.auth != null && request.auth.uid == ownerUid;
     }
   }

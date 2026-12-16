@@ -1,6 +1,6 @@
 import React, { useCallback } from 'react';
 import { arrayRemove, deleteField, doc, writeBatch } from 'firebase/firestore';
-import { Note, Tag, Task, TaskList } from '../types/models';
+import { Note, NoteList, Tag, Task, TaskList } from '../types/models';
 import { HouseholdStateSnapshot } from './seedData';
 import { getFirebaseDb } from '../lib/firebase';
 import { TickTickImportPreview } from '../lib/ticktickImport';
@@ -41,6 +41,7 @@ export function useNoteListTagActions({
         id: makeId('note'),
         householdId: activeHouseholdId,
         ownerId: currentUserUid,
+        noteListId: input.noteListId ?? null,
         assignedUserIds: input.assignedUserIds || [],
         isPrivate: input.isPrivate ?? false,
         pinned: input.pinned ?? false,
@@ -191,6 +192,67 @@ export function useNoteListTagActions({
     [visibleLists, snapshotRef, setSnapshot, patchDoc, removeDoc]
   );
 
+  const createNoteList = useCallback(
+    (
+      input: Omit<NoteList, 'id' | 'householdId' | 'ownerId' | 'order' | 'createdAt' | 'updatedAt'>
+    ): NoteList => {
+      const now = new Date().toISOString();
+      const noteList: NoteList = {
+        ...input,
+        id: makeId('nlist'),
+        householdId: activeHouseholdId,
+        ownerId: currentUserUid,
+        order: snapshotRef.current.noteLists.length,
+        createdAt: now,
+        updatedAt: now,
+      };
+      setSnapshot((prev) => ({ ...prev, noteLists: [...prev.noteLists, noteList] }));
+      void syncDoc('noteLists', noteList.id, noteList);
+      return noteList;
+    },
+    [activeHouseholdId, currentUserUid, snapshotRef, setSnapshot, syncDoc]
+  );
+
+  const updateNoteList = useCallback(
+    (noteListId: string, patch: Partial<NoteList>) => {
+      const existing = snapshotRef.current.noteLists.find((l) => l.id === noteListId);
+      if (!existing) return;
+      const now = new Date().toISOString();
+      const updated: NoteList = { ...existing, ...patch, updatedAt: now };
+      setSnapshot((prev) => ({
+        ...prev,
+        noteLists: prev.noteLists.map((l) => (l.id === noteListId ? updated : l)),
+      }));
+      void patchDoc(
+        'noteLists',
+        noteListId,
+        buildChangedFieldsPatch(existing, updated, { deletedValue: deleteField() })
+      );
+    },
+    [snapshotRef, setSnapshot, patchDoc]
+  );
+
+  const deleteNoteList = useCallback(
+    (noteListId: string) => {
+      const now = new Date().toISOString();
+      const affectedNoteIds = snapshotRef.current.notes
+        .filter((n) => n.noteListId === noteListId)
+        .map((n) => n.id);
+      setSnapshot((prev) => ({
+        ...prev,
+        noteLists: prev.noteLists.filter((l) => l.id !== noteListId),
+        notes: prev.notes.map((n) =>
+          n.noteListId === noteListId ? { ...n, noteListId: null, updatedAt: now } : n
+        ),
+      }));
+      affectedNoteIds.forEach((id) =>
+        void patchDoc('notes', id, { noteListId: null, updatedAt: now })
+      );
+      void removeDoc('noteLists', noteListId);
+    },
+    [snapshotRef, setSnapshot, patchDoc, removeDoc]
+  );
+
   const createTag = useCallback(
     (name: string, color: string): Tag => {
       const tag: Tag = {
@@ -302,6 +364,9 @@ export function useNoteListTagActions({
     createList,
     updateList,
     deleteList,
+    createNoteList,
+    updateNoteList,
+    deleteNoteList,
     createTag,
     deleteTag,
     importTickTickBackup,

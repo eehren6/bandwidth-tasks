@@ -32,6 +32,29 @@ service cloud.firestore {
         );
     }
 
+    function isValidNoteList(data) {
+      return data.keys().hasAll([
+          'id', 'householdId', 'ownerId', 'name', 'icon', 'color',
+          'isPrivate', 'order', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'householdId', 'ownerId', 'name', 'description', 'icon', 'color',
+          'isPrivate', 'isFavorite', 'order', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.householdId is string && data.householdId.size() > 0 && data.householdId.size() <= 128 &&
+        data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128 &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 120 &&
+        (!('description' in data) || data.description == null || (data.description is string && data.description.size() <= 1000)) &&
+        data.icon is string && data.icon.size() > 0 && data.icon.size() <= 64 &&
+        data.color is string && data.color.size() > 0 && data.color.size() <= 32 &&
+        data.isPrivate is bool &&
+        (!('isFavorite' in data) || data.isFavorite == null || data.isFavorite is bool) &&
+        data.order is number &&
+        data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64;
+    }
+
     // Invite codes: create-only by workspace members; joins go exclusively through joinWorkspaceByCode callable
     match /invites/{inviteCode} {
       allow get: if isSignedIn() && isWorkspaceMember(resource.data.householdId);
@@ -182,6 +205,39 @@ service cloud.firestore {
         resource.data.ownerId == request.auth.uid ||
         (isWorkspaceMember(resource.data.householdId) && resource.data.isPrivate == false)
       );
+    }
+
+    // Note Lists (folders): statically provable for (householdId + isPrivate == false) and (ownerId == uid)
+    // Assumed Data Model:
+    //   id (string, immutable, == noteListId), householdId (string, immutable), ownerId (string, immutable),
+    //   name (string, 1..120), description (optional string/null, <=1000), icon (string, 1..64),
+    //   color (string, 1..32), isPrivate (bool), isFavorite (optional bool/null), order (number),
+    //   createdAt (string, immutable), updatedAt (string)
+    match /noteLists/{noteListId} {
+      allow read: if isSignedIn() && (
+        resource.data.ownerId == request.auth.uid ||
+        (isWorkspaceMember(resource.data.householdId) && resource.data.isPrivate == false)
+      );
+      allow create: if isSignedIn() &&
+        isWorkspaceMember(request.resource.data.householdId) &&
+        request.resource.data.ownerId == request.auth.uid &&
+        request.resource.data.id == noteListId &&
+        isValidNoteList(request.resource.data);
+      allow update: if isSignedIn() &&
+        isWorkspaceMember(resource.data.householdId) &&
+        request.resource.data.id == resource.data.id &&
+        request.resource.data.householdId == resource.data.householdId &&
+        request.resource.data.ownerId == resource.data.ownerId &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        isValidNoteList(request.resource.data) && (
+          resource.data.ownerId == request.auth.uid ||
+          (resource.data.isPrivate == false && request.resource.data.isPrivate == false)
+        );
+      allow delete: if isSignedIn() &&
+        isWorkspaceMember(resource.data.householdId) && (
+          resource.data.ownerId == request.auth.uid ||
+          resource.data.isPrivate == false
+        );
     }
 
     // Personal Bandwidth overrides & calendar events: strictly private to each user (no cross-user overwrite)

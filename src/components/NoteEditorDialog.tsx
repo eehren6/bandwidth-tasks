@@ -14,18 +14,28 @@ import {
   buildCustomField,
   finalizeNoteDraft,
 } from '../lib/noteHelpers';
-import { deleteNoteImageFromStorage, uploadNoteImage } from '../lib/storage';
+import {
+  deleteAttachmentFromStorage,
+  formatFileSize,
+  getFileIconName,
+  getSafeAttachmentHref,
+  isImageAttachment,
+  openNoteAttachment,
+  uploadNoteFile,
+  uploadNoteImage,
+} from '../lib/storage';
 import { formatCreatedDateTime } from '../lib/dateUtils';
 import { shareTextOut } from '../lib/androidBridge';
 import { formatNoteForShare } from '../lib/shareFormat';
 import { MemberPickerChips } from './MemberPickerChips';
 import { Icon } from './Icon';
-import { ModalDialog } from './ModalDialog';
+import { ImageLightbox, ModalDialog } from './ModalDialog';
 
 export interface NoteEditorPrefill {
   title?: string;
   content?: string;
   attachments?: NoteAttachment[];
+  noteListId?: string | null;
 }
 
 interface NoteEditorDialogProps {
@@ -62,6 +72,7 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
     household,
     currentUser,
     allMembers,
+    visibleNoteLists,
     visibleTasks: allTasks,
     visibleNotes: allNotes,
     tags,
@@ -72,11 +83,18 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
     pushToast,
   } = useAppStore();
 
+  const rawInitialNoteListId = existingNote?.noteListId ?? prefill?.noteListId ?? null;
+  const initialNoteList = visibleNoteLists.find((l) => l.id === rawInitialNoteListId);
+  const initialNoteListId = initialNoteList ? initialNoteList.id : null;
+
   const [title, setTitle] = useState(existingNote?.title ?? prefill?.title ?? '');
   const [content, setContent] = useState(existingNote?.content ?? prefill?.content ?? '');
+  const [noteListId, setNoteListId] = useState<string | null>(initialNoteListId);
   const [color, setColor] = useState<string | null>(existingNote?.color ?? null);
   const [pinned, setPinned] = useState(existingNote?.pinned ?? false);
-  const [isPrivate, setIsPrivate] = useState(existingNote?.isPrivate ?? false);
+  const [isPrivate, setIsPrivate] = useState(
+    existingNote?.isPrivate ?? Boolean(initialNoteList?.isPrivate)
+  );
   const [assignedUserIds, setAssignedUserIds] = useState<string[]>(
     existingNote?.assignedUserIds ?? []
   );
@@ -94,6 +112,7 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
   const [unsavedUploads, setUnsavedUploads] = useState<string[]>([]);
   const [uploadingCount, setUploadingCount] = useState(0);
   const uploading = uploadingCount > 0;
+  const [lightboxImage, setLightboxImage] = useState<{ src: string; name: string } | null>(null);
 
   // Custom Fields
   const [customFields, setCustomFields] = useState<NoteCustomField[]>(
@@ -142,6 +161,8 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
           dataUrl: uploaded.dataUrl,
           storagePath: uploaded.storagePath,
           mimeType: 'image/jpeg',
+          sizeBytes: file.size,
+          kind: 'image',
           addedAt: new Date().toISOString(),
         });
       }
@@ -153,10 +174,52 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
     }
   };
 
+  const attachGeneralFiles = async (files: File[]) => {
+    if (files.length === 0) return;
+    setUploadingCount((c) => c + 1);
+    try {
+      const added: NoteAttachment[] = [];
+      for (const file of files) {
+        try {
+          const uploaded = await uploadNoteFile(file, household.id, currentUser.uid);
+          if (uploaded.storagePath) {
+            setUnsavedUploads((prev) => [...prev, uploaded.storagePath!]);
+          }
+          added.push({
+            id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+            name: file.name || 'attachment',
+            dataUrl: uploaded.dataUrl,
+            storagePath: uploaded.storagePath,
+            mimeType: uploaded.mimeType,
+            sizeBytes: uploaded.sizeBytes,
+            kind: uploaded.kind,
+            addedAt: new Date().toISOString(),
+          });
+        } catch (err) {
+          pushToast(
+            err instanceof Error ? err.message : `Could not attach "${file.name}"`
+          );
+        }
+      }
+      if (added.length > 0) {
+        setAttachments((prev) => [...prev, ...added]);
+      }
+    } finally {
+      setUploadingCount((c) => Math.max(0, c - 1));
+    }
+  };
+
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
     await attachImageFiles(files);
+    e.target.value = '';
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    await attachGeneralFiles(files);
     e.target.value = '';
   };
 
@@ -194,6 +257,7 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
       ? {
           title: existingNote.title,
           content: existingNote.content,
+          noteListId: existingNote.noteListId ?? null,
           color: existingNote.color,
           pinned: existingNote.pinned,
           isPrivate: existingNote.isPrivate,
@@ -230,6 +294,7 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
     const payload = {
       title: title.trim() || 'Untitled Note',
       content,
+      noteListId,
       color,
       pinned,
       isPrivate,
@@ -257,7 +322,7 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
         (t.attachments || []).some((a) => a.storagePath === p)
       );
       if (!stillReferencedByNote && !stillReferencedByTask) {
-        void deleteNoteImageFromStorage(p);
+        void deleteAttachmentFromStorage(p);
       }
     });
     onClose();
@@ -266,6 +331,7 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
   const currentSignature = JSON.stringify({
     title: title.trim(),
     content,
+    noteListId,
     color,
     pinned,
     isPrivate,
@@ -286,14 +352,14 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
 
   const handleCancel = () => {
     if (uploading) {
-      pushToast('Please wait for image upload to finish');
+      pushToast('Please wait for attachment upload to finish');
       return;
     }
     if (isDirty && !window.confirm('Discard unsaved note changes?')) {
       return;
     }
     unsavedUploads.forEach((p) => {
-      void deleteNoteImageFromStorage(p);
+      void deleteAttachmentFromStorage(p);
     });
     onClose();
   };
@@ -554,75 +620,229 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
             </div>
           </div>
 
-          {/* Image Attachments */}
+          {/* Attachments (Images & Files up to 10 MB) */}
           <div className="m3-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
               <div style={{ fontWeight: 700, fontSize: 13.5, display: 'flex', alignItems: 'center', gap: 6 }}>
-                <Icon name="image" size={18} style={{ color: 'var(--md-primary)' }} />
-                Images ({attachments.length})
+                <Icon name="attach_file" size={18} style={{ color: 'var(--md-primary)' }} />
+                Attachments ({attachments.length})
               </div>
-              <label className="btn btn-outlined btn-sm" style={{ cursor: 'pointer' }}>
-                <Icon name="add_photo_alternate" size={16} />
-                {uploading ? 'Processing…' : 'Attach Image'}
-                <input
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  onChange={handleImageUpload}
-                  style={{ display: 'none' }}
-                />
-              </label>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <label className="btn btn-outlined btn-sm" style={{ cursor: 'pointer' }}>
+                  <Icon name="add_photo_alternate" size={16} />
+                  {uploading ? 'Uploading…' : 'Image'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    onChange={handleImageUpload}
+                    style={{ display: 'none' }}
+                    disabled={uploading}
+                  />
+                </label>
+                <label
+                  className="btn btn-outlined btn-sm"
+                  style={{ cursor: 'pointer' }}
+                  title="Attach PDF, document, or file (up to 10 MB)"
+                >
+                  <Icon name="upload_file" size={16} />
+                  {uploading ? 'Uploading…' : 'File (≤10 MB)'}
+                  <input
+                    type="file"
+                    multiple
+                    onChange={handleFileUpload}
+                    style={{ display: 'none' }}
+                    disabled={uploading}
+                  />
+                </label>
+              </div>
             </div>
 
-            {attachments.length > 0 && (
+            {attachments.some((a) => isImageAttachment(a)) && (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(96px, 1fr))', gap: 8 }}>
-                {attachments.map((att) => (
-                  <div
-                    key={att.id}
-                    style={{
-                      position: 'relative',
-                      borderRadius: 10,
-                      overflow: 'hidden',
-                      border: '1px solid var(--md-outline-variant)',
-                      aspectRatio: '1',
-                    }}
-                  >
-                    <img
-                      src={att.dataUrl}
-                      alt={att.name}
-                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (att.storagePath) {
-                          setPendingDeletions((prev) => [...prev, att.storagePath!]);
-                        }
-                        setAttachments((prev) => prev.filter((a) => a.id !== att.id));
-                      }}
+                {attachments
+                  .filter((att) => isImageAttachment(att))
+                  .map((att) => (
+                    <div
+                      key={att.id}
                       style={{
-                        position: 'absolute',
-                        top: 4,
-                        right: 4,
-                        width: 24,
-                        height: 24,
-                        borderRadius: '50%',
-                        border: 'none',
-                        background: 'rgba(0,0,0,0.65)',
-                        color: '#fff',
+                        position: 'relative',
+                        borderRadius: 10,
+                        overflow: 'hidden',
+                        border: '1px solid var(--md-outline-variant)',
+                        aspectRatio: '1',
+                      }}
+                    >
+                      <img
+                        src={att.dataUrl}
+                        alt={att.name}
+                        onClick={() => setLightboxImage({ src: att.dataUrl, name: att.name })}
+                        style={{
+                          width: '100%',
+                          height: '100%',
+                          objectFit: 'cover',
+                          display: 'block',
+                          cursor: 'pointer',
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (att.storagePath) {
+                            setPendingDeletions((prev) => [...prev, att.storagePath!]);
+                          }
+                          setAttachments((prev) => prev.filter((a) => a.id !== att.id));
+                        }}
+                        style={{
+                          position: 'absolute',
+                          top: 4,
+                          right: 4,
+                          width: 24,
+                          height: 24,
+                          borderRadius: '50%',
+                          border: 'none',
+                          background: 'rgba(0,0,0,0.65)',
+                          color: '#fff',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          cursor: 'pointer',
+                        }}
+                        aria-label={`Remove ${att.name}`}
+                        title="Remove image"
+                      >
+                        <Icon name="close" size={14} />
+                      </button>
+                    </div>
+                  ))}
+              </div>
+            )}
+
+            {attachments.some((a) => !isImageAttachment(a)) && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {attachments
+                  .filter((att) => !isImageAttachment(att))
+                  .map((att) => (
+                    <div
+                      key={att.id}
+                      style={{
                         display: 'flex',
                         alignItems: 'center',
-                        justifyContent: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        padding: '7px 10px',
+                        borderRadius: 10,
+                        background: 'var(--md-surface-container)',
+                        border: '1px solid var(--md-outline-variant)',
                       }}
-                      title="Remove image"
                     >
-                      <Icon name="close" size={14} />
-                    </button>
-                  </div>
-                ))}
+                      <a
+                        href={getSafeAttachmentHref(att.dataUrl) ?? '#'}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          void openNoteAttachment(att);
+                        }}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 8,
+                          minWidth: 0,
+                          flex: 1,
+                          textDecoration: 'none',
+                          color: 'var(--md-on-surface)',
+                        }}
+                        title={`Open ${att.name}`}
+                      >
+                        <Icon
+                          name={getFileIconName(att.mimeType, att.name)}
+                          size={19}
+                          style={{ color: 'var(--md-primary)', flexShrink: 0 }}
+                        />
+                        <span
+                          style={{
+                            fontSize: 13,
+                            fontWeight: 600,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {att.name}
+                        </span>
+                        {att.sizeBytes ? (
+                          <span
+                            style={{
+                              fontSize: 11.5,
+                              color: 'var(--md-on-surface-variant)',
+                              flexShrink: 0,
+                            }}
+                          >
+                            {formatFileSize(att.sizeBytes)}
+                          </span>
+                        ) : null}
+                        <Icon
+                          name="open_in_new"
+                          size={14}
+                          style={{ color: 'var(--md-on-surface-variant)', flexShrink: 0 }}
+                        />
+                      </a>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        style={{ width: 26, height: 26 }}
+                        onClick={() => {
+                          if (att.storagePath) {
+                            setPendingDeletions((prev) => [...prev, att.storagePath!]);
+                          }
+                          setAttachments((prev) => prev.filter((a) => a.id !== att.id));
+                        }}
+                        aria-label={`Remove ${att.name}`}
+                        title="Remove file"
+                      >
+                        <Icon name="close" size={15} />
+                      </button>
+                    </div>
+                  ))}
               </div>
             )}
           </div>
+
+          {lightboxImage && (
+            <ImageLightbox
+              src={lightboxImage.src}
+              alt={lightboxImage.name}
+              onClose={() => setLightboxImage(null)}
+            />
+          )}
+
+          {/* Note List Selector */}
+          {visibleNoteLists.length > 0 && (
+            <div className="field-group">
+              <label className="field-label" htmlFor="note-editor-list">
+                Note List / Folder
+              </label>
+              <select
+                id="note-editor-list"
+                className="m3-select"
+                value={noteListId ?? ''}
+                onChange={(e) => {
+                  const nextId = e.target.value || null;
+                  setNoteListId(nextId);
+                  const chosen = visibleNoteLists.find((l) => l.id === nextId);
+                  if (chosen?.isPrivate) setIsPrivate(true);
+                }}
+              >
+                <option value="">Uncategorized</option>
+                {visibleNoteLists.map((nl) => (
+                  <option key={nl.id} value={nl.id}>
+                    {nl.name} {nl.isPrivate ? '(Private)' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {/* Note Tint, Privacy & Tags */}
           {allMembers.length > 1 && (
@@ -759,6 +979,7 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
                     const freshPayload: Partial<Note> = {
                       title: title.trim() || 'Untitled Note',
                       content,
+                      noteListId,
                       color,
                       pinned,
                       isPrivate,
