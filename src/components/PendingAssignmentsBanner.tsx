@@ -22,6 +22,8 @@ export const PendingAssignmentsBanner: React.FC<PendingAssignmentsBannerProps> =
   } = useAppStore();
 
   const [watcherByTaskId, setWatcherByTaskId] = useState<Record<string, boolean>>({});
+  const [decliningTaskId, setDecliningTaskId] = useState<string | null>(null);
+  const [declineNote, setDeclineNote] = useState('');
 
   if (pendingAssignedTasks.length === 0 && declinedAssignedTasks.length === 0) return null;
 
@@ -93,7 +95,13 @@ export const PendingAssignmentsBanner: React.FC<PendingAssignmentsBannerProps> =
                   <button
                     type="button"
                     className="btn btn-filled btn-sm"
-                    onClick={() => acceptAssignedTask(task.id, Boolean(watcherByTaskId[task.id]))}
+                    onClick={() => {
+                      if (decliningTaskId === task.id) {
+                        setDecliningTaskId(null);
+                        setDeclineNote('');
+                      }
+                      acceptAssignedTask(task.id, Boolean(watcherByTaskId[task.id]));
+                    }}
                   >
                     <Icon name="check" size={15} />
                     Accept
@@ -101,12 +109,68 @@ export const PendingAssignmentsBanner: React.FC<PendingAssignmentsBannerProps> =
                   <button
                     type="button"
                     className="btn btn-outlined btn-sm"
-                    onClick={() => declineAssignedTask(task.id)}
+                    onClick={() => {
+                      if (decliningTaskId === task.id) {
+                        setDecliningTaskId(null);
+                        setDeclineNote('');
+                      } else {
+                        setDecliningTaskId(task.id);
+                        setDeclineNote('');
+                      }
+                    }}
                   >
                     Decline
                   </button>
                 </div>
               </div>
+
+              {decliningTaskId === task.id && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const trimmed = declineNote.trim();
+                    declineAssignedTask(task.id, trimmed || undefined);
+                    setDecliningTaskId(null);
+                    setDeclineNote('');
+                  }}
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                    padding: '8px 10px',
+                    borderRadius: 10,
+                    background: 'var(--md-surface-container)',
+                    border: '1px solid var(--md-outline-variant)',
+                  }}
+                >
+                  <input
+                    type="text"
+                    className="m3-input"
+                    value={declineNote}
+                    onChange={(e) => setDeclineNote(e.target.value)}
+                    placeholder="Optional note (e.g., packed today, please reassign)..."
+                    aria-label="Optional decline note"
+                    maxLength={240}
+                    autoFocus
+                    style={{ fontSize: 13 }}
+                  />
+                  <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-text btn-sm"
+                      onClick={() => {
+                        setDecliningTaskId(null);
+                        setDeclineNote('');
+                      }}
+                    >
+                      Cancel
+                    </button>
+                    <button type="submit" className="btn btn-filled btn-sm">
+                      Confirm Decline
+                    </button>
+                  </div>
+                </form>
+              )}
 
               <label
                 style={{

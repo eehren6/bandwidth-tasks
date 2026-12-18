@@ -170,6 +170,9 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
     }
     return [currentUser.uid];
   });
+  const [assignMultiple, setAssignMultiple] = useState<boolean>(
+    () => !existingTask && Boolean(prefill?.assigneeIds && prefill.assigneeIds.length > 1)
+  );
   const [isSomeday, setIsSomeday] = useState<boolean>(() => {
     if (existingTask) return Boolean(existingTask.isSomeday);
     if (prefill?.isSomeday !== undefined) return Boolean(prefill.isSomeday);
@@ -1569,13 +1572,49 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
             </div>
 
             <div className="field-group">
-              <label className="field-label">
-                Assigned To {allMembers.length > 1 && !isPrivate ? '(select one or more)' : ''}
-              </label>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <label className="field-label" style={{ marginBottom: 0 }}>
+                  Assigned To
+                </label>
+                {allMembers.length > 1 && !isPrivate && (
+                  <label
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      fontSize: 12,
+                      color: 'var(--md-on-surface-variant)',
+                      cursor: 'pointer',
+                      userSelect: 'none',
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={assignMultiple}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setAssignMultiple(checked);
+                        if (!checked && assigneeIds.length > 1) {
+                          setAssigneeIds([assigneeIds[0]]);
+                        }
+                      }}
+                    />
+                    Assign to multiple
+                  </label>
+                )}
+              </div>
               {existingTask?.assignmentStatus === 'declined' &&
                 existingTask.assigneeId === currentUser.uid && (
                 <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)', marginBottom: 4 }}>
-                  Returned to you after decline — tap a teammate to reassign (unselect yourself if you don&apos;t want a copy too), or save to keep it yourself.
+                  Returned to you after decline — tap a teammate to reassign, or save to keep it yourself.
                 </div>
               )}
               <MemberPickerChips
@@ -1583,12 +1622,20 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
                 currentUserUid={currentUser.uid}
                 selectedUids={isPrivate ? [currentUser.uid] : assigneeIds}
                 disabled={isPrivate}
+                multiSelect={assignMultiple && !isPrivate}
                 onChange={(next) => {
                   touchedDefaultsRef.current.assignee = true;
                   setAssigneeIds(next);
                   if (next[0]) setRemTargetUid(next[0]);
                 }}
               />
+              {assignMultiple && !isPrivate && assigneeIds.length > 1 && (
+                <div style={{ fontSize: 12, color: 'var(--md-primary)', marginTop: 4 }}>
+                  {existingTask
+                    ? `Saving will keep this task for the first person and create ${assigneeIds.length - 1} additional ${assigneeIds.length - 1 === 1 ? 'copy' : 'copies'}.`
+                    : `Saving will create ${assigneeIds.length} separate copies (one per selected person).`}
+                </div>
+              )}
             </div>
 
             {/* Tags with compact + New Tag popup */}

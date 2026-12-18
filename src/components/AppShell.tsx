@@ -174,21 +174,21 @@ export const AppShell: React.FC<AppShellProps> = ({
           </button>
         </nav>
 
-        <div className="nav-section-label">
-          <span>Custom Lists</span>
+        <div className="nav-section-label primary-lists-heading">
+          <span>Task Lists</span>
           <button
             type="button"
             className="icon-btn"
-            style={{ width: 26, height: 26 }}
+            style={{ width: 28, height: 28 }}
             onClick={() => setCreateListOpen(true)}
             aria-label="Create custom list"
             title="Create custom list"
           >
-            <Icon name="add" size={18} />
+            <Icon name="add" size={20} />
           </button>
         </div>
 
-        <nav style={{ display: 'flex', flexDirection: 'column', gap: 2, flex: 1 }}>
+        <nav style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 1 }}>
           {visibleLists.map((list) => {
             const count = visibleTasks.filter(
               (t) => t.listId === list.id && t.status === 'todo' && !t.archived && !t.isSomeday
@@ -198,26 +198,30 @@ export const AppShell: React.FC<AppShellProps> = ({
               <button
                 key={list.id}
                 type="button"
-                className={`nav-item ${isActive ? 'active' : ''}`}
+                className={`nav-item task-list-nav-item ${isActive ? 'active' : ''}`}
                 onClick={() => onSelectView({ type: 'list', listId: list.id })}
               >
-                <Icon
-                  name={list.icon}
-                  filled={isActive}
-                  style={{ color: isActive ? undefined : list.color }}
-                />
+                <span
+                  className="task-list-nav-icon"
+                  style={{
+                    background: isActive ? 'rgba(0, 0, 0, 0.08)' : `${list.color}1f`,
+                    color: isActive ? 'currentColor' : list.color,
+                  }}
+                >
+                  <Icon name={list.icon} size={20} filled={isActive} />
+                </span>
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {list.name}
                 </span>
                 {list.isFavorite && (
                   <Icon
                     name="star"
-                    size={14}
+                    size={16}
                     filled
                     style={{ color: '#d97706', flexShrink: 0 }}
                   />
                 )}
-                {list.isPrivate && <Icon name="lock" size={14} style={{ opacity: 0.7 }} />}
+                {list.isPrivate && <Icon name="lock" size={15} style={{ opacity: 0.7 }} />}
                 {count > 0 && <span className="nav-item-badge">{count}</span>}
               </button>
             );
@@ -487,6 +491,82 @@ export const AppShell: React.FC<AppShellProps> = ({
             </button>
           </div>
             <div className="dialog-body" style={{ gap: 6 }}>
+              <div
+                className="nav-section-label primary-lists-heading"
+                style={{ padding: '2px 6px 4px' }}
+              >
+                <span>Task Lists</span>
+              </div>
+
+              {visibleLists.map((list) => {
+                const count = visibleTasks.filter(
+                  (t) => t.listId === list.id && t.status === 'todo' && !t.archived && !t.isSomeday
+                ).length;
+                const isActive = activeView.type === 'list' && activeView.listId === list.id;
+                return (
+                  <div
+                    key={list.id}
+                    style={{ display: 'flex', alignItems: 'center', gap: 4 }}
+                  >
+                    <button
+                      type="button"
+                      className={`nav-item task-list-nav-item ${isActive ? 'active' : ''}`}
+                      style={{ flex: 1, minWidth: 0 }}
+                      onClick={() => {
+                        onSelectView({ type: 'list', listId: list.id });
+                        setMobileListsOpen(false);
+                      }}
+                    >
+                      <span
+                        className="task-list-nav-icon"
+                        style={{
+                          background: isActive ? 'rgba(0, 0, 0, 0.08)' : `${list.color}1f`,
+                          color: isActive ? 'currentColor' : list.color,
+                        }}
+                      >
+                        <Icon name={list.icon} size={20} filled={isActive} />
+                      </span>
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {list.name}
+                      </span>
+                      {list.isPrivate && <Icon name="lock" size={15} style={{ opacity: 0.7 }} />}
+                      {count > 0 && <span className="nav-item-badge">{count}</span>}
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      style={{ width: 38, height: 38, flexShrink: 0 }}
+                      aria-label={list.isFavorite ? `Remove ${list.name} from favorites` : `Favorite ${list.name}`}
+                      aria-pressed={Boolean(list.isFavorite)}
+                      title={list.isFavorite ? 'Unfavorite list' : 'Favorite list'}
+                      onClick={() => updateList(list.id, { isFavorite: !list.isFavorite })}
+                    >
+                      <Icon
+                        name="star"
+                        size={20}
+                        filled={Boolean(list.isFavorite)}
+                        style={{ color: list.isFavorite ? '#d97706' : 'var(--md-on-surface-variant)' }}
+                      />
+                    </button>
+                  </div>
+                );
+              })}
+
+              <button
+                type="button"
+                className="nav-item"
+                style={{ fontSize: 15, fontWeight: 600 }}
+                onClick={() => {
+                  setMobileListsOpen(false);
+                  setCreateListOpen(true);
+                }}
+              >
+                <Icon name="playlist_add" size={22} style={{ color: 'var(--md-primary)' }} />
+                <span style={{ color: 'var(--md-primary)' }}>New Custom List</span>
+              </button>
+
+              <div style={{ borderTop: '1px solid var(--md-outline-variant)', margin: '8px 0 4px' }} />
+
               <button
                 type="button"
                 className={`nav-item ${activeView.type === 'someday' ? 'active' : ''}`}
@@ -511,62 +591,6 @@ export const AppShell: React.FC<AppShellProps> = ({
                 <Icon name="history" />
                 <span>History &amp; Trends</span>
               </button>
-
-              <div style={{ borderTop: '1px solid var(--md-outline-variant)', margin: '6px 0' }} />
-              {visibleLists.map((list) => (
-                <div
-                  key={list.id}
-                  style={{ display: 'flex', alignItems: 'center', gap: 4 }}
-                >
-                  <button
-                    type="button"
-                    className={`nav-item ${
-                      activeView.type === 'list' && activeView.listId === list.id ? 'active' : ''
-                    }`}
-                    style={{ flex: 1, minWidth: 0 }}
-                    onClick={() => {
-                      onSelectView({ type: 'list', listId: list.id });
-                      setMobileListsOpen(false);
-                    }}
-                  >
-                    <Icon name={list.icon} style={{ color: list.color }} />
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {list.name}
-                    </span>
-                    {list.isPrivate && <Icon name="lock" size={14} />}
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    style={{ width: 34, height: 34, flexShrink: 0 }}
-                    aria-label={list.isFavorite ? `Remove ${list.name} from favorites` : `Favorite ${list.name}`}
-                    aria-pressed={Boolean(list.isFavorite)}
-                    title={list.isFavorite ? 'Unfavorite list' : 'Favorite list'}
-                    onClick={() => updateList(list.id, { isFavorite: !list.isFavorite })}
-                  >
-                    <Icon
-                      name="star"
-                      size={18}
-                      filled={Boolean(list.isFavorite)}
-                      style={{ color: list.isFavorite ? '#d97706' : 'var(--md-on-surface-variant)' }}
-                    />
-                  </button>
-                </div>
-              ))}
-
-              <button
-                type="button"
-                className="nav-item"
-                onClick={() => {
-                  setMobileListsOpen(false);
-                  setCreateListOpen(true);
-                }}
-              >
-                <Icon name="playlist_add" style={{ color: 'var(--md-primary)' }} />
-                <span style={{ color: 'var(--md-primary)', fontWeight: 600 }}>New Custom List</span>
-              </button>
-
-              <div style={{ borderTop: '1px solid var(--md-outline-variant)', margin: '6px 0' }} />
 
               <button
                 type="button"

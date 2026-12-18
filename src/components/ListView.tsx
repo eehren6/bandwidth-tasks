@@ -16,6 +16,7 @@ import { normalizeTaskListDefaults } from '../lib/listDefaults';
 import { ListDefaultsFields } from './ListDefaultsFields';
 import { QuickAddBar } from './QuickAddBar';
 import { TaskCard } from './TaskCard';
+import { ModalDialog } from './ModalDialog';
 import { Icon } from './Icon';
 
 interface ListViewProps {
@@ -44,8 +45,9 @@ export const ListView: React.FC<ListViewProps> = ({
   onOpenNewTask,
   onDeletedList,
 }) => {
-  const { currentUser, allMembers, visibleTasks, tags, updateList, deleteList } = useAppStore();
+  const { currentUser, allMembers, visibleLists, visibleTasks, tags, updateList, deleteList } = useAppStore();
   const [editingList, setEditingList] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [nameDraft, setNameDraft] = useState(list.name);
   const [descDraft, setDescDraft] = useState(list.description || '');
   const [iconDraft, setIconDraft] = useState(list.icon);
@@ -76,6 +78,19 @@ export const ListView: React.FC<ListViewProps> = ({
     list.defaultSort,
     currentUser.bandwidth
   );
+  const activeAssociatedCount = activeTasks.length + somedayTasks.length;
+  const otherLists = useMemo(
+    () => visibleLists.filter((l) => l.id !== list.id),
+    [visibleLists, list.id]
+  );
+  const fallbackList = useMemo(
+    () =>
+      otherLists.find((l) => !l.isPrivate && l.name.trim().toLowerCase() === 'general') ||
+      otherLists.find((l) => !l.isPrivate) ||
+      otherLists[0],
+    [otherLists]
+  );
+  const canDeleteList = otherLists.length > 0;
 
   const groupedActive = useMemo(() => {
     if (list.defaultGroup === 'none') {
@@ -219,6 +234,25 @@ export const ListView: React.FC<ListViewProps> = ({
               <Icon name="palette" size={16} />
               Customize
             </button>
+
+            <button
+              type="button"
+              className="btn btn-outlined btn-sm"
+              style={{
+                color: 'var(--md-error)',
+                borderColor: 'color-mix(in srgb, var(--md-error) 45%, var(--md-outline-variant))',
+              }}
+              disabled={!canDeleteList}
+              title={
+                canDeleteList
+                  ? `Delete "${list.name}" list`
+                  : 'You must keep at least one task list'
+              }
+              onClick={() => setConfirmDeleteOpen(true)}
+            >
+              <Icon name="delete" size={16} />
+              Delete List
+            </button>
           </div>
         </div>
 
@@ -327,10 +361,13 @@ export const ListView: React.FC<ListViewProps> = ({
                 <button
                   type="button"
                   className="btn btn-danger-text btn-sm"
-                  onClick={() => {
-                    deleteList(list.id);
-                    onDeletedList();
-                  }}
+                  disabled={!canDeleteList}
+                  title={
+                    canDeleteList
+                      ? `Delete "${list.name}" list`
+                      : 'You must keep at least one task list'
+                  }
+                  onClick={() => setConfirmDeleteOpen(true)}
                 >
                   Delete List
                 </button>
@@ -418,6 +455,120 @@ export const ListView: React.FC<ListViewProps> = ({
             </div>
           )}
         </section>
+      )}
+      {/* Delete List Confirmation Dialog */}
+      {confirmDeleteOpen && (
+        <ModalDialog
+          onClose={() => setConfirmDeleteOpen(false)}
+          ariaLabel={`Delete list ${list.name}`}
+          surfaceStyle={{ maxWidth: 440 }}
+        >
+          <div className="dialog-header">
+            <h3 style={{ fontSize: 18, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Icon name="delete" size={20} style={{ color: 'var(--md-error)' }} />
+              Delete &ldquo;{list.name}&rdquo;?
+            </h3>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setConfirmDeleteOpen(false)}
+              aria-label="Close delete list confirmation"
+            >
+              <Icon name="close" />
+            </button>
+          </div>
+
+          <div className="dialog-body" style={{ gap: 12 }}>
+            {activeAssociatedCount > 0 ? (
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 12,
+                  background: 'var(--md-error-container)',
+                  color: 'var(--md-on-error-container)',
+                  fontSize: 13.5,
+                  lineHeight: 1.45,
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 8,
+                }}
+              >
+                <Icon name="warning" size={18} style={{ flexShrink: 0, marginTop: 2 }} />
+                <div>
+                  <strong>
+                    This list has {activeAssociatedCount} active{' '}
+                    {activeAssociatedCount === 1 ? 'task' : 'tasks'}
+                    {completedTasks.length > 0
+                      ? ` (and ${completedTasks.length} completed)`
+                      : ''}
+                    .
+                  </strong>{' '}
+                  Choose whether to move {listTasks.length === 1 ? 'it' : 'them'} to{' '}
+                  <strong>{fallbackList?.name || 'General'}</strong> or permanently delete{' '}
+                  {listTasks.length === 1 ? 'it' : 'all tasks'} along with the list.
+                </div>
+              </div>
+            ) : listTasks.length > 0 ? (
+              <p style={{ fontSize: 14, color: 'var(--md-on-surface-variant)', lineHeight: 1.45 }}>
+                This list has no active tasks, but has{' '}
+                <strong>
+                  {listTasks.length} completed/archived {listTasks.length === 1 ? 'task' : 'tasks'}
+                </strong>
+                . Would you like to move {listTasks.length === 1 ? 'it' : 'them'} to{' '}
+                <strong>{fallbackList?.name || 'General'}</strong> or delete everything?
+              </p>
+            ) : (
+              <p style={{ fontSize: 14, color: 'var(--md-on-surface-variant)', lineHeight: 1.45 }}>
+                This list has no tasks. Deleting it cannot be undone.
+              </p>
+            )}
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
+              {listTasks.length > 0 && fallbackList && (
+                <button
+                  type="button"
+                  className="btn btn-filled"
+                  style={{ justifyContent: 'center' }}
+                  onClick={() => {
+                    setConfirmDeleteOpen(false);
+                    deleteList(list.id, { taskAction: 'move', targetListId: fallbackList.id });
+                    onDeletedList();
+                  }}
+                >
+                  <Icon name="drive_file_move" size={18} />
+                  Move Tasks to {fallbackList.name} &amp; Delete List
+                </button>
+              )}
+
+              <button
+                type="button"
+                className="btn btn-outlined"
+                style={{
+                  justifyContent: 'center',
+                  color: 'var(--md-error)',
+                  borderColor: 'var(--md-error)',
+                }}
+                onClick={() => {
+                  setConfirmDeleteOpen(false);
+                  deleteList(list.id, { taskAction: 'delete' });
+                  onDeletedList();
+                }}
+              >
+                <Icon name="delete_forever" size={18} />
+                {listTasks.length > 0 ? 'Delete List & All Tasks' : 'Delete List'}
+              </button>
+
+              <button
+                type="button"
+                className="btn btn-text"
+                style={{ justifyContent: 'center' }}
+                onClick={() => setConfirmDeleteOpen(false)}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </ModalDialog>
       )}
     </div>
   );
