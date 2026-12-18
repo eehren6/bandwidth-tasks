@@ -199,22 +199,40 @@ export function useNoteListTagActions({
         pushToast('You must keep at least one task list');
         return;
       }
+      const otherSharedLists = otherLists.filter((l) => !l.isPrivate);
+      const isSharedList = !targetList.isPrivate;
+      const eligibleFallbacks = isSharedList ? otherSharedLists : otherLists;
+      if (isSharedList && eligibleFallbacks.length === 0) {
+        pushToast('You must keep at least one shared task list');
+        return;
+      }
+
       const taskAction = options?.taskAction ?? 'move';
       const fallbackList =
-        (options?.targetListId ? otherLists.find((l) => l.id === options.targetListId) : undefined) ||
-        otherLists.find((l) => !l.isPrivate && l.name.trim().toLowerCase() === 'general') ||
-        otherLists.find((l) => !l.isPrivate) ||
-        otherLists[0];
+        (options?.targetListId
+          ? eligibleFallbacks.find((l) => l.id === options.targetListId)
+          : undefined) ||
+        eligibleFallbacks.find((l) => !l.isPrivate && l.name.trim().toLowerCase() === 'general') ||
+        eligibleFallbacks.find((l) => !l.isPrivate) ||
+        eligibleFallbacks[0];
       const fallbackId = fallbackList?.id || '';
       const now = new Date().toISOString();
       const affectedTasks = snapshotRef.current.tasks.filter((t) => t.listId === listId);
-      const affectedTaskIds = affectedTasks.map((t) => t.id);
 
       if (taskAction === 'delete') {
-        const deletedIds = new Set(affectedTaskIds);
+        const usersById = snapshotRef.current.users;
+        const isVisibleToDeleter = (t: Task): boolean =>
+          t.ownerId === currentUserUid ||
+          t.assigneeId === currentUserUid ||
+          (!t.isPrivate && Boolean(usersById[t.assigneeId]?.shareTasksWithGroup));
+
+        const tasksToDelete = affectedTasks.filter(isVisibleToDeleter);
+        const hiddenTasksToMove = affectedTasks.filter((t) => !isVisibleToDeleter(t));
+        const deletedIds = new Set(tasksToDelete.map((t) => t.id));
+        const hiddenMoveIds = new Set(hiddenTasksToMove.map((t) => t.id));
         const remainingTasks = snapshotRef.current.tasks.filter((t) => !deletedIds.has(t.id));
         const candidatePaths = new Set<string>();
-        affectedTasks.forEach((t) => {
+        tasksToDelete.forEach((t) => {
           (t.attachments || []).forEach((a) => {
             if (a.storagePath) candidatePaths.add(a.storagePath);
           });
@@ -223,9 +241,16 @@ export function useNoteListTagActions({
         setSnapshot((prev) => ({
           ...prev,
           lists: prev.lists.filter((l) => l.id !== listId),
-          tasks: prev.tasks.filter((t) => !deletedIds.has(t.id)),
+          tasks: prev.tasks
+            .filter((t) => !deletedIds.has(t.id))
+            .map((t) =>
+              hiddenMoveIds.has(t.id) ? { ...t, listId: fallbackId, updatedAt: now } : t
+            ),
         }));
-        affectedTaskIds.forEach((id) => void removeDoc('tasks', id));
+        tasksToDelete.forEach((t) => void removeDoc('tasks', t.id));
+        hiddenTasksToMove.forEach((t) =>
+          void patchDoc('tasks', t.id, { listId: fallbackId, updatedAt: now })
+        );
         void removeDoc('lists', listId);
 
         candidatePaths.forEach((storagePath) => {
@@ -241,13 +266,14 @@ export function useNoteListTagActions({
         });
 
         pushToast(
-          affectedTaskIds.length > 0
-            ? `Deleted "${targetList.name}" and ${affectedTaskIds.length} ${affectedTaskIds.length === 1 ? 'task' : 'tasks'}`
+          tasksToDelete.length > 0
+            ? `Deleted "${targetList.name}" and ${tasksToDelete.length} ${tasksToDelete.length === 1 ? 'task' : 'tasks'}`
             : `Deleted "${targetList.name}"`
         );
         return;
       }
 
+      const affectedTaskIds = affectedTasks.map((t) => t.id);
       setSnapshot((prev) => ({
         ...prev,
         lists: prev.lists.filter((l) => l.id !== listId),
@@ -265,7 +291,7 @@ export function useNoteListTagActions({
           : `Deleted "${targetList.name}"`
       );
     },
-    [visibleLists, snapshotRef, setSnapshot, patchDoc, removeDoc, pushToast]
+    [currentUserUid, visibleLists, snapshotRef, setSnapshot, patchDoc, removeDoc, pushToast]
   );
 
   const createNoteList = useCallback(

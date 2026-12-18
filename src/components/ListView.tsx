@@ -83,14 +83,21 @@ export const ListView: React.FC<ListViewProps> = ({
     () => visibleLists.filter((l) => l.id !== list.id),
     [visibleLists, list.id]
   );
+  const eligibleFallbackLists = useMemo(
+    () => (list.isPrivate ? otherLists : otherLists.filter((l) => !l.isPrivate)),
+    [list.isPrivate, otherLists]
+  );
   const fallbackList = useMemo(
     () =>
-      otherLists.find((l) => !l.isPrivate && l.name.trim().toLowerCase() === 'general') ||
-      otherLists.find((l) => !l.isPrivate) ||
-      otherLists[0],
-    [otherLists]
+      eligibleFallbackLists.find((l) => !l.isPrivate && l.name.trim().toLowerCase() === 'general') ||
+      eligibleFallbackLists.find((l) => !l.isPrivate) ||
+      eligibleFallbackLists[0],
+    [eligibleFallbackLists]
   );
-  const canDeleteList = otherLists.length > 0;
+  const canDeleteList = eligibleFallbackLists.length > 0;
+  const deleteDisabledReason = list.isPrivate
+    ? 'You must keep at least one task list'
+    : 'You must keep at least one shared task list';
 
   const groupedActive = useMemo(() => {
     if (list.defaultGroup === 'none') {
@@ -246,7 +253,7 @@ export const ListView: React.FC<ListViewProps> = ({
               title={
                 canDeleteList
                   ? `Delete "${list.name}" list`
-                  : 'You must keep at least one task list'
+                  : deleteDisabledReason
               }
               onClick={() => setConfirmDeleteOpen(true)}
             >
@@ -550,7 +557,11 @@ export const ListView: React.FC<ListViewProps> = ({
                 }}
                 onClick={() => {
                   setConfirmDeleteOpen(false);
-                  deleteList(list.id, { taskAction: 'delete' });
+                  if (listTasks.length > 0) {
+                    deleteList(list.id, { taskAction: 'delete', targetListId: fallbackList?.id });
+                  } else {
+                    deleteList(list.id, { taskAction: 'move', targetListId: fallbackList?.id });
+                  }
                   onDeletedList();
                 }}
               >

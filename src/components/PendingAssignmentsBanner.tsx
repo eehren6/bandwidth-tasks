@@ -109,6 +109,7 @@ export const PendingAssignmentsBanner: React.FC<PendingAssignmentsBannerProps> =
                   <button
                     type="button"
                     className="btn btn-outlined btn-sm"
+                    aria-expanded={decliningTaskId === task.id}
                     onClick={() => {
                       if (decliningTaskId === task.id) {
                         setDecliningTaskId(null);
