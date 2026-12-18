@@ -90,6 +90,8 @@ export interface Task {
   clearedFromTodayAt?: string | null;
   /** When true, archives a missed recurring task so it stays in past-day Bandwidth/History without cluttering Overdue or All Tasks */
   archived?: boolean;
+  /** UID of the member who last updated this task (used for live sync & shared update alerts) */
+  updatedByUid?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -207,6 +209,8 @@ export interface Note {
   checklist: NoteChecklistItem[];
   attachments: NoteAttachment[];
   customFields: NoteCustomField[];
+  /** UID of the member who last updated this note (used for live sync & shared update alerts) */
+  updatedByUid?: string | null;
   createdAt: string;
   updatedAt: string;
 }

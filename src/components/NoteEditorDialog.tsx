@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Note,
   NoteAttachment,
@@ -30,6 +30,18 @@ import { formatNoteForShare } from '../lib/shareFormat';
 import { MemberPickerChips } from './MemberPickerChips';
 import { Icon } from './Icon';
 import { ImageLightbox, ModalDialog } from './ModalDialog';
+import { LiveSyncBadge, RealtimeConflictBanner } from './RealtimeSyncBanner';
+import { registerOpenEditor } from '../lib/activeEditorRegistry';
+import {
+  ConflictResolutionStrategy,
+  extractNoteEditableFields,
+  getSharedNoteParticipantUids,
+  mergeKeyedItems3Way,
+  mergeNote3Way,
+  NoteEditableFields,
+  resolveConflicts,
+  ThreeWayMergeResult,
+} from '../lib/realtimeMerge';
 
 export interface NoteEditorPrefill {
   title?: string;
@@ -123,10 +135,151 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
   const [fieldValue, setFieldValue] = useState('');
   const [fieldMasked, setFieldMasked] = useState(true);
 
+  // Real-time live sync & conflict resolution state
+  const liveNote = existingNote ? allNotes.find((n) => n.id === existingNote.id) : undefined;
+  const isSharedLive = Boolean(
+    existingNote &&
+      getSharedNoteParticipantUids({
+        isPrivate,
+        ownerId: existingNote.ownerId,
+        assignedUserIds,
+      }).length >= 2
+  );
+  const baseFieldsRef = useRef<NoteEditableFields | null>(
+    existingNote ? extractNoteEditableFields(existingNote) : null
+  );
+  const lastSyncedUpdatedAtRef = useRef<string>(existingNote?.updatedAt || '');
+  const [lastRemoteSyncLabel, setLastRemoteSyncLabel] = useState<string | null>(null);
+  const [highlightedChecklistIds, setHighlightedChecklistIds] = useState<string[]>([]);
+  const [pendingConflict, setPendingConflict] = useState<{
+    editorName: string;
+    mergeResult: ThreeWayMergeResult<NoteEditableFields>;
+    remoteNote: Note;
+    isPreSavePrompt: boolean;
+  } | null>(null);
+
+  const localFieldsRef = useRef<NoteEditableFields>({
+    title,
+    content,
+    noteListId,
+    color,
+    pinned,
+    isPrivate,
+    assignedUserIds,
+    tagIds,
+    checklist,
+    attachments,
+    customFields,
+  });
+  localFieldsRef.current = {
+    title,
+    content,
+    noteListId,
+    color,
+    pinned,
+    isPrivate,
+    assignedUserIds,
+    tagIds,
+    checklist,
+    attachments,
+    customFields,
+  };
+
+  useEffect(() => {
+    if (!existingNote?.id) return;
+    return registerOpenEditor('note', existingNote.id);
+  }, [existingNote?.id]);
+
+  const applyEditableFieldsToState = (fields: NoteEditableFields) => {
+    setTitle(fields.title);
+    setContent(fields.content);
+    setNoteListId(fields.noteListId);
+    setColor(fields.color);
+    setPinned(fields.pinned);
+    setIsPrivate(fields.isPrivate);
+    setAssignedUserIds(fields.assignedUserIds);
+    setTagIds(fields.tagIds);
+    setChecklist(fields.checklist);
+    setAttachments(fields.attachments);
+    setCustomFields(fields.customFields);
+  };
+
+  const syncChecklistLive = (nextChecklist: NoteChecklistItem[]) => {
+    if (existingNote && isSharedLive && baseFieldsRef.current) {
+      const remoteChecklist = liveNote?.checklist ?? baseFieldsRef.current.checklist;
+      const merged = mergeKeyedItems3Way<NoteChecklistItem>(
+        baseFieldsRef.current.checklist,
+        nextChecklist,
+        remoteChecklist,
+        'text'
+      );
+      setChecklist(merged.merged);
+      baseFieldsRef.current = { ...baseFieldsRef.current, checklist: merged.merged };
+      if (initialNoteSnapshotRef.current) {
+        initialNoteSnapshotRef.current = {
+          ...initialNoteSnapshotRef.current,
+          checklist: merged.merged,
+        };
+      }
+      updateNote(existingNote.id, { checklist: merged.merged });
+      return;
+    }
+    setChecklist(nextChecklist);
+  };
+
+  useEffect(() => {
+    if (!existingNote || !liveNote || !baseFieldsRef.current) return;
+    if (liveNote.updatedAt === lastSyncedUpdatedAtRef.current) return;
+
+    if (liveNote.updatedByUid === currentUser.uid) {
+      lastSyncedUpdatedAtRef.current = liveNote.updatedAt;
+      return;
+    }
+
+    const remoteFields = extractNoteEditableFields(liveNote);
+    const mergeResult = mergeNote3Way(baseFieldsRef.current, localFieldsRef.current, remoteFields);
+    const editor = allMembers.find((m) => m.uid === liveNote.updatedByUid);
+    const editorName = editor?.displayName || 'Teammate';
+
+    if (mergeResult.autoMergedFields.length > 0) {
+      applyEditableFieldsToState(mergeResult.merged);
+      if (initialNoteSnapshotRef.current) {
+        const nextSnap: Partial<Note> = { ...initialNoteSnapshotRef.current };
+        for (const field of mergeResult.autoMergedFields) {
+          (nextSnap as Record<string, unknown>)[field] = (
+            mergeResult.merged as unknown as Record<string, unknown>
+          )[field];
+        }
+        initialNoteSnapshotRef.current = nextSnap;
+      }
+    }
+
+    if (mergeResult.remotelyChangedItemIds.length > 0) {
+      setHighlightedChecklistIds(mergeResult.remotelyChangedItemIds);
+      window.setTimeout(() => setHighlightedChecklistIds([]), 2200);
+    }
+
+    setLastRemoteSyncLabel(`Updated by ${editorName}`);
+    window.setTimeout(() => setLastRemoteSyncLabel(null), 4000);
+
+    if (mergeResult.conflicts.length > 0) {
+      setPendingConflict({
+        editorName,
+        mergeResult,
+        remoteNote: liveNote,
+        isPreSavePrompt: false,
+      });
+    } else {
+      baseFieldsRef.current = remoteFields;
+      lastSyncedUpdatedAtRef.current = liveNote.updatedAt;
+      setPendingConflict(null);
+    }
+  }, [existingNote, liveNote, currentUser.uid, allMembers]);
+
   const addChecklistItem = () => {
     const items = buildChecklistItemsFromText(newCheckItem);
     if (items.length === 0) return;
-    setChecklist((prev) => [...prev, ...items]);
+    syncChecklistLive([...checklist, ...items]);
     setNewCheckItem('');
     if (items.length > 1) {
       pushToast(`Added ${items.length} checklist items`);
@@ -139,7 +292,7 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
     const items = buildChecklistItemsFromText(pasted);
     if (items.length <= 1) return;
     e.preventDefault();
-    setChecklist((prev) => [...prev, ...items]);
+    syncChecklistLive([...checklist, ...items]);
     setNewCheckItem('');
     pushToast(`Added ${items.length} checklist items`);
   };
@@ -270,6 +423,55 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
       : null
   );
 
+  const finalizeAndCommitNote = (payload: NoteEditableFields) => {
+    const normalizedPayload = {
+      ...payload,
+      title: payload.title.trim() || 'Untitled Note',
+      assignedUserIds: payload.isPrivate ? [currentUser.uid] : payload.assignedUserIds,
+    };
+    if (existingNote) {
+      const deltaPatch = initialNoteSnapshotRef.current
+        ? (buildChangedFieldsPatch(initialNoteSnapshotRef.current, normalizedPayload) as Partial<Note>)
+        : normalizedPayload;
+      if (Object.keys(deltaPatch).length > 0) {
+        updateNote(existingNote.id, deltaPatch);
+      }
+    } else {
+      createNote(normalizedPayload);
+    }
+    pendingDeletions.forEach((p) => {
+      const stillReferencedByNote = allNotes.some(
+        (n) => n.id !== existingNote?.id && (n.attachments || []).some((a) => a.storagePath === p)
+      );
+      const stillReferencedByTask = allTasks.some((t) =>
+        (t.attachments || []).some((a) => a.storagePath === p)
+      );
+      if (!stillReferencedByNote && !stillReferencedByTask) {
+        void deleteAttachmentFromStorage(p);
+      }
+    });
+    onClose();
+  };
+
+  const handleResolveConflict = (strategy: ConflictResolutionStrategy) => {
+    if (!pendingConflict) return;
+    const resolved = resolveConflicts(
+      pendingConflict.mergeResult,
+      strategy,
+      pendingConflict.editorName
+    );
+    const remoteFields = extractNoteEditableFields(pendingConflict.remoteNote);
+    baseFieldsRef.current = remoteFields;
+    initialNoteSnapshotRef.current = remoteFields;
+    lastSyncedUpdatedAtRef.current = pendingConflict.remoteNote.updatedAt;
+    applyEditableFieldsToState(resolved);
+    const wasPreSave = pendingConflict.isPreSavePrompt;
+    setPendingConflict(null);
+    if (wasPreSave) {
+      finalizeAndCommitNote(resolved);
+    }
+  };
+
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     if (uploading) return;
@@ -291,7 +493,7 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
     ) {
       return;
     }
-    const payload = {
+    const payload: NoteEditableFields = {
       title: title.trim() || 'Untitled Note',
       content,
       noteListId,
@@ -304,32 +506,85 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
       attachments,
       customFields: finalCustomFields,
     };
-    if (existingNote) {
-      const deltaPatch = initialNoteSnapshotRef.current
-        ? (buildChangedFieldsPatch(initialNoteSnapshotRef.current, payload) as Partial<Note>)
-        : payload;
-      if (Object.keys(deltaPatch).length > 0) {
-        updateNote(existingNote.id, deltaPatch);
+
+    if (existingNote && pendingConflict) {
+      const freshMerge = mergeNote3Way(
+        baseFieldsRef.current || extractNoteEditableFields(existingNote),
+        payload,
+        extractNoteEditableFields(liveNote || pendingConflict.remoteNote)
+      );
+      if (freshMerge.conflicts.length > 0) {
+        setPendingConflict({
+          ...pendingConflict,
+          mergeResult: freshMerge,
+          remoteNote: liveNote || pendingConflict.remoteNote,
+          isPreSavePrompt: true,
+        });
+        return;
       }
-    } else {
-      createNote(payload);
+      finalizeAndCommitNote(freshMerge.merged);
+      return;
     }
-    pendingDeletions.forEach((p) => {
-      const stillReferencedByNote = allNotes.some(
-        (n) => n.id !== existingNote?.id && (n.attachments || []).some((a) => a.storagePath === p)
+
+    if (
+      existingNote &&
+      liveNote &&
+      baseFieldsRef.current &&
+      liveNote.updatedAt !== lastSyncedUpdatedAtRef.current &&
+      liveNote.updatedByUid &&
+      liveNote.updatedByUid !== currentUser.uid
+    ) {
+      const freshMerge = mergeNote3Way(
+        baseFieldsRef.current,
+        payload,
+        extractNoteEditableFields(liveNote)
       );
-      const stillReferencedByTask = allTasks.some((t) =>
-        (t.attachments || []).some((a) => a.storagePath === p)
-      );
-      if (!stillReferencedByNote && !stillReferencedByTask) {
-        void deleteAttachmentFromStorage(p);
+      if (freshMerge.conflicts.length > 0) {
+        const editor = allMembers.find((m) => m.uid === liveNote.updatedByUid);
+        setPendingConflict({
+          editorName: editor?.displayName || 'Teammate',
+          mergeResult: freshMerge,
+          remoteNote: liveNote,
+          isPreSavePrompt: true,
+        });
+        return;
       }
-    });
-    onClose();
+      finalizeAndCommitNote(freshMerge.merged);
+      return;
+    }
+
+    finalizeAndCommitNote(payload);
   };
 
-  const currentSignature = JSON.stringify({
-    title: title.trim(),
+  const buildNoteSignature = (src: {
+    title?: string;
+    content?: string;
+    noteListId?: string | null;
+    color?: string | null;
+    pinned?: boolean;
+    isPrivate?: boolean;
+    assignedUserIds?: string[];
+    tagIds?: string[];
+    checklist?: NoteChecklistItem[];
+    attachments?: NoteAttachment[];
+    customFields?: NoteCustomField[];
+  }) =>
+    JSON.stringify({
+      title: (src.title || '').trim(),
+      content: src.content || '',
+      noteListId: src.noteListId ?? null,
+      color: src.color ?? null,
+      pinned: Boolean(src.pinned),
+      isPrivate: Boolean(src.isPrivate),
+      assignedUserIds: src.assignedUserIds || [],
+      tagIds: src.tagIds || [],
+      checklist: src.checklist || [],
+      attachments: (src.attachments || []).map((a) => a.id),
+      customFields: src.customFields || [],
+    });
+
+  const currentSignature = buildNoteSignature({
+    title,
     content,
     noteListId,
     color,
@@ -338,15 +593,19 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
     assignedUserIds,
     tagIds,
     checklist,
-    attachments: attachments.map((a) => a.id),
+    attachments,
     customFields,
   });
   const initialSignatureRef = useRef<string | null>(null);
   if (initialSignatureRef.current === null) {
     initialSignatureRef.current = currentSignature;
   }
+  const baselineSignature =
+    existingNote && initialNoteSnapshotRef.current
+      ? buildNoteSignature(initialNoteSnapshotRef.current)
+      : initialSignatureRef.current;
   const isDirty =
-    currentSignature !== initialSignatureRef.current ||
+    currentSignature !== baselineSignature ||
     unsavedUploads.length > 0 ||
     newCheckItem.trim().length > 0 ||
     fieldValue.trim().length > 0;
@@ -402,8 +661,9 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
       onPaste={handlePaste}
     >
       <div className="dialog-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <h2 style={{ fontSize: 18 }}>{existingNote ? 'Edit Note' : 'New Note'}</h2>
+            <LiveSyncBadge isShared={isSharedLive} lastRemoteSyncLabel={lastRemoteSyncLabel} />
             <button
               type="button"
               className={`chip ${pinned ? 'selected' : ''}`}
@@ -431,6 +691,17 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
         </div>
 
         <div className="dialog-body">
+          {pendingConflict && (
+            <RealtimeConflictBanner
+              editorName={pendingConflict.editorName}
+              conflicts={pendingConflict.mergeResult.conflicts}
+              isPreSavePrompt={pendingConflict.isPreSavePrompt}
+              onResolve={handleResolveConflict}
+              onDismissPreSave={() =>
+                setPendingConflict((prev) => (prev ? { ...prev, isPreSavePrompt: false } : null))
+              }
+            />
+          )}
           <div className="field-group">
             <label className="field-label">Title</label>
             <input
@@ -462,31 +733,45 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
               <Icon name="checklist" size={18} style={{ color: 'var(--md-primary)' }} />
               Checklist / List Items ({checklist.length})
             </div>
-            {checklist.map((item) => (
-              <div key={item.id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <input
-                  type="checkbox"
-                  checked={item.done}
-                  onChange={() =>
-                    setChecklist((prev) =>
-                      prev.map((c) => (c.id === item.id ? { ...c, done: !c.done } : c))
-                    )
-                  }
-                />
-                <span style={{ flex: 1, textDecoration: item.done ? 'line-through' : 'none' }}>
-                  {item.text}
-                </span>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  style={{ width: 26, height: 26 }}
-                  aria-label={`Remove item ${item.text}`}
-                  onClick={() => setChecklist((prev) => prev.filter((c) => c.id !== item.id))}
+            {checklist.map((item) => {
+              const isRemotelyUpdated = highlightedChecklistIds.includes(item.id);
+              return (
+                <div
+                  key={item.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '2px 4px',
+                    borderRadius: 8,
+                    background: isRemotelyUpdated ? 'rgba(22, 163, 74, 0.14)' : 'transparent',
+                    transition: 'background 0.4s ease',
+                  }}
                 >
-                  <Icon name="close" size={15} />
-                </button>
-              </div>
-            ))}
+                  <input
+                    type="checkbox"
+                    checked={item.done}
+                    onChange={() =>
+                      syncChecklistLive(
+                        checklist.map((c) => (c.id === item.id ? { ...c, done: !c.done } : c))
+                      )
+                    }
+                  />
+                  <span style={{ flex: 1, textDecoration: item.done ? 'line-through' : 'none' }}>
+                    {item.text}
+                  </span>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    style={{ width: 26, height: 26 }}
+                    aria-label={`Remove item ${item.text}`}
+                    onClick={() => syncChecklistLive(checklist.filter((c) => c.id !== item.id))}
+                  >
+                    <Icon name="close" size={15} />
+                  </button>
+                </div>
+              );
+            })}
             <div style={{ display: 'flex', gap: 8 }}>
               <input
                 type="text"

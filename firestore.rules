@@ -273,5 +273,9 @@ service cloud.firestore {
     match /testEmailRateLimits/{uid} {
       allow read, write: if false;
     }
+
+    match /sharedUpdateNotifCooldowns/{docId} {
+      allow read, write: if false;
+    }
   }
 }

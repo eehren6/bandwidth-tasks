@@ -50,6 +50,7 @@ export function normalizeTask(raw: Partial<Task> & { id?: string }, fallbackId =
     completedAt: raw.completedAt ?? null,
     clearedFromTodayAt: raw.clearedFromTodayAt ?? null,
     archived: Boolean(raw.archived),
+    updatedByUid: typeof raw.updatedByUid === 'string' && raw.updatedByUid ? raw.updatedByUid : null,
     createdAt: raw.createdAt || new Date(0).toISOString(),
     updatedAt: raw.updatedAt || new Date(0).toISOString(),
   };
@@ -117,6 +118,7 @@ export function normalizeNote(raw: Partial<Note> & { id?: string }, fallbackId =
     checklist: Array.isArray(raw.checklist) ? raw.checklist : [],
     attachments: Array.isArray(raw.attachments) ? raw.attachments : [],
     customFields: Array.isArray(raw.customFields) ? raw.customFields : [],
+    updatedByUid: typeof raw.updatedByUid === 'string' && raw.updatedByUid ? raw.updatedByUid : null,
     createdAt: raw.createdAt || new Date(0).toISOString(),
     updatedAt: raw.updatedAt || new Date(0).toISOString(),
   };

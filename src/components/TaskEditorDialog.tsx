@@ -26,6 +26,18 @@ import { MemberPickerChips } from './MemberPickerChips';
 import { Icon } from './Icon';
 import { ImageLightbox, ModalDialog } from './ModalDialog';
 import { RecurringScopeDialog } from './RecurringScopeDialog';
+import { LiveSyncBadge, RealtimeConflictBanner } from './RealtimeSyncBanner';
+import { registerOpenEditor } from '../lib/activeEditorRegistry';
+import {
+  ConflictResolutionStrategy,
+  extractTaskEditableFields,
+  getSharedTaskParticipantUids,
+  mergeKeyedItems3Way,
+  mergeTask3Way,
+  resolveConflicts,
+  TaskEditableFields,
+  ThreeWayMergeResult,
+} from '../lib/realtimeMerge';
 
 interface TaskEditorDialogProps {
   existingTask?: Task | null;
@@ -272,10 +284,177 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
     });
   };
 
+  const liveTask = existingTask ? tasks.find((t) => t.id === existingTask.id) : undefined;
+  const isSharedLive = Boolean(
+    existingTask &&
+      getSharedTaskParticipantUids({
+        isPrivate,
+        ownerId: existingTask.ownerId,
+        assigneeId: assigneeIds[0] || existingTask.assigneeId,
+        sharedAssigneeIds: assigneeIds.length > 1 ? assigneeIds : existingTask.sharedAssigneeIds,
+        watcherUids: existingTask.watcherUids,
+      }).length >= 2
+  );
+  const baseFieldsRef = useRef<TaskEditableFields | null>(
+    existingTask ? extractTaskEditableFields(existingTask) : null
+  );
+  const lastSyncedUpdatedAtRef = useRef<string>(existingTask?.updatedAt || '');
+  const [lastRemoteSyncLabel, setLastRemoteSyncLabel] = useState<string | null>(null);
+  const [highlightedSubtaskIds, setHighlightedSubtaskIds] = useState<string[]>([]);
+  const [pendingConflict, setPendingConflict] = useState<{
+    editorName: string;
+    mergeResult: ThreeWayMergeResult<TaskEditableFields>;
+    remoteTask: Task;
+    isPreSavePrompt: boolean;
+  } | null>(null);
+
+  const localFieldsRef = useRef<TaskEditableFields>({
+    title,
+    notes,
+    listId,
+    isPrivate,
+    assigneeId: assigneeIds[0] || currentUser.uid,
+    scheduledDate: isSomeday ? null : scheduledDate || null,
+    scheduledTime: isSomeday ? null : scheduledTime || null,
+    isSomeday,
+    durationMinutes,
+    complexity,
+    priority,
+    bandwidthOverridePct: bandwidthOverride,
+    tagIds,
+    subtasks,
+    attachments,
+    reminders,
+    recurrence: builtRecurrence,
+  });
+  localFieldsRef.current = {
+    title,
+    notes,
+    listId,
+    isPrivate,
+    assigneeId: assigneeIds[0] || currentUser.uid,
+    scheduledDate: isSomeday ? null : scheduledDate || null,
+    scheduledTime: isSomeday ? null : scheduledTime || null,
+    isSomeday,
+    durationMinutes,
+    complexity,
+    priority,
+    bandwidthOverridePct: bandwidthOverride,
+    tagIds,
+    subtasks,
+    attachments,
+    reminders,
+    recurrence: builtRecurrence,
+  };
+
+  useEffect(() => {
+    if (!existingTask?.id) return;
+    return registerOpenEditor('task', existingTask.id);
+  }, [existingTask?.id]);
+
+  const applyTaskFieldsToState = (fields: TaskEditableFields) => {
+    setTitle(fields.title);
+    setNotes(fields.notes);
+    setListId(fields.listId);
+    setIsPrivate(fields.isPrivate);
+    setAssigneeIds([fields.assigneeId]);
+    setIsSomeday(fields.isSomeday);
+    setScheduledDate(fields.scheduledDate ?? '');
+    setScheduledTime(fields.scheduledTime ?? '');
+    setDurationMinutes(fields.durationMinutes);
+    setComplexity(fields.complexity);
+    setPriority(fields.priority);
+    setBandwidthOverride(fields.bandwidthOverridePct);
+    setTagIds(fields.tagIds);
+    setSubtasks(fields.subtasks);
+    setAttachments(fields.attachments);
+    setReminders(fields.reminders);
+    setHasRecurrence(Boolean(fields.recurrence));
+    if (fields.recurrence) {
+      setRecMode(fields.recurrence.mode);
+      setRecInterval(fields.recurrence.interval);
+      setRecUnit(fields.recurrence.unit);
+      setRecWeekdays(fields.recurrence.weekdays ?? [1, 3, 5]);
+      setRecEndDate(fields.recurrence.endDate ?? '');
+    }
+  };
+
+  const syncSubtasksLive = (nextSubtasks: Subtask[]) => {
+    if (existingTask && isSharedLive && baseFieldsRef.current) {
+      const remoteSubtasks = liveTask?.subtasks ?? baseFieldsRef.current.subtasks;
+      const merged = mergeKeyedItems3Way<Subtask>(
+        baseFieldsRef.current.subtasks,
+        nextSubtasks,
+        remoteSubtasks,
+        'title'
+      );
+      setSubtasks(merged.merged);
+      baseFieldsRef.current = { ...baseFieldsRef.current, subtasks: merged.merged };
+      if (initialTaskSnapshotRef.current) {
+        initialTaskSnapshotRef.current = {
+          ...initialTaskSnapshotRef.current,
+          subtasks: merged.merged,
+        };
+      }
+      updateTask(existingTask.id, { subtasks: merged.merged });
+      return;
+    }
+    setSubtasks(nextSubtasks);
+  };
+
+  useEffect(() => {
+    if (!existingTask || !liveTask || !baseFieldsRef.current) return;
+    if (liveTask.updatedAt === lastSyncedUpdatedAtRef.current) return;
+
+    if (liveTask.updatedByUid === currentUser.uid) {
+      lastSyncedUpdatedAtRef.current = liveTask.updatedAt;
+      return;
+    }
+
+    const remoteFields = extractTaskEditableFields(liveTask);
+    const mergeResult = mergeTask3Way(baseFieldsRef.current, localFieldsRef.current, remoteFields);
+    const editor = allMembers.find((m) => m.uid === liveTask.updatedByUid);
+    const editorName = editor?.displayName || 'Teammate';
+
+    if (mergeResult.autoMergedFields.length > 0) {
+      applyTaskFieldsToState(mergeResult.merged);
+      if (initialTaskSnapshotRef.current) {
+        const nextSnap: Partial<Task> = { ...initialTaskSnapshotRef.current };
+        for (const field of mergeResult.autoMergedFields) {
+          (nextSnap as Record<string, unknown>)[field] = (
+            mergeResult.merged as unknown as Record<string, unknown>
+          )[field];
+        }
+        initialTaskSnapshotRef.current = nextSnap;
+      }
+    }
+
+    if (mergeResult.remotelyChangedItemIds.length > 0) {
+      setHighlightedSubtaskIds(mergeResult.remotelyChangedItemIds);
+      window.setTimeout(() => setHighlightedSubtaskIds([]), 2200);
+    }
+
+    setLastRemoteSyncLabel(`Updated by ${editorName}`);
+    window.setTimeout(() => setLastRemoteSyncLabel(null), 4000);
+
+    if (mergeResult.conflicts.length > 0) {
+      setPendingConflict({
+        editorName,
+        mergeResult,
+        remoteTask: liveTask,
+        isPreSavePrompt: false,
+      });
+    } else {
+      baseFieldsRef.current = remoteFields;
+      lastSyncedUpdatedAtRef.current = liveTask.updatedAt;
+      setPendingConflict(null);
+    }
+  }, [existingTask, liveTask, currentUser.uid, allMembers]);
+
   const addSubtask = () => {
     if (!newSubtaskTitle.trim()) return;
-    setSubtasks((prev) => [
-      ...prev,
+    syncSubtasksLive([
+      ...subtasks,
       { id: `st-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, title: newSubtaskTitle.trim(), done: false },
     ]);
     setNewSubtaskTitle('');
@@ -442,6 +621,44 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
     onClose();
   };
 
+  const handleResolveConflict = (strategy: ConflictResolutionStrategy) => {
+    if (!pendingConflict) return;
+    const resolved = resolveConflicts(
+      pendingConflict.mergeResult,
+      strategy,
+      pendingConflict.editorName
+    );
+    const remoteFields = extractTaskEditableFields(pendingConflict.remoteTask);
+    baseFieldsRef.current = remoteFields;
+    initialTaskSnapshotRef.current = {
+      ...initialTaskSnapshotRef.current,
+      ...remoteFields,
+    };
+    lastSyncedUpdatedAtRef.current = pendingConflict.remoteTask.updatedAt;
+    applyTaskFieldsToState(resolved);
+    const wasPreSave = pendingConflict.isPreSavePrompt;
+    setPendingConflict(null);
+    if (wasPreSave) {
+      const effectiveAssignees = resolved.isPrivate
+        ? [currentUser.uid]
+        : [resolved.assigneeId];
+      const payload = {
+        basePayload: {
+          ...resolved,
+          title: resolved.title.trim() || 'Untitled Task',
+        },
+        effectiveAssignees,
+        sharedMeta: effectiveAssignees.length > 1 ? effectiveAssignees : undefined,
+      };
+      if (isExistingRepeatingTask) {
+        setPendingEditData(payload);
+        setScopePromptMode('edit');
+        return;
+      }
+      commitSave(payload);
+    }
+  };
+
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     if (uploadingImage || !title.trim()) return;
@@ -473,6 +690,80 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
       recurrence: builtRecurrence,
       reminders,
     };
+
+    if (existingTask && pendingConflict) {
+      const freshMerge = mergeTask3Way(
+        baseFieldsRef.current || extractTaskEditableFields(existingTask),
+        localFieldsRef.current,
+        extractTaskEditableFields(liveTask || pendingConflict.remoteTask)
+      );
+      if (freshMerge.conflicts.length > 0) {
+        setPendingConflict({
+          ...pendingConflict,
+          mergeResult: freshMerge,
+          remoteTask: liveTask || pendingConflict.remoteTask,
+          isPreSavePrompt: true,
+        });
+        return;
+      }
+      const mergedPayload = {
+        basePayload: {
+          ...freshMerge.merged,
+          title: freshMerge.merged.title.trim() || 'Untitled Task',
+          sharedAssigneeIds: sharedMeta,
+        },
+        effectiveAssignees,
+        sharedMeta,
+      };
+      if (isExistingRepeatingTask) {
+        setPendingEditData(mergedPayload);
+        setScopePromptMode('edit');
+        return;
+      }
+      commitSave(mergedPayload);
+      return;
+    }
+
+    if (
+      existingTask &&
+      liveTask &&
+      baseFieldsRef.current &&
+      liveTask.updatedAt !== lastSyncedUpdatedAtRef.current &&
+      liveTask.updatedByUid &&
+      liveTask.updatedByUid !== currentUser.uid
+    ) {
+      const freshMerge = mergeTask3Way(
+        baseFieldsRef.current,
+        localFieldsRef.current,
+        extractTaskEditableFields(liveTask)
+      );
+      if (freshMerge.conflicts.length > 0) {
+        const editor = allMembers.find((m) => m.uid === liveTask.updatedByUid);
+        setPendingConflict({
+          editorName: editor?.displayName || 'Teammate',
+          mergeResult: freshMerge,
+          remoteTask: liveTask,
+          isPreSavePrompt: true,
+        });
+        return;
+      }
+      const mergedPayload = {
+        basePayload: {
+          ...freshMerge.merged,
+          title: freshMerge.merged.title.trim() || 'Untitled Task',
+          sharedAssigneeIds: sharedMeta,
+        },
+        effectiveAssignees,
+        sharedMeta,
+      };
+      if (isExistingRepeatingTask) {
+        setPendingEditData(mergedPayload);
+        setScopePromptMode('edit');
+        return;
+      }
+      commitSave(mergedPayload);
+      return;
+    }
 
     const payload = { basePayload, effectiveAssignees, sharedMeta };
     if (isExistingRepeatingTask) {
@@ -517,8 +808,47 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
     }
   };
 
-  const currentSignature = JSON.stringify({
-    title: title.trim(),
+  const buildTaskSignature = (src: {
+    title?: string;
+    notes?: string;
+    listId?: string;
+    isPrivate?: boolean;
+    assigneeIds?: string[];
+    isSomeday?: boolean;
+    scheduledDate?: string | null;
+    scheduledTime?: string | null;
+    durationMinutes?: number | null;
+    complexity?: ComplexityLevel | null;
+    priority?: TaskPriority;
+    bandwidthOverride?: number | null;
+    tagIds?: string[];
+    subtasks?: Subtask[];
+    attachments?: NoteAttachment[];
+    reminders?: TaskReminder[];
+    recurrence?: RecurrenceRule | null;
+  }) =>
+    JSON.stringify({
+      title: (src.title || '').trim(),
+      notes: src.notes || '',
+      listId: src.listId || '',
+      isPrivate: Boolean(src.isPrivate),
+      assigneeIds: src.assigneeIds || [],
+      isSomeday: Boolean(src.isSomeday),
+      scheduledDate: src.scheduledDate || '',
+      scheduledTime: src.scheduledTime || '',
+      durationMinutes: src.durationMinutes ?? null,
+      complexity: src.complexity ?? null,
+      priority: src.priority ?? 'none',
+      bandwidthOverride: src.bandwidthOverride ?? null,
+      tagIds: src.tagIds || [],
+      subtasks: src.subtasks || [],
+      attachments: (src.attachments || []).map((a) => a.id),
+      reminders: src.reminders || [],
+      recurrence: src.recurrence ?? null,
+    });
+
+  const currentSignature = buildTaskSignature({
+    title,
     notes,
     listId,
     isPrivate,
@@ -532,20 +862,39 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
     bandwidthOverride,
     tagIds,
     subtasks,
-    attachments: attachments.map((a) => a.id),
+    attachments,
     reminders,
-    hasRecurrence,
-    recMode,
-    recInterval,
-    recUnit,
-    recWeekdays,
-    recEndDate,
+    recurrence: builtRecurrence,
   });
   const initialSignatureRef = useRef<string | null>(null);
   if (initialSignatureRef.current === null) {
     initialSignatureRef.current = currentSignature;
   }
-  const isDirty = currentSignature !== initialSignatureRef.current || unsavedUploads.length > 0;
+  const baselineSignature =
+    existingTask && initialTaskSnapshotRef.current
+      ? buildTaskSignature({
+          title: initialTaskSnapshotRef.current.title,
+          notes: initialTaskSnapshotRef.current.notes,
+          listId: initialTaskSnapshotRef.current.listId,
+          isPrivate: initialTaskSnapshotRef.current.isPrivate,
+          assigneeIds: initialTaskSnapshotRef.current.assigneeId
+            ? [initialTaskSnapshotRef.current.assigneeId]
+            : [],
+          isSomeday: initialTaskSnapshotRef.current.isSomeday,
+          scheduledDate: initialTaskSnapshotRef.current.scheduledDate,
+          scheduledTime: initialTaskSnapshotRef.current.scheduledTime,
+          durationMinutes: initialTaskSnapshotRef.current.durationMinutes,
+          complexity: initialTaskSnapshotRef.current.complexity,
+          priority: initialTaskSnapshotRef.current.priority,
+          bandwidthOverride: initialTaskSnapshotRef.current.bandwidthOverridePct,
+          tagIds: initialTaskSnapshotRef.current.tagIds,
+          subtasks: initialTaskSnapshotRef.current.subtasks,
+          attachments: initialTaskSnapshotRef.current.attachments,
+          reminders: initialTaskSnapshotRef.current.reminders,
+          recurrence: initialTaskSnapshotRef.current.recurrence,
+        })
+      : initialSignatureRef.current;
+  const isDirty = currentSignature !== baselineSignature || unsavedUploads.length > 0;
 
   const handleCancel = () => {
     if (uploadingImage) {
@@ -590,7 +939,10 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
       onPaste={handlePaste}
     >
       <div className="dialog-header">
-        <h2 style={{ fontSize: 18 }}>{existingTask ? 'Edit Task' : 'New Task'}</h2>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <h2 style={{ fontSize: 18 }}>{existingTask ? 'Edit Task' : 'New Task'}</h2>
+          <LiveSyncBadge isShared={isSharedLive} lastRemoteSyncLabel={lastRemoteSyncLabel} />
+        </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
           <button
             type="button"
@@ -608,6 +960,17 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
       </div>
 
         <div className="dialog-body task-editor-body">
+          {pendingConflict && (
+            <RealtimeConflictBanner
+              editorName={pendingConflict.editorName}
+              conflicts={pendingConflict.mergeResult.conflicts}
+              isPreSavePrompt={pendingConflict.isPreSavePrompt}
+              onResolve={handleResolveConflict}
+              onDismissPreSave={() =>
+                setPendingConflict((prev) => (prev ? { ...prev, isPreSavePrompt: false } : null))
+              }
+            />
+          )}
           {/* SECTION 1: Title, Notes & Images */}
           <div className="editor-section">
             <div className="editor-section-header">
@@ -1334,31 +1697,45 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
               </span>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {subtasks.map((st) => (
-                <div key={st.id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <input
-                    type="checkbox"
-                    checked={st.done}
-                    onChange={() =>
-                      setSubtasks((prev) =>
-                        prev.map((item) => (item.id === st.id ? { ...item, done: !item.done } : item))
-                      )
-                    }
-                  />
-                  <span style={{ flex: 1, textDecoration: st.done ? 'line-through' : 'none' }}>
-                    {st.title}
-                  </span>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    style={{ width: 28, height: 28 }}
-                    aria-label={`Remove subtask ${st.title}`}
-                    onClick={() => setSubtasks((prev) => prev.filter((item) => item.id !== st.id))}
+              {subtasks.map((st) => {
+                const isRemotelyUpdated = highlightedSubtaskIds.includes(st.id);
+                return (
+                  <div
+                    key={st.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      padding: '2px 4px',
+                      borderRadius: 8,
+                      background: isRemotelyUpdated ? 'rgba(22, 163, 74, 0.14)' : 'transparent',
+                      transition: 'background 0.4s ease',
+                    }}
                   >
-                    <Icon name="close" size={16} />
-                  </button>
-                </div>
-              ))}
+                    <input
+                      type="checkbox"
+                      checked={st.done}
+                      onChange={() =>
+                        syncSubtasksLive(
+                          subtasks.map((item) => (item.id === st.id ? { ...item, done: !item.done } : item))
+                        )
+                      }
+                    />
+                    <span style={{ flex: 1, textDecoration: st.done ? 'line-through' : 'none' }}>
+                      {st.title}
+                    </span>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      style={{ width: 28, height: 28 }}
+                      aria-label={`Remove subtask ${st.title}`}
+                      onClick={() => syncSubtasksLive(subtasks.filter((item) => item.id !== st.id))}
+                    >
+                      <Icon name="close" size={16} />
+                    </button>
+                  </div>
+                );
+              })}
               <div style={{ display: 'flex', gap: 8 }}>
                 <input
                   type="text"

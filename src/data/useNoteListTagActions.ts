@@ -52,6 +52,7 @@ export function useNoteListTagActions({
         checklist: input.checklist || [],
         attachments: input.attachments || [],
         customFields: input.customFields || [],
+        updatedByUid: currentUserUid,
         createdAt: now,
         updatedAt: now,
       };
@@ -67,7 +68,12 @@ export function useNoteListTagActions({
       const existing = snapshotRef.current.notes.find((n) => n.id === noteId);
       if (!existing) return;
       const now = new Date().toISOString();
-      const updated: Note = { ...existing, ...patch, updatedAt: now };
+      const updated: Note = {
+        ...existing,
+        ...patch,
+        updatedByUid: currentUserUid,
+        updatedAt: now,
+      };
       setSnapshot((prev) => ({
         ...prev,
         notes: prev.notes.map((n) => (n.id === noteId ? updated : n)),
@@ -78,7 +84,7 @@ export function useNoteListTagActions({
         buildChangedFieldsPatch(existing, updated, { deletedValue: deleteField() })
       );
     },
-    [snapshotRef, setSnapshot, patchDoc]
+    [currentUserUid, snapshotRef, setSnapshot, patchDoc]
   );
 
   const deleteNote = useCallback(

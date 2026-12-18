@@ -98,6 +98,7 @@ export function useTaskActions({
         googleCalendarEventId: null,
         gmailSource: input.gmailSource ?? null,
         completedAt: input.completedAt ?? null,
+        updatedByUid: currentUserUid,
         createdAt: now,
         updatedAt: now,
       };
@@ -127,7 +128,7 @@ export function useTaskActions({
           applyRecurringTaskUpdate(
             allTasks,
             taskId,
-            patch,
+            { ...patch, updatedByUid: currentUserUid },
             scope,
             currentUserUid,
             getTodayString(),
@@ -179,6 +180,7 @@ export function useTaskActions({
       const effectivePatch: Partial<Task> = {
         ...patch,
         ...mergedRemindersPatch,
+        updatedByUid: currentUserUid,
         ...(!existing.recurrence &&
         patch.recurrence &&
         !existing.recurrenceSeriesId &&

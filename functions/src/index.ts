@@ -1117,3 +1117,8 @@ export {
 } from './icsSync';
 
 export { onTaskWrittenRecurringSpawn } from './recurringTasks';
+
+export {
+  onNoteWrittenSharedUpdate,
+  onTaskWrittenSharedUpdate,
+} from './sharedUpdateNotifications';

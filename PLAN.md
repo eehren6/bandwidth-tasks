@@ -65,6 +65,8 @@
 - [x] **Android Storage Upload Fix & UI Polish (`fix/attachment-upload-and-ui-polish`, PR #15):**
   - `[Bug]` Fixed Android WebView note file attachment uploads by reading `file.arrayBuffer()` → `Uint8Array` before `uploadBytes`, adding `storageBucket` fallback, reporting to Sentry, and surfacing exact Firebase error codes in the toast.
   - `[Adjustment]` Shortened Quick Add placeholder (`"Add a task…"`), removed Quick Add bar from All Open Tasks, styled top-bar Settings button as a tonal pill matching History, and made Task Editor Notes textarea taller (`rows={4}`) and vertically resizable.
+- [x] **Real-Time Collaborative Sync & Shared-Item Notifications (`feat/realtime-sync-notifications`):**
+  - `[Feature]` Added pure 3-way merge & conflict resolution (`src/lib/realtimeMerge.ts`), live `LiveSyncBadge` + instant checklist/subtask syncing inside open `NoteEditorDialog` & `TaskEditorDialog`, inline `RealtimeConflictBanner` + pre-save overwrite confirmation (`Load Theirs` / `Keep Both` / `Keep Mine`), open-editor alert suppression (`src/lib/activeEditorRegistry.ts`), foreground shared-update alerts (`useTaskAlertEffects.ts`), throttled FCM push Cloud Functions (`onNoteWrittenSharedUpdate`, `onTaskWrittenSharedUpdate`) with server-only `sharedUpdateNotifCooldowns` lock, and dedicated documentation at `docs/REALTIME_SYNC.md`.
 
 ## Notes / Parking Lot
 - **Dedicated Project Folder (`Bandwidth App`):** Keep `AGENTS.md`, `CONTEXT.md`, `PLAN.md`, and `.env.local` in the `Bandwidth App` root (and note that the path contains a space when quoting in PowerShell).
