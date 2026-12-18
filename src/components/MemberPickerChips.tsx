@@ -11,6 +11,8 @@ interface MemberPickerChipsProps {
   compact?: boolean;
   /** When false (default for tasks), prevents deselecting the last remaining member */
   allowEmpty?: boolean;
+  /** When false, tapping another member switches selection instead of adding to it */
+  multiSelect?: boolean;
 }
 
 export const MemberPickerChips: React.FC<MemberPickerChipsProps> = ({
@@ -21,10 +23,19 @@ export const MemberPickerChips: React.FC<MemberPickerChipsProps> = ({
   disabled = false,
   compact = false,
   allowEmpty = false,
+  multiSelect = true,
 }) => {
   const toggleMember = (uid: string) => {
     if (disabled) return;
     const isSelected = selectedUids.includes(uid);
+    if (!multiSelect) {
+      if (isSelected) {
+        if (allowEmpty) onChange([]);
+      } else {
+        onChange([uid]);
+      }
+      return;
+    }
     if (isSelected) {
       const next = selectedUids.filter((id) => id !== uid);
       if (!allowEmpty && next.length === 0) return;

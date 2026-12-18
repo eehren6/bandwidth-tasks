@@ -6,6 +6,7 @@ import { getFirebaseDb } from '../lib/firebase';
 import { TickTickImportPreview } from '../lib/ticktickImport';
 import { buildTickTickImportRecords } from './ticktickStoreImport';
 import { buildChangedFieldsPatch, makeId, stripUndefined } from './storeHelpers';
+import { deleteNoteImageFromStorage } from '../lib/storage';
 
 export interface UseNoteListTagActionsArgs {
   isLiveFirebase: boolean;
@@ -190,15 +191,89 @@ export function useNoteListTagActions({
   );
 
   const deleteList = useCallback(
-    (listId: string) => {
-      const fallbackId =
-        visibleLists.find((l) => l.id !== listId && !l.isPrivate)?.id ||
-        visibleLists.find((l) => l.id !== listId)?.id ||
-        '';
+    (listId: string, options?: { taskAction?: 'move' | 'delete'; targetListId?: string }) => {
+      const targetList = snapshotRef.current.lists.find((l) => l.id === listId);
+      if (!targetList) return;
+      const otherLists = visibleLists.filter((l) => l.id !== listId);
+      if (otherLists.length === 0) {
+        pushToast('You must keep at least one task list');
+        return;
+      }
+      const otherSharedLists = otherLists.filter((l) => !l.isPrivate);
+      const isSharedList = !targetList.isPrivate;
+      const eligibleFallbacks = isSharedList ? otherSharedLists : otherLists;
+      if (isSharedList && eligibleFallbacks.length === 0) {
+        pushToast('You must keep at least one shared task list');
+        return;
+      }
+
+      const taskAction = options?.taskAction ?? 'move';
+      const fallbackList =
+        (options?.targetListId
+          ? eligibleFallbacks.find((l) => l.id === options.targetListId)
+          : undefined) ||
+        eligibleFallbacks.find((l) => !l.isPrivate && l.name.trim().toLowerCase() === 'general') ||
+        eligibleFallbacks.find((l) => !l.isPrivate) ||
+        eligibleFallbacks[0];
+      const fallbackId = fallbackList?.id || '';
       const now = new Date().toISOString();
-      const affectedTaskIds = snapshotRef.current.tasks
-        .filter((t) => t.listId === listId)
-        .map((t) => t.id);
+      const affectedTasks = snapshotRef.current.tasks.filter((t) => t.listId === listId);
+
+      if (taskAction === 'delete') {
+        const usersById = snapshotRef.current.users;
+        const isVisibleToDeleter = (t: Task): boolean =>
+          t.ownerId === currentUserUid ||
+          t.assigneeId === currentUserUid ||
+          (!t.isPrivate && Boolean(usersById[t.assigneeId]?.shareTasksWithGroup));
+
+        const tasksToDelete = affectedTasks.filter(isVisibleToDeleter);
+        const hiddenTasksToMove = affectedTasks.filter((t) => !isVisibleToDeleter(t));
+        const deletedIds = new Set(tasksToDelete.map((t) => t.id));
+        const hiddenMoveIds = new Set(hiddenTasksToMove.map((t) => t.id));
+        const remainingTasks = snapshotRef.current.tasks.filter((t) => !deletedIds.has(t.id));
+        const candidatePaths = new Set<string>();
+        tasksToDelete.forEach((t) => {
+          (t.attachments || []).forEach((a) => {
+            if (a.storagePath) candidatePaths.add(a.storagePath);
+          });
+        });
+
+        setSnapshot((prev) => ({
+          ...prev,
+          lists: prev.lists.filter((l) => l.id !== listId),
+          tasks: prev.tasks
+            .filter((t) => !deletedIds.has(t.id))
+            .map((t) =>
+              hiddenMoveIds.has(t.id) ? { ...t, listId: fallbackId, updatedAt: now } : t
+            ),
+        }));
+        tasksToDelete.forEach((t) => void removeDoc('tasks', t.id));
+        hiddenTasksToMove.forEach((t) =>
+          void patchDoc('tasks', t.id, { listId: fallbackId, updatedAt: now })
+        );
+        void removeDoc('lists', listId);
+
+        candidatePaths.forEach((storagePath) => {
+          const stillUsedByTask = remainingTasks.some((t) =>
+            (t.attachments || []).some((a) => a.storagePath === storagePath)
+          );
+          const stillUsedByNote = snapshotRef.current.notes.some((n) =>
+            (n.attachments || []).some((a) => a.storagePath === storagePath)
+          );
+          if (!stillUsedByTask && !stillUsedByNote) {
+            void deleteNoteImageFromStorage(storagePath);
+          }
+        });
+
+        pushToast(
+          tasksToDelete.length > 0
+            ? `Deleted "${targetList.name}" and ${tasksToDelete.length} ${tasksToDelete.length === 1 ? 'task' : 'tasks'}`
+            : `Deleted "${targetList.name}"`
+        );
+        return;
+      }
+
+      const affectedTaskIds = affectedTasks.map((t) => t.id);
       setSnapshot((prev) => ({
         ...prev,
         lists: prev.lists.filter((l) => l.id !== listId),
@@ -210,8 +285,13 @@ export function useNoteListTagActions({
         void patchDoc('tasks', id, { listId: fallbackId, updatedAt: now })
       );
       void removeDoc('lists', listId);
+      pushToast(
+        affectedTaskIds.length > 0 && fallbackList
+          ? `Deleted "${targetList.name}" · moved ${affectedTaskIds.length} ${affectedTaskIds.length === 1 ? 'task' : 'tasks'} to ${fallbackList.name}`
+          : `Deleted "${targetList.name}"`
+      );
     },
-    [visibleLists, snapshotRef, setSnapshot, patchDoc, removeDoc]
+    [currentUserUid, visibleLists, snapshotRef, setSnapshot, patchDoc, removeDoc, pushToast]
   );
 
   const createNoteList = useCallback(

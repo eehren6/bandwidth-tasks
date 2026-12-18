@@ -335,6 +335,7 @@ export const QuickAddBar: React.FC<QuickAddBarProps> = ({
                 selectedUids={effectiveAssignees}
                 onChange={setManualAssigneeIds}
                 compact
+                multiSelect={false}
               />
             </>
           )}

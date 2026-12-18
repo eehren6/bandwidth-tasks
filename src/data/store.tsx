@@ -116,7 +116,10 @@ export interface AppActionsContextValue {
   // Lists & Tags
   createList: (input: Omit<TaskList, 'id' | 'householdId' | 'ownerId' | 'order'>) => TaskList;
   updateList: (listId: string, patch: Partial<TaskList>) => void;
-  deleteList: (listId: string) => void;
+  deleteList: (
+    listId: string,
+    options?: { taskAction?: 'move' | 'delete'; targetListId?: string }
+  ) => void;
   createNoteList: (
     input: Omit<NoteList, 'id' | 'householdId' | 'ownerId' | 'order' | 'createdAt' | 'updatedAt'>
   ) => NoteList;
