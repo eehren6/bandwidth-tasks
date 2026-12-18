@@ -264,15 +264,21 @@ export function useNoteListTagActions({
         ...prev,
         noteLists: prev.noteLists.filter((l) => l.id !== noteListId),
         notes: prev.notes.map((n) =>
-          n.noteListId === noteListId ? { ...n, noteListId: null, updatedAt: now } : n
+          n.noteListId === noteListId
+            ? { ...n, noteListId: null, updatedByUid: currentUserUid, updatedAt: now }
+            : n
         ),
       }));
       affectedNoteIds.forEach((id) =>
-        void patchDoc('notes', id, { noteListId: null, updatedAt: now })
+        void patchDoc('notes', id, {
+          noteListId: null,
+          updatedByUid: currentUserUid,
+          updatedAt: now,
+        })
       );
       void removeDoc('noteLists', noteListId);
     },
-    [snapshotRef, setSnapshot, patchDoc, removeDoc]
+    [currentUserUid, snapshotRef, setSnapshot, patchDoc, removeDoc]
   );
 
   const createTag = useCallback(
@@ -305,24 +311,42 @@ export function useNoteListTagActions({
         tags: prev.tags.filter((t) => t.id !== tagId),
         tasks: prev.tasks.map((t) =>
           t.tagIds.includes(tagId)
-            ? { ...t, tagIds: t.tagIds.filter((id) => id !== tagId), updatedAt: now }
+            ? {
+                ...t,
+                tagIds: t.tagIds.filter((id) => id !== tagId),
+                updatedByUid: currentUserUid,
+                updatedAt: now,
+              }
             : t
         ),
         notes: prev.notes.map((n) =>
           n.tagIds.includes(tagId)
-            ? { ...n, tagIds: n.tagIds.filter((id) => id !== tagId), updatedAt: now }
+            ? {
+                ...n,
+                tagIds: n.tagIds.filter((id) => id !== tagId),
+                updatedByUid: currentUserUid,
+                updatedAt: now,
+              }
             : n
         ),
       }));
       affectedTaskIds.forEach((id) =>
-        void patchDoc('tasks', id, { tagIds: arrayRemove(tagId), updatedAt: now })
+        void patchDoc('tasks', id, {
+          tagIds: arrayRemove(tagId),
+          updatedByUid: currentUserUid,
+          updatedAt: now,
+        })
       );
       affectedNoteIds.forEach((id) =>
-        void patchDoc('notes', id, { tagIds: arrayRemove(tagId), updatedAt: now })
+        void patchDoc('notes', id, {
+          tagIds: arrayRemove(tagId),
+          updatedByUid: currentUserUid,
+          updatedAt: now,
+        })
       );
       void removeDoc('tags', tagId);
     },
-    [snapshotRef, setSnapshot, patchDoc, removeDoc]
+    [currentUserUid, snapshotRef, setSnapshot, patchDoc, removeDoc]
   );
 
   const importTickTickBackup = useCallback(

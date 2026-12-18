@@ -281,17 +281,28 @@ export function useTaskActions({
       const updatedTasks: Task[] = [];
       for (const t of snapshotRef.current.tasks) {
         if (idSet.has(t.id)) {
-          updatedTasks.push({ ...t, clearedFromTodayAt: now, updatedAt: now });
+          updatedTasks.push({
+            ...t,
+            clearedFromTodayAt: now,
+            updatedByUid: currentUserUid,
+            updatedAt: now,
+          });
         }
       }
       setSnapshot((prev) => ({
         ...prev,
         tasks: prev.tasks.map((t) =>
-          idSet.has(t.id) ? { ...t, clearedFromTodayAt: now, updatedAt: now } : t
+          idSet.has(t.id)
+            ? { ...t, clearedFromTodayAt: now, updatedByUid: currentUserUid, updatedAt: now }
+            : t
         ),
       }));
       updatedTasks.forEach((u) =>
-        void patchDoc('tasks', u.id, { clearedFromTodayAt: now, updatedAt: now })
+        void patchDoc('tasks', u.id, {
+          clearedFromTodayAt: now,
+          updatedByUid: currentUserUid,
+          updatedAt: now,
+        })
       );
 
       pushToast(
@@ -305,16 +316,27 @@ export function useTaskActions({
           setSnapshot((prev) => ({
             ...prev,
             tasks: prev.tasks.map((t) =>
-              idSet.has(t.id) ? { ...t, clearedFromTodayAt: null, updatedAt: restoreAt } : t
+              idSet.has(t.id)
+                ? {
+                    ...t,
+                    clearedFromTodayAt: null,
+                    updatedByUid: currentUserUid,
+                    updatedAt: restoreAt,
+                  }
+                : t
             ),
           }));
           restoredIds.forEach((id) =>
-            void patchDoc('tasks', id, { clearedFromTodayAt: null, updatedAt: restoreAt })
+            void patchDoc('tasks', id, {
+              clearedFromTodayAt: null,
+              updatedByUid: currentUserUid,
+              updatedAt: restoreAt,
+            })
           );
         }
       );
     },
-    [snapshotRef, setSnapshot, patchDoc, pushToast]
+    [currentUserUid, snapshotRef, setSnapshot, patchDoc, pushToast]
   );
 
   const archiveTask = useCallback(
@@ -322,24 +344,39 @@ export function useTaskActions({
       const existing = snapshotRef.current.tasks.find((t) => t.id === taskId);
       if (!existing || existing.archived) return;
       const now = new Date().toISOString();
-      const archived: Task = { ...existing, archived: true, updatedAt: now };
+      const archived: Task = {
+        ...existing,
+        archived: true,
+        updatedByUid: currentUserUid,
+        updatedAt: now,
+      };
       setSnapshot((prev) => ({
         ...prev,
         tasks: prev.tasks.map((t) => (t.id === taskId ? archived : t)),
       }));
-      void patchDoc('tasks', taskId, { archived: true, updatedAt: now });
+      void patchDoc('tasks', taskId, {
+        archived: true,
+        updatedByUid: currentUserUid,
+        updatedAt: now,
+      });
       pushToast(`Archived "${existing.title}"`, 'Undo', () => {
         const undoNow = new Date().toISOString();
         setSnapshot((prev) => ({
           ...prev,
           tasks: prev.tasks.map((t) =>
-            t.id === taskId ? { ...t, archived: false, updatedAt: undoNow } : t
+            t.id === taskId
+              ? { ...t, archived: false, updatedByUid: currentUserUid, updatedAt: undoNow }
+              : t
           ),
         }));
-        void patchDoc('tasks', taskId, { archived: false, updatedAt: undoNow });
+        void patchDoc('tasks', taskId, {
+          archived: false,
+          updatedByUid: currentUserUid,
+          updatedAt: undoNow,
+        });
       });
     },
-    [snapshotRef, setSnapshot, patchDoc, pushToast]
+    [currentUserUid, snapshotRef, setSnapshot, patchDoc, pushToast]
   );
 
   const deleteTask = useCallback(
@@ -473,6 +510,10 @@ export function useTaskActions({
         return;
       }
       if (!completedTask) return;
+      const stampedCompletedTask: Task = {
+        ...completedTask,
+        updatedByUid: currentUserUid,
+      };
 
       // In live Firebase mode, onTaskWrittenRecurringSpawn creates the next recurring occurrence
       // server-side (preserving original ownerId + 'accepted' status and eliminating multi-device races).
@@ -487,13 +528,13 @@ export function useTaskActions({
         ...prev,
         tasks: [
           ...(shouldSpawnLocally && nextRecurringTask && !alreadyHasNext ? [nextRecurringTask] : []),
-          ...prev.tasks.map((t) => (t.id === taskId ? completedTask : t)),
+          ...prev.tasks.map((t) => (t.id === taskId ? stampedCompletedTask : t)),
         ],
       }));
       void patchDoc(
         'tasks',
-        completedTask.id,
-        buildChangedFieldsPatch(target, completedTask, {
+        stampedCompletedTask.id,
+        buildChangedFieldsPatch(target, stampedCompletedTask, {
           skipKeys: SKIP_CALENDAR_META,
           deletedValue: deleteField(),
         })

@@ -34,7 +34,7 @@ export function computeSharedNoteRecipients(
 ): string[] {
   if (note.isPrivate) return [];
   const actorUid = typeof note.updatedByUid === 'string' ? note.updatedByUid : '';
-  if (!actorUid) return [];
+  if (!actorUid || !householdMemberUids.has(actorUid)) return [];
 
   const assigned = Array.isArray(note.assignedUserIds)
     ? note.assignedUserIds.filter((uid): uid is string => typeof uid === 'string' && uid.length > 0)
@@ -58,7 +58,7 @@ export function computeSharedTaskRecipients(
 ): string[] {
   if (task.isPrivate) return [];
   const actorUid = typeof task.updatedByUid === 'string' ? task.updatedByUid : '';
-  if (!actorUid) return [];
+  if (!actorUid || !householdMemberUids.has(actorUid)) return [];
 
   const participants = new Set<string>();
   if (typeof task.ownerId === 'string' && task.ownerId) participants.add(task.ownerId);

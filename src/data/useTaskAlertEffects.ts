@@ -209,8 +209,14 @@ export function useTaskAlertEffects({
       const participants = getSharedTaskParticipantUids(task);
       if (!participants.includes(currentUserUid)) continue;
       if (isEditorOpen('task', task.id)) continue;
-      // Skip states already covered by dedicated assignment/completion alerts above
+      // Skip states already covered by dedicated assignment/completion/accept-decline alerts above
       if (task.assignmentStatus === 'pending' && task.assigneeId === currentUserUid) continue;
+      if (
+        task.assignedByUid === currentUserUid &&
+        (task.assignmentStatus === 'accepted' || task.assignmentStatus === 'declined')
+      ) {
+        continue;
+      }
       if (
         task.status === 'done' &&
         Array.isArray(task.watcherUids) &&

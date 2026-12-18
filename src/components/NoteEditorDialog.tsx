@@ -149,6 +149,8 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
     existingNote ? extractNoteEditableFields(existingNote) : null
   );
   const lastSyncedUpdatedAtRef = useRef<string>(existingNote?.updatedAt || '');
+  const highlightTimerRef = useRef<number | null>(null);
+  const syncLabelTimerRef = useRef<number | null>(null);
   const [lastRemoteSyncLabel, setLastRemoteSyncLabel] = useState<string | null>(null);
   const [highlightedChecklistIds, setHighlightedChecklistIds] = useState<string[]>([]);
   const [pendingConflict, setPendingConflict] = useState<{
@@ -189,6 +191,13 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
     if (!existingNote?.id) return;
     return registerOpenEditor('note', existingNote.id);
   }, [existingNote?.id]);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+      if (syncLabelTimerRef.current !== null) window.clearTimeout(syncLabelTimerRef.current);
+    };
+  }, []);
 
   const applyEditableFieldsToState = (fields: NoteEditableFields) => {
     setTitle(fields.title);
@@ -256,11 +265,19 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
 
     if (mergeResult.remotelyChangedItemIds.length > 0) {
       setHighlightedChecklistIds(mergeResult.remotelyChangedItemIds);
-      window.setTimeout(() => setHighlightedChecklistIds([]), 2200);
+      if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = window.setTimeout(() => {
+        highlightTimerRef.current = null;
+        setHighlightedChecklistIds([]);
+      }, 2200);
     }
 
     setLastRemoteSyncLabel(`Updated by ${editorName}`);
-    window.setTimeout(() => setLastRemoteSyncLabel(null), 4000);
+    if (syncLabelTimerRef.current !== null) window.clearTimeout(syncLabelTimerRef.current);
+    syncLabelTimerRef.current = window.setTimeout(() => {
+      syncLabelTimerRef.current = null;
+      setLastRemoteSyncLabel(null);
+    }, 4000);
 
     if (mergeResult.conflicts.length > 0) {
       setPendingConflict({
@@ -455,17 +472,36 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
 
   const handleResolveConflict = (strategy: ConflictResolutionStrategy) => {
     if (!pendingConflict) return;
-    const resolved = resolveConflicts(
-      pendingConflict.mergeResult,
-      strategy,
-      pendingConflict.editorName
+    const latestRemoteNote = liveNote || pendingConflict.remoteNote;
+    const remoteFields = extractNoteEditableFields(latestRemoteNote);
+    const wasPreSave = pendingConflict.isPreSavePrompt;
+    let currentLocalFields: NoteEditableFields = { ...localFieldsRef.current };
+    if (wasPreSave) {
+      const { checklist: finalChecklist, customFields: finalCustomFields } = finalizeNoteDraft({
+        checklist: currentLocalFields.checklist,
+        pendingCheckItem: newCheckItem,
+        customFields: currentLocalFields.customFields,
+        pendingFieldType: fieldType,
+        pendingFieldLabel: fieldLabel,
+        pendingFieldValue: fieldValue,
+        pendingFieldMasked: fieldMasked,
+      });
+      currentLocalFields = {
+        ...currentLocalFields,
+        checklist: finalChecklist,
+        customFields: finalCustomFields,
+      };
+    }
+    const freshMerge = mergeNote3Way(
+      baseFieldsRef.current || remoteFields,
+      currentLocalFields,
+      remoteFields
     );
-    const remoteFields = extractNoteEditableFields(pendingConflict.remoteNote);
+    const resolved = resolveConflicts(freshMerge, strategy, pendingConflict.editorName);
     baseFieldsRef.current = remoteFields;
     initialNoteSnapshotRef.current = remoteFields;
-    lastSyncedUpdatedAtRef.current = pendingConflict.remoteNote.updatedAt;
+    lastSyncedUpdatedAtRef.current = latestRemoteNote.updatedAt;
     applyEditableFieldsToState(resolved);
-    const wasPreSave = pendingConflict.isPreSavePrompt;
     setPendingConflict(null);
     if (wasPreSave) {
       finalizeAndCommitNote(resolved);
@@ -522,6 +558,8 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
         });
         return;
       }
+      const remoteFields = extractNoteEditableFields(liveNote || pendingConflict.remoteNote);
+      initialNoteSnapshotRef.current = remoteFields;
       finalizeAndCommitNote(freshMerge.merged);
       return;
     }
@@ -534,11 +572,8 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
       liveNote.updatedByUid &&
       liveNote.updatedByUid !== currentUser.uid
     ) {
-      const freshMerge = mergeNote3Way(
-        baseFieldsRef.current,
-        payload,
-        extractNoteEditableFields(liveNote)
-      );
+      const remoteFields = extractNoteEditableFields(liveNote);
+      const freshMerge = mergeNote3Way(baseFieldsRef.current, payload, remoteFields);
       if (freshMerge.conflicts.length > 0) {
         const editor = allMembers.find((m) => m.uid === liveNote.updatedByUid);
         setPendingConflict({
@@ -549,6 +584,7 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
         });
         return;
       }
+      initialNoteSnapshotRef.current = remoteFields;
       finalizeAndCommitNote(freshMerge.merged);
       return;
     }

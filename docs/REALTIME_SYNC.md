@@ -28,7 +28,7 @@ Both editors track the baseline state captured when the dialog opened (`baseFiel
 | --- | --- | --- |
 | **Tier 1 — Silent Auto-Merge** | Disjoint fields edited (e.g., you edit `Title` while a teammate adds a checklist item), OR disjoint checklist/subtask toggles, additions, and deletions (merged by item `id`). | Auto-merged cleanly in place with **zero prompts**. Baseline advances automatically. |
 | **Tier 2 — Inline Conflict Banner** | A teammate updates the **same field** you currently have unsaved local edits in (e.g., both editing `Note body` or the same checklist item's text). | **Local edits are never silently overwritten.** A non-blocking `RealtimeConflictBanner` appears at the top of the dialog with `Load <Name>'s`, `Keep Both` (for text fields), and `Keep Mine`. |
-| **Tier 3 — Pre-Save Permission Check** | You tap **Save** while an unresolved conflict exists (or if a newer remote edit arrived right before Save). | Save pauses and asks explicit permission before overwriting (`Overwrite with Mine`, `Use Theirs`, `Keep Both`, or `Back to Editing`). Choosing `Keep Both` on text fields appends `--- <Name>'s update ---` below your text so nothing is lost. |
+| **Tier 3 — Pre-Save Permission Check** | You tap **Save** while an unresolved conflict exists (or if a newer remote edit arrived right before Save). | Save pauses and asks explicit permission before overwriting (`Overwrite with Mine`, `Load <Name>'s`, `Keep Both`, or `Back to Editing`). Choosing `Keep Both` on text fields appends `--- <Name>'s update ---` below your text so nothing is lost. |
 
 ---
 

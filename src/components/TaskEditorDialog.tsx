@@ -299,6 +299,8 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
     existingTask ? extractTaskEditableFields(existingTask) : null
   );
   const lastSyncedUpdatedAtRef = useRef<string>(existingTask?.updatedAt || '');
+  const highlightTimerRef = useRef<number | null>(null);
+  const syncLabelTimerRef = useRef<number | null>(null);
   const [lastRemoteSyncLabel, setLastRemoteSyncLabel] = useState<string | null>(null);
   const [highlightedSubtaskIds, setHighlightedSubtaskIds] = useState<string[]>([]);
   const [pendingConflict, setPendingConflict] = useState<{
@@ -352,12 +354,23 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
     return registerOpenEditor('task', existingTask.id);
   }, [existingTask?.id]);
 
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+      if (syncLabelTimerRef.current !== null) window.clearTimeout(syncLabelTimerRef.current);
+    };
+  }, []);
+
   const applyTaskFieldsToState = (fields: TaskEditableFields) => {
     setTitle(fields.title);
     setNotes(fields.notes);
     setListId(fields.listId);
     setIsPrivate(fields.isPrivate);
-    setAssigneeIds([fields.assigneeId]);
+    setAssigneeIds((prev) =>
+      !fields.isPrivate && prev.length > 1 && prev[0] === fields.assigneeId
+        ? prev
+        : [fields.assigneeId]
+    );
     setIsSomeday(fields.isSomeday);
     setScheduledDate(fields.scheduledDate ?? '');
     setScheduledTime(fields.scheduledTime ?? '');
@@ -431,11 +444,19 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
 
     if (mergeResult.remotelyChangedItemIds.length > 0) {
       setHighlightedSubtaskIds(mergeResult.remotelyChangedItemIds);
-      window.setTimeout(() => setHighlightedSubtaskIds([]), 2200);
+      if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = window.setTimeout(() => {
+        highlightTimerRef.current = null;
+        setHighlightedSubtaskIds([]);
+      }, 2200);
     }
 
     setLastRemoteSyncLabel(`Updated by ${editorName}`);
-    window.setTimeout(() => setLastRemoteSyncLabel(null), 4000);
+    if (syncLabelTimerRef.current !== null) window.clearTimeout(syncLabelTimerRef.current);
+    syncLabelTimerRef.current = window.setTimeout(() => {
+      syncLabelTimerRef.current = null;
+      setLastRemoteSyncLabel(null);
+    }, 4000);
 
     if (mergeResult.conflicts.length > 0) {
       setPendingConflict({
@@ -623,32 +644,38 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
 
   const handleResolveConflict = (strategy: ConflictResolutionStrategy) => {
     if (!pendingConflict) return;
-    const resolved = resolveConflicts(
-      pendingConflict.mergeResult,
-      strategy,
-      pendingConflict.editorName
+    const latestRemoteTask = liveTask || pendingConflict.remoteTask;
+    const remoteFields = extractTaskEditableFields(latestRemoteTask);
+    const freshMerge = mergeTask3Way(
+      baseFieldsRef.current || remoteFields,
+      localFieldsRef.current,
+      remoteFields
     );
-    const remoteFields = extractTaskEditableFields(pendingConflict.remoteTask);
+    const resolved = resolveConflicts(freshMerge, strategy, pendingConflict.editorName);
     baseFieldsRef.current = remoteFields;
     initialTaskSnapshotRef.current = {
       ...initialTaskSnapshotRef.current,
       ...remoteFields,
     };
-    lastSyncedUpdatedAtRef.current = pendingConflict.remoteTask.updatedAt;
+    lastSyncedUpdatedAtRef.current = latestRemoteTask.updatedAt;
     applyTaskFieldsToState(resolved);
     const wasPreSave = pendingConflict.isPreSavePrompt;
     setPendingConflict(null);
     if (wasPreSave) {
       const effectiveAssignees = resolved.isPrivate
         ? [currentUser.uid]
+        : assigneeIds.length > 1 && assigneeIds[0] === resolved.assigneeId
+        ? assigneeIds
         : [resolved.assigneeId];
+      const sharedMeta = effectiveAssignees.length > 1 ? effectiveAssignees : undefined;
       const payload = {
         basePayload: {
           ...resolved,
           title: resolved.title.trim() || 'Untitled Task',
+          sharedAssigneeIds: sharedMeta,
         },
         effectiveAssignees,
-        sharedMeta: effectiveAssignees.length > 1 ? effectiveAssignees : undefined,
+        sharedMeta,
       };
       if (isExistingRepeatingTask) {
         setPendingEditData(payload);
@@ -706,6 +733,11 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
         });
         return;
       }
+      const remoteFields = extractTaskEditableFields(liveTask || pendingConflict.remoteTask);
+      initialTaskSnapshotRef.current = {
+        ...initialTaskSnapshotRef.current,
+        ...remoteFields,
+      };
       const mergedPayload = {
         basePayload: {
           ...freshMerge.merged,
@@ -732,10 +764,11 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
       liveTask.updatedByUid &&
       liveTask.updatedByUid !== currentUser.uid
     ) {
+      const remoteFields = extractTaskEditableFields(liveTask);
       const freshMerge = mergeTask3Way(
         baseFieldsRef.current,
         localFieldsRef.current,
-        extractTaskEditableFields(liveTask)
+        remoteFields
       );
       if (freshMerge.conflicts.length > 0) {
         const editor = allMembers.find((m) => m.uid === liveTask.updatedByUid);
@@ -747,6 +780,10 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
         });
         return;
       }
+      initialTaskSnapshotRef.current = {
+        ...initialTaskSnapshotRef.current,
+        ...remoteFields,
+      };
       const mergedPayload = {
         basePayload: {
           ...freshMerge.merged,

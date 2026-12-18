@@ -48,6 +48,20 @@ test('computeSharedNoteRecipients excludes private notes, actor, and non-members
     ),
     []
   );
+
+  // Spoofed cross-household updatedByUid is rejected so victim displayName can never be leaked
+  assert.deepEqual(
+    computeSharedNoteRecipients(
+      {
+        isPrivate: false,
+        ownerId: 'u-alex',
+        assignedUserIds: ['u-alex', 'u-sam'],
+        updatedByUid: 'u-other-household-victim',
+      },
+      members
+    ),
+    []
+  );
 });
 
 test('computeSharedTaskRecipients includes owner, assignee, sharedAssignees, and watchers minus actor', () => {
