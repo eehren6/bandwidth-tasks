@@ -316,15 +316,6 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     );
   }, [visibleTasks, currentUser.uid]);
 
-  useTaskAlertEffects({
-    tasksHydrated,
-    currentUserUid: currentUser.uid,
-    pendingAssignedTasks,
-    visibleTasks,
-    users: snapshot.users,
-    pushToast,
-  });
-
   const visibleNotes = useMemo(() => {
     return snapshot.notes
       .filter((n) => !n.isPrivate || n.ownerId === currentUser.uid)
@@ -333,6 +324,16 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         return b.updatedAt.localeCompare(a.updatedAt);
       });
   }, [snapshot.notes, currentUser.uid]);
+
+  useTaskAlertEffects({
+    tasksHydrated,
+    currentUserUid: currentUser.uid,
+    pendingAssignedTasks,
+    visibleTasks,
+    visibleNotes,
+    users: snapshot.users,
+    pushToast,
+  });
 
   const syncDoc = useCallback(
     (colName: string, docId: string, data: unknown): Promise<boolean> => {

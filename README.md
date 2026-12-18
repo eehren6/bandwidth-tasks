@@ -5,6 +5,7 @@ A cross-platform **Android, Web, and Windows** task & notes app built around dai
 - **Try on Web / PWA:** https://bandwidth-tasks-app.web.app (works offline in Preview Mode, no sign-in required to explore)
 - **Download Android APK (latest):** https://github.com/eehren6/bandwidth-tasks/releases/download/android-latest/bandwidth-latest-debug.apk
 - **Full Feature Guide:** [Read the complete feature breakdown →](FEATURES.md)
+- **Real-Time Sync & Notifications:** [How live shared sync & conflict resolution work →](docs/REALTIME_SYNC.md)
 
 ---
 
@@ -18,7 +19,7 @@ A cross-platform **Android, Web, and Windows** task & notes app built around dai
 ### 2. Shared Workspaces & Task Assignment (1–5 Google Accounts)
 - **Solo or Small Group**: Use Bandwidth on your own or with up to **5 Google accounts** joined via an invite code.
 - **1-Tap Accept / Decline**: Assign tasks or notes via avatar chips; recipients can **Accept** (adding it to their day) or **Decline** with an optional note and Undo, while returned tasks appear in a dedicated **Declined Assignments** card.
-- **Privacy & Updates**: Opt-in group visibility, private lists/tasks/notes, optional Watchers, and automatic notifications for accepts, declines, and completions.
+- **Privacy & Updates**: Opt-in group visibility, private lists/tasks/notes, optional Watchers, **live real-time shared checklists** with 3-way conflict resolution, and smart throttled notifications when shared items change while closed.
 
 ### 3. Calendar Sync & History Analytics
 - **Google Calendar 2-Way Sync**: Background 15-minute sync, automatic or per-task **Add to Cal** push (`✓` on completion), multi-calendar selection, and 2-way conflict resolution.

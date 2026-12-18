@@ -52,6 +52,9 @@ This document records the engineering decisions, tradeoffs, and intentionally de
 - **Web Push SW Scope Migration & Android 13+ Briefing Permission (`N9`, `N15`)**:
   - Existing web push users (`notificationsEnabled && Notification.permission === 'granted'`) run a one-time silent migration (`bw_fcm_scope_v2_<uid>`) on app load that unsubscribes any legacy `/` push subscription, removes the old token via `arrayRemove`, and registers a fresh token under `/firebase-cloud-messaging-push-scope` (`N9`).
   - `App.tsx` is the sole writer of `syncAndroidMorningBriefing` (real headline/body) and prompts for `POST_NOTIFICATIONS` at most once per user via `bw_briefing_perm_asked_<uid>`, resetting only when explicitly switched from `'off'` to enabled in Settings (`N15`).
+- **Real-Time Open-Editor Sync, 3-Way Conflict Merging & Throttled Shared Push (`docs/REALTIME_SYNC.md`)**:
+  - Open `NoteEditorDialog` and `TaskEditorDialog` instances subscribe to live store snapshots and run pure 3-way merges (`src/lib/realtimeMerge.ts`) keyed by item `id` for checklists/subtasks; disjoint edits auto-merge silently, while same-field dirty edits surface a non-blocking banner and require explicit confirmation (`Load Theirs` / `Keep Both` / `Keep Mine`) before overwriting on Save.
+  - Shared-item notifications require `!isPrivate`, `>= 2` verified workspace participants, and `updatedByUid !== recipientUid`, suppressing foreground alerts when `activeEditorRegistry` reports the item is already open and throttling background FCM pushes (`onNoteWrittenSharedUpdate` / `onTaskWrittenSharedUpdate`) via transactional cooldowns in server-only `sharedUpdateNotifCooldowns/{docId}` (`allow read, write: if false;`).
 
 ---
 

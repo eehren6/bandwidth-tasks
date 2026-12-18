@@ -1,13 +1,21 @@
 import { useEffect, useRef } from 'react';
-import { Task, UserProfile } from '../types/models';
+import { Note, Task, UserProfile } from '../types/models';
 import { showAndroidNotification } from '../lib/androidBridge';
 import { showLocalBrowserNotification } from '../lib/notifications';
+import { isEditorOpen } from '../lib/activeEditorRegistry';
+import {
+  getSharedNoteParticipantUids,
+  getSharedTaskParticipantUids,
+} from '../lib/realtimeMerge';
+
+const FOREGROUND_SHARED_UPDATE_COOLDOWN_MS = 2 * 60 * 1000;
 
 interface UseTaskAlertEffectsArgs {
   tasksHydrated: boolean;
   currentUserUid: string;
   pendingAssignedTasks: Task[];
   visibleTasks: Task[];
+  visibleNotes: Note[];
   users: Record<string, UserProfile>;
   pushToast: (message: string) => void;
 }
@@ -17,6 +25,7 @@ export function useTaskAlertEffects({
   currentUserUid,
   pendingAssignedTasks,
   visibleTasks,
+  visibleNotes,
   users,
   pushToast,
 }: UseTaskAlertEffectsArgs): void {
@@ -27,6 +36,11 @@ export function useTaskAlertEffects({
   const watchedInitializedRef = useRef<boolean>(false);
   const prevAssignStatusRef = useRef<Map<string, string | undefined>>(new Map());
   const assignRespInitRef = useRef<boolean>(false);
+  const prevNoteUpdatedAtRef = useRef<Map<string, string>>(new Map());
+  const notesInitRef = useRef<boolean>(false);
+  const prevTaskUpdatedAtRef = useRef<Map<string, string>>(new Map());
+  const tasksUpdateInitRef = useRef<boolean>(false);
+  const lastAlertedAtRef = useRef<Map<string, number>>(new Map());
 
   if (lastNotifUidRef.current !== currentUserUid || !tasksHydrated) {
     if (lastNotifUidRef.current !== currentUserUid) {
@@ -38,6 +52,11 @@ export function useTaskAlertEffects({
     watchedInitializedRef.current = false;
     prevAssignStatusRef.current.clear();
     assignRespInitRef.current = false;
+    prevNoteUpdatedAtRef.current.clear();
+    notesInitRef.current = false;
+    prevTaskUpdatedAtRef.current.clear();
+    tasksUpdateInitRef.current = false;
+    lastAlertedAtRef.current.clear();
   }
 
   // 1. Incoming task assigned to currentUser
@@ -132,6 +151,91 @@ export function useTaskAlertEffects({
         showAndroidNotification(`Task Declined by ${declinerName}`, body);
       }
       prevAssignStatusRef.current.set(task.id, currStatus);
+    }
+  }, [tasksHydrated, visibleTasks, currentUserUid, users, pushToast]);
+
+  // 4. Shared Note updated by another workspace member (suppressed if currently open)
+  useEffect(() => {
+    if (!tasksHydrated) return;
+    if (!notesInitRef.current) {
+      visibleNotes.forEach((n) => prevNoteUpdatedAtRef.current.set(n.id, n.updatedAt));
+      notesInitRef.current = true;
+      return;
+    }
+
+    const nowMs = Date.now();
+    for (const note of visibleNotes) {
+      const prevUpdatedAt = prevNoteUpdatedAtRef.current.get(note.id);
+      if (prevUpdatedAt === note.updatedAt) continue;
+      prevNoteUpdatedAtRef.current.set(note.id, note.updatedAt);
+
+      if (!prevUpdatedAt) continue;
+      if (!note.updatedByUid || note.updatedByUid === currentUserUid) continue;
+      const participants = getSharedNoteParticipantUids(note);
+      if (!participants.includes(currentUserUid)) continue;
+      if (isEditorOpen('note', note.id)) continue;
+
+      const cooldownKey = `note:${note.id}`;
+      const lastAlerted = lastAlertedAtRef.current.get(cooldownKey) || 0;
+      if (nowMs - lastAlerted < FOREGROUND_SHARED_UPDATE_COOLDOWN_MS) continue;
+      lastAlertedAtRef.current.set(cooldownKey, nowMs);
+
+      const editor = users[note.updatedByUid];
+      const editorName = editor?.displayName || 'A teammate';
+      const body = `${editorName} updated "${note.title}"`;
+      pushToast(body);
+      showLocalBrowserNotification(`Shared Note Updated`, body);
+      showAndroidNotification(`Shared Note Updated`, body);
+    }
+  }, [tasksHydrated, visibleNotes, currentUserUid, users, pushToast]);
+
+  // 5. Shared Task updated by another workspace member (suppressed if currently open)
+  useEffect(() => {
+    if (!tasksHydrated) return;
+    if (!tasksUpdateInitRef.current) {
+      visibleTasks.forEach((t) => prevTaskUpdatedAtRef.current.set(t.id, t.updatedAt));
+      tasksUpdateInitRef.current = true;
+      return;
+    }
+
+    const nowMs = Date.now();
+    for (const task of visibleTasks) {
+      const prevUpdatedAt = prevTaskUpdatedAtRef.current.get(task.id);
+      if (prevUpdatedAt === task.updatedAt) continue;
+      prevTaskUpdatedAtRef.current.set(task.id, task.updatedAt);
+
+      if (!prevUpdatedAt) continue;
+      if (!task.updatedByUid || task.updatedByUid === currentUserUid) continue;
+      const participants = getSharedTaskParticipantUids(task);
+      if (!participants.includes(currentUserUid)) continue;
+      if (isEditorOpen('task', task.id)) continue;
+      // Skip states already covered by dedicated assignment/completion/accept-decline alerts above
+      if (task.assignmentStatus === 'pending' && task.assigneeId === currentUserUid) continue;
+      if (
+        task.assignedByUid === currentUserUid &&
+        (task.assignmentStatus === 'accepted' || task.assignmentStatus === 'declined')
+      ) {
+        continue;
+      }
+      if (
+        task.status === 'done' &&
+        Array.isArray(task.watcherUids) &&
+        task.watcherUids.includes(currentUserUid)
+      ) {
+        continue;
+      }
+
+      const cooldownKey = `task:${task.id}`;
+      const lastAlerted = lastAlertedAtRef.current.get(cooldownKey) || 0;
+      if (nowMs - lastAlerted < FOREGROUND_SHARED_UPDATE_COOLDOWN_MS) continue;
+      lastAlertedAtRef.current.set(cooldownKey, nowMs);
+
+      const editor = users[task.updatedByUid];
+      const editorName = editor?.displayName || 'A teammate';
+      const body = `${editorName} updated "${task.title}"`;
+      pushToast(body);
+      showLocalBrowserNotification(`Shared Task Updated`, body);
+      showAndroidNotification(`Shared Task Updated`, body);
     }
   }, [tasksHydrated, visibleTasks, currentUserUid, users, pushToast]);
 }
