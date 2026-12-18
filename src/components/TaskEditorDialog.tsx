@@ -1270,16 +1270,16 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
             </div>
           </div>
 
-          {/* SECTION 3: Schedule & Push Reminders */}
+          {/* SECTION 3: Schedule, Repeat & Push Reminders */}
           <div className="editor-section">
             <div className="editor-section-header">
               <div>
                 <div className="editor-section-title">
                   <SectionBadge kind="schedule" />
-                  Schedule &amp; Reminders
+                  Schedule, Repeat &amp; Reminders
                 </div>
                 <div className="editor-section-subtitle">
-                  Pick a date, park in Someday, or schedule push reminders
+                  Pick a date, set repeat rules, or schedule push reminders
                 </div>
               </div>
             </div>
@@ -1385,6 +1385,116 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
                   }}
                 />
               </div>
+            </div>
+
+            <div className="editor-divider" />
+
+            {/* Repeat / Recurrence */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <SectionBadge kind="recurrence" />
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 13.5 }}>Repeat / Recurrence</div>
+                    <div style={{ fontSize: 11.5, color: 'var(--md-on-surface-variant)' }}>
+                      {builtRecurrence ? formatRecurrenceSummary(builtRecurrence) : 'One-time task'}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-label="Repeat / Recurrence"
+                  aria-checked={hasRecurrence}
+                  className={`m3-switch ${hasRecurrence ? 'on' : ''}`}
+                  onClick={() => setHasRecurrence((v) => !v)}
+                >
+                  <span className="m3-switch-thumb" />
+                </button>
+              </div>
+
+              {hasRecurrence && (
+                <>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className={`chip ${recMode === 'fixed' ? 'selected' : ''}`}
+                      onClick={() => setRecMode('fixed')}
+                    >
+                      Fixed Calendar Schedule
+                    </button>
+                    <button
+                      type="button"
+                      className={`chip ${recMode === 'after_completion' ? 'selected' : ''}`}
+                      onClick={() => setRecMode('after_completion')}
+                    >
+                      After Completion
+                    </button>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: 13 }}>Every</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={365}
+                      value={recInterval}
+                      onChange={(e) => setRecInterval(Math.max(1, Number(e.target.value) || 1))}
+                      className="m3-input"
+                      style={{ width: 72, padding: '6px 10px' }}
+                    />
+                    <select
+                      className="m3-select"
+                      value={recUnit}
+                      onChange={(e) => setRecUnit(e.target.value as RecurrenceUnit)}
+                      style={{ width: 130, padding: '6px 10px' }}
+                    >
+                      <option value="days">days</option>
+                      <option value="weeks">weeks</option>
+                      <option value="months">months</option>
+                      <option value="years">years</option>
+                    </select>
+                  </div>
+
+                  {recMode === 'fixed' && recUnit === 'weeks' && (
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {WEEKDAY_BUTTONS.map((day) => {
+                        const active = (recWeekdays ?? []).includes(day.idx);
+                        return (
+                          <button
+                            key={day.idx}
+                            type="button"
+                            onClick={() => toggleWeekday(day.idx)}
+                            style={{
+                              width: 34,
+                              height: 34,
+                              borderRadius: '50%',
+                              border: active ? 'none' : '1px solid var(--md-outline-variant)',
+                              background: active ? 'var(--md-primary)' : 'var(--md-surface)',
+                              color: active ? 'var(--md-on-primary)' : 'var(--md-on-surface)',
+                              fontWeight: 700,
+                              fontSize: 12,
+                            }}
+                          >
+                            {day.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="field-group">
+                    <label className="field-label">End Date (optional)</label>
+                    <input
+                      type="date"
+                      className="m3-input"
+                      value={recEndDate}
+                      onChange={(e) => setRecEndDate(e.target.value)}
+                      style={{ maxWidth: 200 }}
+                    />
+                  </div>
+                </>
+              )}
             </div>
 
             <div className="editor-divider" />
@@ -1839,115 +1949,6 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
                 </button>
               </div>
             </div>
-          </div>
-
-          {/* SECTION 6: Recurrence Builder */}
-          <div className="editor-section">
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <SectionBadge kind="recurrence" />
-                <div>
-                  <div style={{ fontWeight: 700, fontSize: 13.5 }}>Repeat / Recurrence</div>
-                  <div style={{ fontSize: 11.5, color: 'var(--md-on-surface-variant)' }}>
-                    {builtRecurrence ? formatRecurrenceSummary(builtRecurrence) : 'One-time task'}
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-label="Repeat / Recurrence"
-                aria-checked={hasRecurrence}
-                className={`m3-switch ${hasRecurrence ? 'on' : ''}`}
-                onClick={() => setHasRecurrence((v) => !v)}
-              >
-                <span className="m3-switch-thumb" />
-              </button>
-            </div>
-
-            {hasRecurrence && (
-              <>
-                <div className="editor-divider" />
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    className={`chip ${recMode === 'fixed' ? 'selected' : ''}`}
-                    onClick={() => setRecMode('fixed')}
-                  >
-                    Fixed Calendar Schedule
-                  </button>
-                  <button
-                    type="button"
-                    className={`chip ${recMode === 'after_completion' ? 'selected' : ''}`}
-                    onClick={() => setRecMode('after_completion')}
-                  >
-                    After Completion
-                  </button>
-                </div>
-
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <span style={{ fontSize: 13 }}>Every</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={365}
-                    value={recInterval}
-                    onChange={(e) => setRecInterval(Math.max(1, Number(e.target.value) || 1))}
-                    className="m3-input"
-                    style={{ width: 72, padding: '6px 10px' }}
-                  />
-                  <select
-                    className="m3-select"
-                    value={recUnit}
-                    onChange={(e) => setRecUnit(e.target.value as RecurrenceUnit)}
-                    style={{ width: 130, padding: '6px 10px' }}
-                  >
-                    <option value="days">days</option>
-                    <option value="weeks">weeks</option>
-                    <option value="months">months</option>
-                    <option value="years">years</option>
-                  </select>
-                </div>
-
-                {recMode === 'fixed' && recUnit === 'weeks' && (
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                    {WEEKDAY_BUTTONS.map((day) => {
-                      const active = (recWeekdays ?? []).includes(day.idx);
-                      return (
-                        <button
-                          key={day.idx}
-                          type="button"
-                          onClick={() => toggleWeekday(day.idx)}
-                          style={{
-                            width: 34,
-                            height: 34,
-                            borderRadius: '50%',
-                            border: active ? 'none' : '1px solid var(--md-outline-variant)',
-                            background: active ? 'var(--md-primary)' : 'var(--md-surface)',
-                            color: active ? 'var(--md-on-primary)' : 'var(--md-on-surface)',
-                            fontWeight: 700,
-                            fontSize: 12,
-                          }}
-                        >
-                          {day.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                <div className="field-group">
-                  <label className="field-label">End Date (optional)</label>
-                  <input
-                    type="date"
-                    className="m3-input"
-                    value={recEndDate}
-                    onChange={(e) => setRecEndDate(e.target.value)}
-                    style={{ maxWidth: 200 }}
-                  />
-                </div>
-              </>
-            )}
           </div>
 
           {createdLabel && (

@@ -208,7 +208,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                     color: isActive ? 'currentColor' : list.color,
                   }}
                 >
-                  <Icon name={list.icon} size={20} filled={isActive} />
+                  <Icon name={list.icon} size={17} filled={isActive} />
                 </span>
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {list.name}
@@ -216,12 +216,12 @@ export const AppShell: React.FC<AppShellProps> = ({
                 {list.isFavorite && (
                   <Icon
                     name="star"
-                    size={16}
+                    size={15}
                     filled
                     style={{ color: '#d97706', flexShrink: 0 }}
                   />
                 )}
-                {list.isPrivate && <Icon name="lock" size={15} style={{ opacity: 0.7 }} />}
+                {list.isPrivate && <Icon name="lock" size={14} style={{ opacity: 0.7 }} />}
                 {count > 0 && <span className="nav-item-badge">{count}</span>}
               </button>
             );
@@ -524,18 +524,18 @@ export const AppShell: React.FC<AppShellProps> = ({
                           color: isActive ? 'currentColor' : list.color,
                         }}
                       >
-                        <Icon name={list.icon} size={20} filled={isActive} />
+                        <Icon name={list.icon} size={17} filled={isActive} />
                       </span>
                       <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         {list.name}
                       </span>
-                      {list.isPrivate && <Icon name="lock" size={15} style={{ opacity: 0.7 }} />}
+                      {list.isPrivate && <Icon name="lock" size={14} style={{ opacity: 0.7 }} />}
                       {count > 0 && <span className="nav-item-badge">{count}</span>}
                     </button>
                     <button
                       type="button"
                       className="icon-btn"
-                      style={{ width: 38, height: 38, flexShrink: 0 }}
+                      style={{ width: 32, height: 32, flexShrink: 0 }}
                       aria-label={list.isFavorite ? `Remove ${list.name} from favorites` : `Favorite ${list.name}`}
                       aria-pressed={Boolean(list.isFavorite)}
                       title={list.isFavorite ? 'Unfavorite list' : 'Favorite list'}
@@ -543,7 +543,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                     >
                       <Icon
                         name="star"
-                        size={20}
+                        size={18}
                         filled={Boolean(list.isFavorite)}
                         style={{ color: list.isFavorite ? '#d97706' : 'var(--md-on-surface-variant)' }}
                       />
