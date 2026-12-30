@@ -303,3 +303,99 @@ test('evaluateIcsRateLimitWindow enforces per-UID sliding window cap (H3)', () =
   assert.equal(res.allowed, true);
   assert.deepEqual(res.nextAttempts, [now]);
 });
+
+test('parseIcsCalendar preserves today events after 2,500 past events without truncation (H3)', () => {
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0'];
+  for (let i = 0; i < 2500; i++) {
+    lines.push(
+      'BEGIN:VEVENT',
+      `UID:past-${i}`,
+      'DTSTART:20240101T100000Z',
+      'DTEND:20240101T103000Z',
+      `SUMMARY:Old Event ${i}`,
+      'END:VEVENT'
+    );
+  }
+  lines.push(
+    'BEGIN:VEVENT',
+    'UID:today-1',
+    'DTSTART;TZID=America/New_York:20261215T140000',
+    'DTEND;TZID=America/New_York:20261215T150000',
+    'SUMMARY:Today Important Meeting',
+    'END:VEVENT',
+    'END:VCALENDAR'
+  );
+
+  const res = parseIcsCalendar(lines.join('\r\n'), {
+    windowStartYmd: '2026-12-01',
+    windowEndYmd: '2026-12-31',
+    timeZone: 'America/New_York',
+  });
+
+  assert.equal(res.truncated, false);
+  assert.equal(res.events.length, 1);
+  assert.equal(res.events[0].uid, 'today-1');
+  assert.equal(res.events[0].title, 'Today Important Meeting');
+});
+
+test('parseIcsCalendar reports truncated=true when RRULE budget is exhausted but still keeps trailing one-off events (H3)', () => {
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0'];
+  for (let i = 0; i < 12; i++) {
+    lines.push(
+      'BEGIN:VEVENT',
+      `UID:heavy-rrule-${i}`,
+      'DTSTART;TZID=America/New_York:20200101T090000',
+      'DTEND;TZID=America/New_York:20200101T093000',
+      'RRULE:FREQ=DAILY;COUNT=1500',
+      `SUMMARY:Old Count Series ${i}`,
+      'END:VEVENT'
+    );
+  }
+  lines.push(
+    'BEGIN:VEVENT',
+    'UID:trailing-today',
+    'DTSTART;TZID=America/New_York:20261215T160000',
+    'DTEND;TZID=America/New_York:20261215T163000',
+    'SUMMARY:Trailing Today Event',
+    'END:VEVENT',
+    'END:VCALENDAR'
+  );
+
+  const res = parseIcsCalendar(lines.join('\r\n'), {
+    windowStartYmd: '2026-12-01',
+    windowEndYmd: '2026-12-31',
+    timeZone: 'America/New_York',
+  });
+
+  assert.equal(res.truncated, true);
+  assert.ok(
+    res.events.some((e) => e.uid === 'trailing-today'),
+    'Expected trailing one-off event to survive RRULE budget exhaustion'
+  );
+});
+
+test('fetchIcsFeedText stops promptly when external AbortSignal aborts (H3)', async () => {
+  const externalController = new AbortController();
+  const fakeFetch = async (_url, init) => {
+    return await new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        const err = new Error('aborted');
+        err.name = 'AbortError';
+        reject(err);
+      });
+    });
+  };
+
+  setTimeout(() => externalController.abort(), 30);
+
+  await assert.rejects(
+    () =>
+      fetchIcsFeedText('https://calendar.example.com/aborted.ics', {
+        timeoutMs: 5000,
+        fetchImpl: fakeFetch,
+        skipDnsCheck: true,
+        signal: externalController.signal,
+      }),
+    /Timed out/i
+  );
+});

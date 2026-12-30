@@ -605,33 +605,49 @@ export const dispatchMorningBriefings = onSchedule(
           const tz: string = mb.timezone || user.timezone || 'UTC';
           const { dateStr: todayStr, minutes: nowMinutes } = getLocalDateAndMinutes(now, tz);
 
-          // H1: Read delivery state exclusively from server-only briefingDeliveryState/{uid}
-          // so clients cannot reset lastEmailSentDate / lastPushSentDate to trigger spam.
+          const wantsEmail = mode === 'email' || mode === 'both';
+          const wantsPush = mode === 'in_app_banner' || mode === 'both';
+          if (!wantsEmail && !wantsPush) continue;
+
+          // Check target time before reading briefingDeliveryState/{uid} to avoid
+          // unnecessary Firestore reads before the user's scheduled briefing window.
+          const targetMinutes = parseTargetMinutes(mb.time);
+          if (nowMinutes < targetMinutes) continue;
+
+          // H1: Read authoritative delivery state from server-only briefingDeliveryState/{uid},
+          // and also honor legacy user-doc dates on deploy day to prevent duplicate sends.
+          // Reading legacy fields here is safe: they can only suppress sends, never trigger extra ones.
           const deliveryRef = db.collection('briefingDeliveryState').doc(uid);
           const deliverySnap = await deliveryRef.get();
           const deliveryState = deliverySnap.exists ? deliverySnap.data() || {} : {};
 
-          const wantsEmail = mode === 'email' || mode === 'both';
-          const wantsPush = mode === 'in_app_banner' || mode === 'both';
-          const emailNotSentToday = !hasBriefingBeenSentForDate(
-            deliveryState.lastEmailSentDate,
-            todayStr
-          );
-          const pushNotSentToday = !hasBriefingBeenSentForDate(
-            deliveryState.lastPushSentDate,
-            todayStr
-          );
+          const emailAlreadySent =
+            hasBriefingBeenSentForDate(deliveryState.lastEmailSentDate, todayStr) ||
+            hasBriefingBeenSentForDate(mb.lastEmailSentDate, todayStr) ||
+            hasBriefingBeenSentForDate(mb.lastSentDate, todayStr);
+          const pushAlreadySent =
+            hasBriefingBeenSentForDate(deliveryState.lastPushSentDate, todayStr) ||
+            hasBriefingBeenSentForDate(mb.lastPushSentDate, todayStr) ||
+            hasBriefingBeenSentForDate(mb.lastSentDate, todayStr);
+
+          const emailNotSentToday = !emailAlreadySent;
+          const pushNotSentToday = !pushAlreadySent;
 
           if ((!wantsEmail || !emailNotSentToday) && (!wantsPush || !pushNotSentToday)) continue;
-
-          const targetMinutes = parseTargetMinutes(mb.time);
-          if (nowMinutes < targetMinutes) continue;
 
           // H1 (Decision 2A): Resolve recipient strictly from verified Firebase Auth email
           let recipientEmail: string | null = null;
           if (wantsEmail && emailNotSentToday) {
-            const authUser = await admin.auth().getUser(uid).catch(() => null);
+            const authUser = await admin.auth().getUser(uid).catch((err) => {
+              console.warn(`Morning briefing: failed to look up Firebase Auth user ${uid}:`, err);
+              return null;
+            });
             recipientEmail = resolveVerifiedBriefingRecipient(authUser);
+            if (!recipientEmail) {
+              console.info(
+                `Morning briefing email skipped for ${uid}: no verified Firebase Auth email.`
+              );
+            }
           }
 
           const needsEmail = wantsEmail && emailNotSentToday && Boolean(recipientEmail);
@@ -1093,6 +1109,8 @@ export const deleteUserAccount = onCall(async (request) => {
   }
   ops.push((batch) => batch.delete(db.collection('briefingDeliveryState').doc(uid)));
   ops.push((batch) => batch.delete(db.collection('icsSyncRateLimits').doc(uid)));
+  ops.push((batch) => batch.delete(db.collection('testEmailRateLimits').doc(uid)));
+  ops.push((batch) => batch.delete(db.collection('joinRateLimits').doc(uid)));
 
   if (ops.length > 0) {
     await commitInChunks(ops);

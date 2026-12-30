@@ -106,4 +106,18 @@ test('buildNextRecurringTaskDoc spawns pending for unaccepted cross-member tasks
   );
   assert.ok(builtSelf);
   assert.equal(builtSelf.nextDoc.assignmentStatus, 'accepted');
+
+  // Legacy cross-member task with no assignmentStatus spawns as pending (H2)
+  const crossMemberLegacy = {
+    ...crossMemberPending,
+    id: 'task-cross-legacy',
+    assignmentStatus: undefined,
+  };
+  const builtCrossLegacy = buildNextRecurringTaskDoc(
+    crossMemberLegacy,
+    '2026-12-01',
+    '2026-12-01T12:00:00.000Z'
+  );
+  assert.ok(builtCrossLegacy);
+  assert.equal(builtCrossLegacy.nextDoc.assignmentStatus, 'pending');
 });

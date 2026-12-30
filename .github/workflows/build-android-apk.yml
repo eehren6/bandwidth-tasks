@@ -162,9 +162,8 @@ jobs:
           fi
 
   build-play-aab:
-    name: Lint & Build Play Store AAB
+    name: Verify Play Flavor & Build AAB
     needs: quality-checks
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -198,7 +197,8 @@ jobs:
       - name: Sync Capacitor Android project
         run: npx cap sync android
 
-      - name: Restore Firebase google-services.json and Play release keystore
+      - name: Restore Firebase google-services.json and check release keystore
+        id: play_secrets
         env:
           ANDROID_GOOGLE_SERVICES_JSON_B64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_B64 }}
           ANDROID_RELEASE_KEYSTORE_B64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_B64 }}
@@ -207,23 +207,20 @@ jobs:
             echo "Error: Required ANDROID_GOOGLE_SERVICES_JSON_B64 secret is missing." >&2
             exit 1
           fi
-          if [ -z "$ANDROID_RELEASE_KEYSTORE_B64" ]; then
-            echo "Error: Required ANDROID_RELEASE_KEYSTORE_B64 secret is missing for Play Store AAB release builds." >&2
-            exit 1
-          fi
           echo "$ANDROID_GOOGLE_SERVICES_JSON_B64" | base64 --decode > android/app/google-services.json
-          echo "$ANDROID_RELEASE_KEYSTORE_B64" | base64 --decode > android/app/release.jks
+          if [ -n "$ANDROID_RELEASE_KEYSTORE_B64" ]; then
+            echo "$ANDROID_RELEASE_KEYSTORE_B64" | base64 --decode > android/app/release.jks
+            echo "has_release_keystore=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_release_keystore=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::ANDROID_RELEASE_KEYSTORE_B64 is not configured; will compile/lint Play flavor and verify merged manifest, but skip signed AAB bundling."
+          fi
 
-      - name: Lint & Build Play Store AAB
+      - name: Compile, Lint & Verify Play Flavor Manifest
         working-directory: android
-        env:
-          RELEASE_STORE_FILE: release.jks
-          RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
-          RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
-          RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew lintPlayRelease bundlePlayRelease
+          ./gradlew compilePlayReleaseJavaWithJavac lintPlayRelease
           MANIFESTS=$(find app/build/intermediates/merged_manifest* -path '*playRelease*' -name 'AndroidManifest.xml' 2>/dev/null || true)
           if [ -z "$MANIFESTS" ]; then
             echo "Error: Could not locate Play release merged AndroidManifest.xml to verify permissions!" >&2
@@ -234,7 +231,18 @@ jobs:
             exit 1
           fi
 
+      - name: Build Signed Play Store AAB
+        if: github.event_name != 'pull_request' && steps.play_secrets.outputs.has_release_keystore == 'true'
+        working-directory: android
+        env:
+          RELEASE_STORE_FILE: release.jks
+          RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+        run: ./gradlew bundlePlayRelease
+
       - name: Upload Play Store AAB artifact
+        if: github.event_name != 'pull_request' && steps.play_secrets.outputs.has_release_keystore == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: bandwidth-android-play-release-aab

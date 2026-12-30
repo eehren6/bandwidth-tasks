@@ -453,7 +453,12 @@ export function useCalendarProfileActions({
         }
         return true;
       } catch (err) {
-        captureAppError(err, { area: 'ics_feed_sync' });
+        const errCode = (err as { code?: string } | null)?.code || '';
+        const isRateLimited =
+          errCode === 'functions/resource-exhausted' || errCode === 'resource-exhausted';
+        if (!isRateLimited) {
+          captureAppError(err, { area: 'ics_feed_sync' });
+        }
         if (interactive) {
           pushToast(err instanceof Error ? err.message : 'Calendar feed sync failed');
         }

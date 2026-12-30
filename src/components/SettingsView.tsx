@@ -7,7 +7,7 @@ import {
   MorningBriefingMode,
 } from '../types/models';
 import { useAppStore } from '../data/store';
-import { getFirebaseFunctions } from '../lib/firebase';
+import { getFirebaseAuth, getFirebaseFunctions } from '../lib/firebase';
 import { MATERIAL_YOU_PRESETS } from '../lib/theme';
 import { COMPLEXITY_META } from '../lib/bandwidth';
 import { SORT_MODE_OPTIONS } from '../lib/taskSorting';
@@ -1344,22 +1344,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
 
             {((currentUser.morningBriefing?.mode ?? 'in_app_banner') === 'email' ||
-              (currentUser.morningBriefing?.mode ?? 'in_app_banner') === 'both') && (
-              <div className="field-group">
-                <label className="field-label">Email Recipient</label>
-                <input
-                  type="email"
-                  className="m3-input"
-                  readOnly
-                  aria-readonly="true"
-                  value={currentUser.email || 'Signed-in Google account email'}
-                  style={{ opacity: 0.85, cursor: 'default' }}
-                />
-                <div style={{ fontSize: 11.5, color: 'var(--md-on-surface-variant)' }}>
-                  Briefing emails are sent exclusively to your verified Google account email.
+              (currentUser.morningBriefing?.mode ?? 'in_app_banner') === 'both') && (() => {
+              const authUser = mode === 'firebase' ? getFirebaseAuth()?.currentUser : null;
+              const displayEmail =
+                authUser?.email || currentUser.email || 'Signed-in Google account email';
+              const isUnverified = Boolean(authUser && !authUser.emailVerified);
+              return (
+                <div className="field-group">
+                  <label className="field-label">Email Recipient</label>
+                  <input
+                    type="email"
+                    className="m3-input"
+                    readOnly
+                    aria-readonly="true"
+                    value={displayEmail}
+                    style={{ opacity: 0.85, cursor: 'default' }}
+                  />
+                  {isUnverified ? (
+                    <div style={{ fontSize: 11.5, color: 'var(--md-error)' }}>
+                      Your sign-in email is not verified, so briefing emails cannot be delivered until it is verified.
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: 11.5, color: 'var(--md-on-surface-variant)' }}>
+                      Briefing emails are sent exclusively to your verified Google account email.
+                    </div>
+                  )}
                 </div>
-              </div>
-            )}
+              );
+            })()}
           </div>
         )}
       </section>
