@@ -51,11 +51,11 @@ Every phase runs on its own feature branch off `main` (never committing directly
   - Rewrite `public/privacy.html` to accurately cover all data collection/storage/processors for Play Data Safety & OAuth verification: Firebase Auth, Cloud Firestore, Firebase Storage attachments, Sentry error telemetry (opaque UID only, PII scrubbing), FCM push tokens, 1–5 user workspace sharing, Gmail-bridge metadata (`gmailSource`), TickTick/CSV imports, ICS calendar feeds, morning briefing email, retention periods, and developer contact.
   - Add a concise public app overview section + Privacy / Terms / Delete Account links to the unauthenticated landing screen at `/` so OAuth reviewers can inspect app purpose without signing in.
 - **`S6` Account Deletion Storage Cleanup & Solo Household Retirement (`functions/src/index.ts`)**
-  - Update `deleteUserAccount` to delete Firebase Storage attachments via `admin.storage().bucket().deleteFiles({ prefix })`:
-    - Solo workspace: delete `workspaces/${householdId}/`.
-    - Shared workspace: delete `workspaces/${householdId}/notes/${uid}/`.
+  - Update `deleteUserAccount` to clean up Firebase Storage attachments safely:
+    - Solo workspace: delete the entire `workspaces/${householdId}/` prefix via `admin.storage().bucket().deleteFiles({ prefix })`.
+    - Shared workspace: collect `storagePath`s from the departing user's deleted private tasks/notes, reference-count against all remaining tasks and notes in the household, and delete only files not referenced by any remaining shared item (avoiding breaking images on shared tasks/notes that stay in the workspace). Document this behavior explicitly on `public/delete-account.html`.
   - Retire emptied solo households **in place** (`memberUids: []`, `memberEmails: []`, `inviteCode: ''`) instead of deleting `households/${householdId}`, preventing predictable `ws-${uid.slice(0, 8)}` recreation and Storage attachment takeover.
-  - Add unit/mock tests in `functions/test/` covering both solo and shared account deletion Storage cleanup and household retirement.
+  - Add unit/mock tests in `functions/test/` covering solo prefix deletion, shared-workspace reference-counted deletion (preserving shared attachments), and solo household retirement.
 - **Dead Client OAuth Cleanup (`src/lib/googleCalendar.ts`)**
   - Remove `requestGoogleCalendarAccessToken` and `saveStoredCalendarToken` (violates server-only Calendar rule; unused in app). Keep `clearStoredCalendarToken()` and pure mapping helpers; update `src/lib/googleCalendar.test.ts`.
   - Audit `functions/src/calendarSync.ts` scope usage to verify whether `calendar.events` + `calendar.calendarlist.readonly` suffices or if `calendar.readonly` is required for read-only/subscribed calendars.
@@ -76,9 +76,9 @@ Every phase runs on its own feature branch off `main` (never committing directly
   - **Client (`SettingsView.tsx`, `types.ts`)**: Display the signed-in Google account email as read-only for Morning Briefing Email delivery (removing arbitrary email address input).
   - **Tests**: Negative tests in `functions/test/` (spoofed `emailTo` ignored, unverified email rejected, client cannot reset send state) and `tests/firestore.rules.test.mjs` (`briefingDeliveryState` client read/write denied).
 - **`H2` Enforce Assignee Consent on Reassignment & Recurring Spawn**
-  - **Rules (`firestore.rules`)**: Update `isValidAssignmentStatusTransition` so whenever `assigneeId` changes to a UID `!= request.auth.uid`, `assignmentStatus` **must** be `'pending'` (cannot keep `'accepted'` across reassignment).
+  - **Rules (`firestore.rules`)**: Update `isValidAssignmentStatusTransition` so that whenever `assigneeId` changes to a UID `!= request.auth.uid`, keeping or setting `assignmentStatus == 'accepted'` is **denied** — while continuing to allow `assignmentStatus == 'declined'` when `request.auth.uid == existingData.assigneeId` (Decline returning task to assigner) and `assignmentStatus == 'pending'` on reassignment / Undo-Decline.
   - **Server (`functions/src/recurringTasks.ts`)**: Stop hard-coding `assignmentStatus: 'accepted'` in `buildNextRecurringTaskDoc`; preserve `'accepted'` only when the completed task was already accepted by `assigneeId` (or self-assigned `ownerId === assigneeId`), otherwise spawn as `'pending'`.
-  - **Tests**: Negative rules test (owner reassigning an `'accepted'` task to another member while preserving `'accepted'` → denied) + `functions/test/` recurring spawn tests.
+  - **Tests**: Negative rules test (owner reassigning an `'accepted'` task to another member while preserving `'accepted'` → denied), positive rules tests confirming **Decline** and **Undo-Decline** still pass, plus `functions/test/` recurring spawn tests.
 - **`H3` Isolate & Bound ICS Feed Sync**
   - **End-to-End Deadline (`functions/src/icsSync.ts`)**: Maintain a single `AbortController` timeout spanning both `fetch()` and body stream reading (never `clearTimeout` before reading response body).
   - **Parser Budgets & TZ Cache (`functions/src/icsParser.ts`)**: Enforce a strict global per-file iteration and occurrence cap, bound `COUNT` expansion loops, and cache `Intl.DateTimeFormat` instances per timezone.
@@ -99,11 +99,11 @@ Every phase runs on its own feature branch off `main` (never committing directly
   - In `src/components/TaskEditorDialog.tsx` and `src/components/NoteEditorDialog.tsx`, compute Storage deletions at commit time as `initialAttachments − finalCommittedAttachments` instead of flushing `pendingDeletions`, and include the committed task/note in `storagePath` reference-counting so "Use Theirs" never deletes an image referenced by the saved document.
   - Add unit tests covering conflict resolution ("Use Theirs" / "Keep Both") with attachments.
 - **`D2` Safe List Deletion ("Delete Tasks")**
-  - In `src/data/useNoteListTagActions.ts`, delete only tasks where `ownerId === me && assigneeId === me`; move all other visible tasks to Inbox (`listId: null`).
+  - In `src/data/useNoteListTagActions.ts`, delete only tasks where `ownerId === me && assigneeId === me`; move all other visible tasks to the resolved fallback list ID (`fallbackId` — preferring the household's non-private `'General'` list or first remaining non-private list, matching `Task.listId: string`).
   - Batch Firestore writes via `writeBatch` (`<= 450` ops/chunk) and wire Undo restoration.
-  - Add a server trigger `onDocumentDeleted('lists/{listId}')` in `functions/src/index.ts` to re-home any other member's private tasks whose `listId` referenced the deleted list to `listId: null`.
+  - Add a server trigger `onDocumentDeleted('lists/{listId}')` in `functions/src/index.ts` to re-home any other member's private tasks whose `listId` referenced the deleted list to the household's fallback list ID (non-private `'General'` or first remaining non-private list, falling back to `''` only if none exist — never `null`).
 - **`M1` Impersonation & Notification Spam Guards**
-  - **`firestore.rules`**: Require `request.resource.data.updatedByUid == request.auth.uid` on client task/note updates whenever `updatedByUid` is present; cap array lengths (`watcherUids`, `sharedAssigneeIds`, `reminders`, `subtasks`, `tags`, `attachments`).
+  - **`firestore.rules`**: Enforce `request.resource.data.updatedByUid == request.auth.uid` **only when `'updatedByUid' in request.resource.data.diff(resource.data).affectedKeys()`** (so clients cannot forge another member's UID or `'system'`, while unstamped patches like list moves or edits after server `'system'` writes are never wrongly denied); cap array lengths (`watcherUids`, `sharedAssigneeIds`, `reminders`, `subtasks`, `tags`, `attachments`).
   - **Server**: Add per-actor notification rate limits in shared-update triggers.
 - **`M2` Recurring Reopen Delete Verification (`functions/src/recurringTasks.ts`)**
   - On `done → todo` reopen cleanup, verify `spawned.householdId === after.householdId && spawned.ownerId === after.ownerId && spawned.recurrenceSeriesId === seriesId` before deleting `task-${seriesId}_${spawnedDate}`.
@@ -122,6 +122,7 @@ Every phase runs on its own feature branch off `main` (never committing directly
 ### Deliverables
 - **`D4` Server-Only Missed-Recurrence Rollover**
   - Move missed fixed-schedule recurrence rollover in live Firebase mode to a scheduled Cloud Function (retaining client `rolloverExpiredRecurringTasks` only for Preview/Demo mode) so multi-device/multi-member clients never race on deterministic occurrence IDs or flip `ownerId` / `assignmentStatus`.
+  - **Timezone-correctness**: Evaluate rollover per task using the **assignee's** `users/{uid}.timezone` (falling back to owner's timezone, then `'UTC'`), archiving an occurrence as missed **only** once that user's local `YYYY-MM-DD` date is strictly greater than `scheduledDate`. Add DST transition and international date-line (`UTC+14` / `UTC-12`) unit tests.
 - **`D5` Content-Based Conflict Detection (Remove `updatedByUid === me` Shortcut)**
   - In `TaskEditorDialog.tsx` and `NoteEditorDialog.tsx`, replace the `updatedByUid === me` echo-skip with a normalized content diff against the dialog's base snapshot so edits from the same user on another device or server writes are never silently clobbered.
   - Exclude server-managed reminder `sent` flag transitions from triggering spurious conflict banners.
@@ -156,21 +157,25 @@ interface Task {
 ```
 
 ### Deliverables
-1. **Schema, Normalization & Backfill (`src/types.ts`, `src/lib/normalize.ts`, `functions/src/index.ts`)**
+1. **Schema, Normalization & Two-Step Backfill (`src/types.ts`, `src/lib/normalize.ts`, `functions/src/index.ts`)**
    - Add `assigneeUids`, `completionMode`, `assignments`, and `googleCalendarEventIds` to `Task`.
    - Normalize legacy docs on read (`assigneeUids = [assigneeId]`, `assignments = { [assigneeId]: { status: assignmentStatus ?? 'accepted' } }`, `completionMode = 'any'`).
-   - Add a one-off callable backfill for existing personal/workspace tasks (do **not** heuristically auto-merge legacy copy sets).
+   - **Strict rollout order** (prevents hiding/denying unbackfilled docs):
+     1. Deploy composite index `(householdId ASC, assigneeUids ARRAY_CONTAINS)` and transitional rules using `resource.data.get('assigneeUids', [resource.data.assigneeId])` while keeping the `assigneeId ==` query fallback active.
+     2. Deploy and run the one-off backfill callable across all existing tasks to populate `assigneeUids`, `assignments`, and `completionMode` on every doc (do **not** heuristically auto-merge legacy copy sets).
+     3. Verify zero unbackfilled task docs remain, then switch client listeners to `where('assigneeUids', 'array-contains', uid)` and tighten rules to require `assigneeUids`.
    - Remove the multi-copy creation loops in `TaskEditorDialog.tsx` and `QuickAddBar.tsx`; write a single task doc with `assigneeUids` + `assignments`.
-2. **Firestore Security Rules & Composite Indexes (`firestore.rules`, `firestore.indexes.json`)**
+2. **Firestore Security Rules, Single-Doc Decline & Composite Indexes (`firestore.rules`, `firestore.indexes.json`)**
    - Add composite index `(householdId ASC, assigneeUids ARRAY_CONTAINS)`.
+   - **Redefine Decline for the single-doc model**: Declining writes **only** `assignments[uid].status = 'declined'` (+ `declineReason`) and does **not** mutate `assigneeId` or `assigneeUids` (preserving `assigneeId == assigneeUids[0]` and `affectedKeys().hasOnly([request.auth.uid])`). Both primary and secondary assignees decline via the exact same path; the Declined Assignments card queries tasks with any `assignments[uid].status === 'declined'` where the viewer is `assignedByUid` or `ownerId`, allowing the assigner/owner to reassign or remove the declined member.
    - Update `tasks` rules (via `firestore-rules-author`):
-     - Read/update/delete: `request.auth.uid in resource.data.assigneeUids` replaces `assigneeId ==`.
+     - Read/update/delete: `request.auth.uid in resource.data.get('assigneeUids', [resource.data.assigneeId])` (tightened to `resource.data.assigneeUids` post-backfill).
      - Enforce `assigneeUids.size() >= 1 && assigneeUids.size() <= 5` and `assigneeId == assigneeUids[0]`.
      - Validate all UIDs in `assigneeUids` are household members **only when `assigneeUids` changes** (preserving departed-member editability).
      - Require newly added non-self assignees to enter `assignments[uid].status == 'pending'`.
-     - Restrict non-owner `assignments` edits to `request.resource.data.assignments.diff(resource.data.assignments).affectedKeys().hasOnly([request.auth.uid])`.
+     - Restrict non-owner `assignments` edits so whenever `'assignments' in request.resource.data.diff(resource.data).affectedKeys()`, `request.resource.data.assignments.diff(resource.data.assignments).affectedKeys().hasOnly([request.auth.uid])`.
      - Keep `googleCalendarEventIds` immutable from client SDK.
-   - Add full adversarial rules test suite in `tests/firestore.rules.test.mjs` (non-owner editing another member's `assignments` entry, adding an assignee as `'accepted'`, departed-member task edits, `googleCalendarEventIds` tampering, `> 5` assignees).
+   - Add full adversarial rules test suite in `tests/firestore.rules.test.mjs` (primary assignee declining, secondary assignee declining, Undo-Decline, non-owner editing another member's `assignments` entry, adding an assignee as `'accepted'`, departed-member task edits, `googleCalendarEventIds` tampering, `> 5` assignees).
 3. **Queries, Bandwidth & Transitions (`useFirestoreSubscriptions.ts`, `src/lib/bandwidth.ts`, `src/lib/taskTransitions.ts`)**
    - Switch assigned tasks listener to `where('householdId', '==', hhId)` + `where('assigneeUids', 'array-contains', uid)`.
    - Update `isActionableTask()` and Bandwidth calculation so open load counts for each assignee with `accepted`/`pending` status, and completed credit goes to the completer (`'any'`) or each completer (`'each'`) — strictly personal per user.
