@@ -90,9 +90,15 @@ export async function cleanupStorageForAccountDeletion(params: {
     remainingDocs,
   });
 
+  const deletedPaths: string[] = [];
   for (const storagePath of pathsToDelete) {
-    await bucket.file(storagePath).delete({ ignoreNotFound: true });
+    try {
+      await bucket.file(storagePath).delete({ ignoreNotFound: true });
+      deletedPaths.push(storagePath);
+    } catch (err) {
+      console.warn(`Failed to delete Storage attachment ${storagePath}:`, err);
+    }
   }
 
-  return { mode: 'refcounted', deletedPaths: pathsToDelete };
+  return { mode: 'refcounted', deletedPaths };
 }

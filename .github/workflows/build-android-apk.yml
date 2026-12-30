@@ -224,8 +224,12 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew lintPlayRelease bundlePlayRelease
-          MERGED_MANIFEST="app/build/intermediates/merged_manifests/playRelease/processPlayReleaseManifest/AndroidManifest.xml"
-          if [ -f "$MERGED_MANIFEST" ] && grep -q "REQUEST_INSTALL_PACKAGES" "$MERGED_MANIFEST"; then
+          MANIFESTS=$(find app/build/intermediates/merged_manifest* -path '*playRelease*' -name 'AndroidManifest.xml' 2>/dev/null || true)
+          if [ -z "$MANIFESTS" ]; then
+            echo "Error: Could not locate Play release merged AndroidManifest.xml to verify permissions!" >&2
+            exit 1
+          fi
+          if echo "$MANIFESTS" | xargs grep -q "REQUEST_INSTALL_PACKAGES"; then
             echo "Error: Play release manifest unexpectedly contains REQUEST_INSTALL_PACKAGES!" >&2
             exit 1
           fi
