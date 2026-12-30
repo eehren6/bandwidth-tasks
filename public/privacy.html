@@ -27,42 +27,108 @@
       a {
         color: #1a73e8;
       }
+      ul {
+        padding-left: 22px;
+      }
+      li {
+        margin-bottom: 6px;
+      }
     </style>
   </head>
   <body>
     <h1>Bandwidth Tasks — Privacy Policy</h1>
-    <p><strong>Last updated:</strong> December 15, 2026</p>
+    <p><strong>Last updated:</strong> December 30, 2026</p>
 
     <div class="card">
-      <h2>1. Information We Access</h2>
+      <h2>1. Information We Collect &amp; Store</h2>
       <p>
-        Bandwidth Tasks uses Google Sign-In (Firebase Authentication) to identify your account
-        (name, email address, and profile photo) and store your tasks, notes, lists, and personal
-        daily capacity preferences in Cloud Firestore.
+        Bandwidth Tasks (&ldquo;the App&rdquo;, package <code>app.bandwidth.tasks</code>) collects
+        only the data required to provide personal daily capacity planning, task and note
+        management, optional calendar sync, and small-group workspace collaboration:
       </p>
+      <ul>
+        <li>
+          <strong>Account Information (Firebase Authentication):</strong> When you sign in with
+          Google, we receive your Google account name, email address, profile photo URL, and unique
+          user identifier (UID).
+        </li>
+        <li>
+          <strong>Productivity Content (Cloud Firestore):</strong> Tasks, subtasks, checklists,
+          notes, custom fields, lists, note lists, tags, reminders, daily Bandwidth capacity
+          settings/overrides, and workspace membership metadata.
+        </li>
+        <li>
+          <strong>Uploaded Attachments (Firebase Storage):</strong> Images and files (up to 10 MB)
+          you attach to tasks or notes are stored in Firebase Storage scoped to your workspace.
+        </li>
+        <li>
+          <strong>Push Notification Tokens (Firebase Cloud Messaging):</strong> If you enable
+          reminders or shared-item notifications, we store your device&rsquo;s FCM registration
+          token to deliver alerts.
+        </li>
+        <li>
+          <strong>Optional Imports &amp; Integrations:</strong> Tasks imported from CSV files
+          (e.g., TickTick, Todoist, Asana), optional subscribed read-only <code>.ics</code>
+          calendar feed URLs, optional morning briefing email preferences, and optional Gmail
+          source metadata (message/thread link) if you configure the optional Apps Script bridge.
+        </li>
+        <li>
+          <strong>Diagnostics &amp; Crash Monitoring (Sentry):</strong> To identify and fix
+          crashes, the web and Android clients may send error stack traces to Sentry tagged only
+          with an opaque user ID, app build version, and platform. Email addresses, OAuth tokens,
+          and task titles are scrubbed before transmission.
+        </li>
+      </ul>
       <p>
-        Your daily <strong>Bandwidth</strong> capacity metrics and any items marked <strong>Private</strong>
-        are strictly private to your own user account and are never shared with other workspace members.
+        Your daily <strong>Bandwidth</strong> capacity score and any items marked
+        <strong>Private</strong> are strictly private to your own user account and are never
+        visible to other workspace members.
       </p>
     </div>
 
     <div class="card">
-      <h2>2. Google Calendar API Usage</h2>
+      <h2>2. Shared Workspaces (1–5 Google Accounts)</h2>
       <p>
-        If you choose to connect Google Calendar, Bandwidth Tasks requests read/event permissions
-        (<code>calendar.readonly</code> and <code>calendar.events</code>) solely to:
+        Bandwidth Tasks supports solo workspaces as well as optional shared workspaces of up to 5
+        Google accounts joined via an invite code. Inside a shared workspace, non-private tasks,
+        notes, lists, tags, and their attachments are visible to other members of that workspace.
+        Items marked <strong>Private</strong>, your daily Bandwidth capacity bar, and your synced
+        calendar events remain private to you.
+      </p>
+    </div>
+
+    <div class="card">
+      <h2>3. Google Calendar API Usage &amp; Limited Use</h2>
+      <p>
+        Connecting Google Calendar is completely optional. If you choose to connect Google
+        Calendar, Bandwidth Tasks requests <code>calendar.readonly</code>,
+        <code>calendar.events</code>, and <code>userinfo.email</code> permissions solely to:
       </p>
       <ul>
-        <li>Display your scheduled Google Calendar events in your personal Today view and include their duration in your personal daily Bandwidth calculation.</li>
-        <li>Create and update calendar events for your scheduled tasks when you trigger Calendar sync.</li>
+        <li>
+          Display events from your selected Google Calendars in your personal Today and 7-Day views
+          and include their duration in your personal daily Bandwidth calculation.
+        </li>
+        <li>
+          Create, update, and remove Google Calendar events corresponding to your scheduled
+          Bandwidth tasks during 2-way sync.
+        </li>
+        <li>
+          Verify that the authorizing Google account matches your signed-in Bandwidth account.
+        </li>
       </ul>
       <p>
-        Bandwidth Tasks does not sell, rent, or share your Google Calendar data with third parties,
-        and does not use Google user data for advertising or AI model training.
+        Google Calendar OAuth refresh/access tokens are stored exclusively server-side in a
+        client-inaccessible Firestore collection (<code>calendarSecrets</code>) and are never
+        exposed to other workspace members.
       </p>
       <p>
-        Bandwidth Tasks&rsquo;s use and transfer to any other app of information received from Google
-        APIs will adhere to the
+        Bandwidth Tasks does not sell, rent, or share your Google user data with third parties, and
+        does not use Google user data for advertising, profiling, or AI/ML model training.
+      </p>
+      <p>
+        Bandwidth Tasks&rsquo;s use and transfer to any other app of information received from
+        Google APIs will adhere to the
         <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noreferrer">
           Google API Services User Data Policy
         </a>, including the Limited Use requirements.
@@ -70,17 +136,67 @@
     </div>
 
     <div class="card">
-      <h2>3. Data Deletion &amp; Revoking Access</h2>
+      <h2>4. Third-Party Service Providers</h2>
       <p>
-        You can disconnect Google Calendar at any time inside <strong>Settings → Calendar Sync</strong>,
-        or revoke access from your Google Account security settings. You can also export your data to
-        CSV under <strong>Settings → Import &amp; Data</strong>, or permanently delete your account and
-        associated data directly inside the app under <strong>Settings → Profile &amp; Workspace → Delete Account &amp; Data</strong>.
+        We rely on the following infrastructure providers to operate the App (all data in transit is
+        encrypted over HTTPS/TLS):
+      </p>
+      <ul>
+        <li><strong>Google Firebase (Google LLC):</strong> Authentication, Cloud Firestore database, Cloud Functions, Firebase Storage, Hosting, and Cloud Messaging (FCM).</li>
+        <li><strong>Google Calendar API (Google LLC):</strong> Optional 2-way calendar synchronization.</li>
+        <li><strong>Sentry (Functional Software, Inc.):</strong> Optional scrubbed crash and error telemetry.</li>
+        <li><strong>Email Delivery (Gmail SMTP / Resend):</strong> Used only if you explicitly enable Morning Briefing emails in Settings.</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <h2>5. Data Retention, Export &amp; Account Deletion</h2>
+      <p>
+        We retain your productivity data only while your account remains active. You can:
+      </p>
+      <ul>
+        <li>
+          <strong>Export your data</strong> to CSV at any time under
+          <strong>Settings → Import &amp; Data</strong>.
+        </li>
+        <li>
+          <strong>Disconnect Google Calendar</strong> at any time under
+          <strong>Settings → Calendar Sync</strong> (which revokes and deletes stored OAuth tokens
+          and removes synced Google Calendar events), or revoke access in your Google Account
+          security settings.
+        </li>
+        <li>
+          <strong>Permanently delete your account and data</strong> directly in the app under
+          <strong>Settings → Profile &amp; Workspace → Delete Account &amp; Data</strong>. Full
+          details on what is deleted versus retained in shared workspaces are documented on our
+          <a href="/delete-account.html">Account &amp; Data Deletion page</a>.
+        </li>
+      </ul>
+      <p>
+        Scrubbed crash diagnostics in Sentry are retained for up to 30 days.
+      </p>
+    </div>
+
+    <div class="card">
+      <h2>6. Children&rsquo;s Privacy &amp; Contact</h2>
+      <p>
+        Bandwidth Tasks is not directed to children under 13 and does not knowingly collect
+        personal information from children under 13.
+      </p>
+      <p>
+        For privacy questions or data requests, please reach out via our
+        <a href="https://github.com/eehren6/bandwidth-tasks/issues" target="_blank" rel="noreferrer">
+          Bandwidth Tasks Support Tracker
+        </a>
+        or the developer contact email listed on the Google Play Store page for
+        <strong>Bandwidth Tasks</strong>.
       </p>
     </div>
 
     <p style="margin-top: 24px">
-      <a href="/">Return to Bandwidth Tasks</a> · <a href="/terms.html">Terms of Service</a>
+      <a href="/">Return to Bandwidth Tasks</a> ·
+      <a href="/terms.html">Terms of Service</a> ·
+      <a href="/delete-account.html">Delete Account &amp; Data</a>
     </p>
   </body>
 </html>

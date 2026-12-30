@@ -32,6 +32,7 @@ export interface NativeAndroidSettings {
   quickAddNotificationEnabled: boolean;
   voiceLauncherEnabled: boolean;
   voiceSaveMode: VoiceSaveMode;
+  selfUpdateSupported: boolean;
 }
 
 export interface AndroidSharePayload {
@@ -286,6 +287,7 @@ export async function getAndroidNativeSettings(): Promise<NativeAndroidSettings>
       quickAddNotificationEnabled: false,
       voiceLauncherEnabled: false,
       voiceSaveMode: DEFAULT_VOICE_SAVE_MODE,
+      selfUpdateSupported: false,
     };
   }
   try {
@@ -296,6 +298,7 @@ export async function getAndroidNativeSettings(): Promise<NativeAndroidSettings>
       quickAddNotificationEnabled: Boolean(res?.quickAddNotificationEnabled),
       voiceLauncherEnabled: Boolean(res?.voiceLauncherEnabled),
       voiceSaveMode: normalizeVoiceSaveMode(res?.voiceSaveMode),
+      selfUpdateSupported: Boolean(res?.selfUpdateSupported),
     };
   } catch {
     return {
@@ -304,8 +307,15 @@ export async function getAndroidNativeSettings(): Promise<NativeAndroidSettings>
       quickAddNotificationEnabled: false,
       voiceLauncherEnabled: false,
       voiceSaveMode: DEFAULT_VOICE_SAVE_MODE,
+      selfUpdateSupported: false,
     };
   }
+}
+
+export async function isAndroidSelfUpdateSupported(): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+  const settings = await getAndroidNativeSettings();
+  return settings.selfUpdateSupported;
 }
 
 export async function consumeAndroidQuickAction(): Promise<string | null> {

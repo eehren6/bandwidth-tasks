@@ -16,6 +16,10 @@ import {
   sendMorningBriefingEmail,
   SmtpSenderLike,
 } from './briefingEmail';
+import {
+  buildRetiredHouseholdPatch,
+  cleanupStorageForAccountDeletion,
+} from './accountDeletion';
 
 admin.initializeApp();
 const db = admin.firestore();
@@ -965,6 +969,18 @@ export const deleteUserAccount = onCall(async (request) => {
   calEventsSnap.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
 
   const householdId = userSnap.exists ? String(userSnap.data()?.householdId || '') : '';
+  let storageCleanupPlan:
+    | {
+        householdId: string;
+        isSoloWorkspace: true;
+      }
+    | {
+        householdId: string;
+        isSoloWorkspace: false;
+        deletedPrivateDocs: Array<Record<string, unknown>>;
+        remainingDocs: Array<Record<string, unknown>>;
+      }
+    | null = null;
 
   // 3. Clean up solo workspace or remove user from shared workspace
   if (householdId) {
@@ -977,62 +993,92 @@ export const deleteUserAccount = onCall(async (request) => {
       if (!memberUids.includes(uid)) {
         // Skip workspace cleanup for non-member / retired household references
       } else {
-      const remainingUids = memberUids.filter((id) => id !== uid);
+        const remainingUids = memberUids.filter((id) => id !== uid);
 
-      if (remainingUids.length === 0) {
-        // Solo workspace: delete all workspace collections and invite code
-        const [tasksSnap, listsSnap, noteListsSnap, notesSnap, tagsSnap] = await Promise.all([
-          db.collection('tasks').where('householdId', '==', householdId).get(),
-          db.collection('lists').where('householdId', '==', householdId).get(),
-          db.collection('noteLists').where('householdId', '==', householdId).get(),
-          db.collection('notes').where('householdId', '==', householdId).get(),
-          db.collection('tags').where('householdId', '==', householdId).get(),
-        ]);
-        tasksSnap.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
-        listsSnap.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
-        noteListsSnap.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
-        notesSnap.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
-        tagsSnap.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
+        if (remainingUids.length === 0) {
+          // Solo workspace: delete all workspace collections and invite code,
+          // and retire the household doc in place (S6) so its ID cannot be reclaimed.
+          const [tasksSnap, listsSnap, noteListsSnap, notesSnap, tagsSnap] = await Promise.all([
+            db.collection('tasks').where('householdId', '==', householdId).get(),
+            db.collection('lists').where('householdId', '==', householdId).get(),
+            db.collection('noteLists').where('householdId', '==', householdId).get(),
+            db.collection('notes').where('householdId', '==', householdId).get(),
+            db.collection('tags').where('householdId', '==', householdId).get(),
+          ]);
+          tasksSnap.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
+          listsSnap.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
+          noteListsSnap.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
+          notesSnap.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
+          tagsSnap.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
 
-        if (typeof hhData.inviteCode === 'string' && hhData.inviteCode) {
-          ops.push((batch) => batch.delete(db.collection('invites').doc(hhData.inviteCode)));
-        }
-        ops.push((batch) => batch.delete(hhRef));
-      } else {
-        // Shared workspace: delete private items owned by uid, reassign remaining shared tasks
-        const [ownedTasks, assignedTasks, ownedLists, ownedNoteLists, ownedNotes] = await Promise.all([
-          db.collection('tasks').where('ownerId', '==', uid).where('isPrivate', '==', true).get(),
-          db.collection('tasks').where('assigneeId', '==', uid).where('isPrivate', '==', false).get(),
-          db.collection('lists').where('ownerId', '==', uid).where('isPrivate', '==', true).get(),
-          db.collection('noteLists').where('ownerId', '==', uid).where('isPrivate', '==', true).get(),
-          db.collection('notes').where('ownerId', '==', uid).where('isPrivate', '==', true).get(),
-        ]);
-        ownedTasks.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
-        ownedLists.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
-        ownedNoteLists.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
-        ownedNotes.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
+          if (typeof hhData.inviteCode === 'string' && hhData.inviteCode) {
+            ops.push((batch) => batch.delete(db.collection('invites').doc(hhData.inviteCode)));
+          }
+          ops.push((batch) => batch.update(hhRef, buildRetiredHouseholdPatch()));
+          storageCleanupPlan = { householdId, isSoloWorkspace: true };
+        } else {
+          // Shared workspace: delete private items owned by uid, reassign remaining shared tasks,
+          // and ref-count Storage attachments against all remaining household tasks & notes.
+          const [allTasksSnap, allNotesSnap, ownedLists, ownedNoteLists] = await Promise.all([
+            db.collection('tasks').where('householdId', '==', householdId).get(),
+            db.collection('notes').where('householdId', '==', householdId).get(),
+            db.collection('lists').where('householdId', '==', householdId).where('ownerId', '==', uid).where('isPrivate', '==', true).get(),
+            db.collection('noteLists').where('householdId', '==', householdId).where('ownerId', '==', uid).where('isPrivate', '==', true).get(),
+          ]);
 
-        const fallbackUid = remainingUids[0];
-        const nowIso = new Date().toISOString();
-        assignedTasks.docs.forEach((d) => {
+          const deletedPrivateDocs: Array<Record<string, unknown>> = [];
+          const remainingDocs: Array<Record<string, unknown>> = [];
+          const fallbackUid = remainingUids[0];
+          const nowIso = new Date().toISOString();
+
+          for (const d of allTasksSnap.docs) {
+            const data = d.data() || {};
+            if (data.ownerId === uid && data.isPrivate === true) {
+              ops.push((batch) => batch.delete(d.ref));
+              deletedPrivateDocs.push(data);
+            } else {
+              remainingDocs.push(data);
+              if (data.assigneeId === uid && data.isPrivate !== true) {
+                ops.push((batch) =>
+                  batch.update(d.ref, {
+                    assigneeId: fallbackUid,
+                    updatedAt: nowIso,
+                  })
+                );
+              }
+            }
+          }
+
+          for (const d of allNotesSnap.docs) {
+            const data = d.data() || {};
+            if (data.ownerId === uid && data.isPrivate === true) {
+              ops.push((batch) => batch.delete(d.ref));
+              deletedPrivateDocs.push(data);
+            } else {
+              remainingDocs.push(data);
+            }
+          }
+
+          ownedLists.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
+          ownedNoteLists.docs.forEach((d) => ops.push((batch) => batch.delete(d.ref)));
+
+          const remainingEmails = Array.isArray(hhData.memberEmails)
+            ? (hhData.memberEmails as string[]).filter((e) => e !== email)
+            : [];
           ops.push((batch) =>
-            batch.update(d.ref, {
-              assigneeId: fallbackUid,
-              updatedAt: nowIso,
+            batch.update(hhRef, {
+              memberUids: remainingUids,
+              memberEmails: remainingEmails,
             })
           );
-        });
 
-        const remainingEmails = Array.isArray(hhData.memberEmails)
-          ? (hhData.memberEmails as string[]).filter((e) => e !== email)
-          : [];
-        ops.push((batch) =>
-          batch.update(hhRef, {
-            memberUids: remainingUids,
-            memberEmails: remainingEmails,
-          })
-        );
-      }
+          storageCleanupPlan = {
+            householdId,
+            isSoloWorkspace: false,
+            deletedPrivateDocs,
+            remainingDocs,
+          };
+        }
       }
     }
   }
@@ -1044,6 +1090,18 @@ export const deleteUserAccount = onCall(async (request) => {
 
   if (ops.length > 0) {
     await commitInChunks(ops);
+  }
+
+  // 4b. Clean up Firebase Storage attachments (S6)
+  if (storageCleanupPlan) {
+    try {
+      await cleanupStorageForAccountDeletion({
+        bucket: admin.storage().bucket(),
+        ...storageCleanupPlan,
+      });
+    } catch (err) {
+      console.warn(`Storage cleanup failed during deleteUserAccount for ${uid}:`, err);
+    }
   }
 
   // 5. Delete Firebase Auth account

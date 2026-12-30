@@ -190,6 +190,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [quickAddNotif, setQuickAddNotif] = useState<boolean>(false);
   const [voiceLauncherEnabled, setVoiceLauncherEnabled] = useState<boolean>(false);
   const [voiceSaveMode, setVoiceSaveMode] = useState<VoiceSaveMode>(DEFAULT_VOICE_SAVE_MODE);
+  const [selfUpdateSupported, setSelfUpdateSupported] = useState<boolean>(false);
   const [checkingUpdate, setCheckingUpdate] = useState<boolean>(false);
   const [sendingTestEmail, setSendingTestEmail] = useState<boolean>(false);
 
@@ -226,6 +227,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setCheckingUpdate(true);
     try {
       if (nativeAndroid) {
+        if (!selfUpdateSupported) {
+          pushToast('App updates are managed via Google Play');
+          return;
+        }
         const update = await checkForAndroidUpdate();
         if (!update) {
           pushToast(`You're on the latest build (${getCurrentBuildId()})`);
@@ -263,6 +268,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setQuickAddNotif(s.quickAddNotificationEnabled);
       setVoiceLauncherEnabled(s.voiceLauncherEnabled);
       setVoiceSaveMode(s.voiceSaveMode);
+      setSelfUpdateSupported(s.selfUpdateSupported);
     });
     return () => {
       cancelled = true;
@@ -1551,32 +1557,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             )}
           </div>
 
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 10,
-              paddingTop: 4,
-              borderTop: '1px solid var(--md-outline-variant)',
-            }}
-          >
-            <div>
-              <div style={{ fontWeight: 600, fontSize: 13.5 }}>App Updates</div>
-              <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
-                Current build: <code>{getCurrentBuildId()}</code> · Auto-checks on launch
-              </div>
-            </div>
-            <button
-              type="button"
-              className="btn btn-tonal btn-sm"
-              disabled={checkingUpdate}
-              onClick={handleCheckUpdates}
+          {(!nativeAndroid || selfUpdateSupported) && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                paddingTop: 4,
+                borderTop: '1px solid var(--md-outline-variant)',
+              }}
             >
-              <Icon name="system_update" size={16} />
-              {checkingUpdate ? 'Checking…' : 'Check Now'}
-            </button>
-          </div>
+              <div>
+                <div style={{ fontWeight: 600, fontSize: 13.5 }}>App Updates</div>
+                <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+                  Current build: <code>{getCurrentBuildId()}</code> · Auto-checks on launch
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-tonal btn-sm"
+                disabled={checkingUpdate}
+                onClick={handleCheckUpdates}
+              >
+                <Icon name="system_update" size={16} />
+                {checkingUpdate ? 'Checking…' : 'Check Now'}
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Push Notifications */}

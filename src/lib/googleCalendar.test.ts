@@ -5,9 +5,7 @@ import {
   extractTaskPatchFromGoogleEvent,
   getCalendarDayUrl,
   getCalendarEventOpenUrl,
-  getStoredCalendarToken,
   mapGoogleEventsToCalendarItems,
-  saveStoredCalendarToken,
 } from './googleCalendar';
 import { normalizeTask, normalizeUserProfile } from './normalize';
 import { CalendarEventItem, Task } from '../types/models';
@@ -164,7 +162,7 @@ describe('googleCalendar helpers', () => {
     expect(getCalendarDayUrl(null)).toBe('https://calendar.google.com/calendar/r');
   });
 
-  it('persists and clears calendar access tokens across sessions and normalizes calendarAutoSyncOnStart', () => {
+  it('clears legacy calendar access tokens and normalizes calendarAutoSyncOnStart', () => {
     const store = new Map<string, string>();
     const fakeStorage = {
       getItem: (k: string) => store.get(k) ?? null,
@@ -182,13 +180,10 @@ describe('googleCalendar helpers', () => {
       writable: true,
     });
     try {
+      store.set('bandwidth_gcal_oauth_token_v1', JSON.stringify({ uid: 'u1', accessToken: 'legacy-tok' }));
+      expect(store.has('bandwidth_gcal_oauth_token_v1')).toBe(true);
       clearStoredCalendarToken();
-      expect(getStoredCalendarToken('u1')).toBeNull();
-      saveStoredCalendarToken('u1', 'tok-123', 3600);
-      expect(getStoredCalendarToken('u1')).toBe('tok-123');
-      expect(getStoredCalendarToken('u2')).toBeNull();
-      clearStoredCalendarToken();
-      expect(getStoredCalendarToken('u1')).toBeNull();
+      expect(store.has('bandwidth_gcal_oauth_token_v1')).toBe(false);
     } finally {
       Object.defineProperty(globalThis, 'localStorage', {
         value: prevLocal,

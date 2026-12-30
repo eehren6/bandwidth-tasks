@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Bandwidth Tasks — Account &amp; Data Deletion</title>
+    <style>
+      body {
+        font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        max-width: 760px;
+        margin: 40px auto;
+        padding: 0 20px 60px;
+        line-height: 1.6;
+        color: #1a1c1e;
+        background: #f8fafd;
+      }
+      h1, h2 {
+        color: #0b57d0;
+      }
+      .card {
+        background: #ffffff;
+        border: 1px solid #e0e5ec;
+        border-radius: 16px;
+        padding: 24px;
+        margin-top: 20px;
+      }
+      a {
+        color: #1a73e8;
+      }
+      ol, ul {
+        padding-left: 22px;
+      }
+      li {
+        margin-bottom: 6px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Bandwidth Tasks — Account &amp; Data Deletion</h1>
+    <p><strong>Last updated:</strong> December 30, 2026</p>
+
+    <div class="card">
+      <h2>1. How to Delete Your Account In-App (Instant)</h2>
+      <p>
+        You can permanently delete your Bandwidth Tasks account and personal data at any time on
+        Web or Android without needing to contact support:
+      </p>
+      <ol>
+        <li>Open <a href="/">Bandwidth Tasks</a> and sign in with your Google account.</li>
+        <li>Go to <strong>Settings → Profile &amp; Workspace</strong>.</li>
+        <li>
+          (Optional) Tap <strong>Export Workspace CSV</strong> inside the deletion confirmation
+          dialog (or under <strong>Settings → Import &amp; Data</strong>) if you want a personal
+          backup of your tasks and notes first.
+        </li>
+        <li>Tap <strong>Delete Account &amp; Data</strong>, type <code>DELETE</code>, and confirm.</li>
+      </ol>
+      <p>
+        Deletion runs immediately through our backend service and signs you out across devices.
+      </p>
+    </div>
+
+    <div class="card">
+      <h2>2. What Data Is Permanently Deleted</h2>
+      <ul>
+        <li>Your Firebase Authentication profile (name, email, photo, and sign-in record).</li>
+        <li>Your user settings document, daily Bandwidth capacity overrides, and personal notification/FCM tokens.</li>
+        <li>Your personal synced Google Calendar and subscribed <code>.ics</code> calendar events.</li>
+        <li>
+          Any stored Google Calendar OAuth tokens (revoked with Google and deleted from our server).
+        </li>
+        <li>
+          All items marked <strong>Private</strong> that you own (private tasks, notes, task lists,
+          note lists, and their unshared Firebase Storage attachments).
+        </li>
+        <li>
+          <strong>Solo workspaces:</strong> If you are the only member of your workspace, all
+          tasks, notes, lists, note lists, tags, invite codes, and uploaded Firebase Storage
+          attachments in that workspace are permanently deleted, and the empty workspace record is
+          retired so it cannot be reclaimed.
+        </li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <h2>3. What Is Retained in Shared Workspaces</h2>
+      <p>
+        If you belong to a shared workspace with other members (2–5 Google accounts):
+      </p>
+      <ul>
+        <li>
+          You are removed from the workspace member list, and any open shared tasks assigned to you
+          are reassigned to a remaining workspace member so shared plans are not lost.
+        </li>
+        <li>
+          Non-private shared tasks, notes, lists, and tags remain accessible to the other workspace
+          members.
+        </li>
+        <li>
+          Uploaded Firebase Storage attachments are reference-counted: attachments referenced only
+          by your deleted private items are permanently deleted, while attachments still referenced
+          by remaining shared tasks or notes are preserved for the remaining workspace members.
+        </li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <h2>4. Retention &amp; Web Deletion Requests</h2>
+      <p>
+        Account deletion is executed immediately upon confirmation. Transient crash-monitoring logs
+        (Sentry, tagged only with an opaque user ID and scrubbed of email addresses and task titles)
+        expire automatically within 30 days.
+      </p>
+      <p>
+        If you no longer have access to the app and need assistance requesting deletion, please open
+        a support request via our
+        <a href="https://github.com/eehren6/bandwidth-tasks/issues" target="_blank" rel="noreferrer">
+          Bandwidth Tasks Support Tracker
+        </a>
+        or use the developer contact email listed on the Google Play Store page for
+        <strong>Bandwidth Tasks</strong> (<code>app.bandwidth.tasks</code>).
+      </p>
+    </div>
+
+    <p style="margin-top: 24px">
+      <a href="/">Return to Bandwidth Tasks</a> ·
+      <a href="/privacy.html">Privacy Policy</a> ·
+      <a href="/terms.html">Terms of Service</a>
+    </p>
+  </body>
+</html>
