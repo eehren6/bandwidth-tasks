@@ -178,7 +178,6 @@ export function normalizeUserProfile(
       mode: raw.morningBriefing?.mode ?? 'in_app_banner',
       time: raw.morningBriefing?.time || '09:00',
       ...(raw.morningBriefing?.timezone ? { timezone: raw.morningBriefing.timezone } : {}),
-      ...(raw.morningBriefing?.emailTo ? { emailTo: raw.morningBriefing.emailTo } : {}),
       ...(raw.morningBriefing?.lastSentDate !== undefined
         ? { lastSentDate: raw.morningBriefing.lastSentDate }
         : {}),

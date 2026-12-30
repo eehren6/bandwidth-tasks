@@ -201,7 +201,7 @@ export async function readResponseTextWithLimit(
  */
 export async function fetchIcsFeedText(
   rawUrl: string,
-  options?: { timeoutMs?: number; fetchImpl?: typeof fetch; skipDnsCheck?: boolean }
+  options?: { timeoutMs?: number; fetchImpl?: typeof fetch; skipDnsCheck?: boolean; signal?: AbortSignal }
 ): Promise<{ text: string; host: string; normalizedUrl: string }> {
   let currentUrl = rawUrl;
   let initialNormalizedUrl = '';
@@ -212,6 +212,15 @@ export async function fetchIcsFeedText(
   // H3: Single end-to-end AbortController spanning redirects, fetch headers, AND body read
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const externalSignal = options?.signal;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
 
   try {
     for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
@@ -273,14 +282,19 @@ export async function fetchIcsFeedText(
     throw new Error('Could not fetch calendar feed.');
   } finally {
     clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
   }
 }
 
 async function commitInChunks(
   db: FirebaseFirestore.Firestore,
-  ops: Array<(batch: FirebaseFirestore.WriteBatch) => void>
+  ops: Array<(batch: FirebaseFirestore.WriteBatch) => void>,
+  signal?: AbortSignal
 ): Promise<void> {
   for (let i = 0; i < ops.length; i += MAX_BATCH_OPS) {
+    if (signal?.aborted) {
+      throw new Error('Per-user ICS sync aborted before committing batch.');
+    }
     const batch = db.batch();
     for (const op of ops.slice(i, i + MAX_BATCH_OPS)) {
       op(batch);
@@ -331,13 +345,18 @@ function readStoredIcsFeeds(secretData: Record<string, unknown> | undefined): Ic
  */
 export async function syncUserIcsFeeds(
   uid: string,
-  overrideTimezone?: string
+  overrideTimezone?: string,
+  options?: { signal?: AbortSignal }
 ): Promise<{
   feedCount: number;
   eventCount: number;
   lastSyncedAt: string;
   feeds: IcsFeedPublicInfo[];
 }> {
+  const signal = options?.signal;
+  if (signal?.aborted) {
+    throw new Error('Per-user scheduled ICS sync deadline exceeded');
+  }
   const db = admin.firestore();
   const { user, householdId } = await getActiveUserHousehold(db, uid);
   const timeZone = overrideTimezone?.trim() || getUserTimeZone(user);
@@ -368,13 +387,16 @@ export async function syncUserIcsFeeds(
   const updatedFeeds: IcsFeedSecret[] = [];
 
   for (const feed of storedFeeds) {
+    if (signal?.aborted) {
+      throw new Error('Per-user scheduled ICS sync deadline exceeded');
+    }
     if (!feed.enabled) {
       updatedFeeds.push(feed);
       continue;
     }
     enabledFeedIds.add(feed.id);
     try {
-      const { text } = await fetchIcsFeedText(feed.url);
+      const { text } = await fetchIcsFeedText(feed.url, { signal });
       const parsed = parseIcsCalendar(text, {
         windowStartYmd: startDateStr,
         windowEndYmd: endDateStr,
@@ -411,15 +433,24 @@ export async function syncUserIcsFeeds(
         ...feed,
         name: resolvedName,
         lastSyncedAt: nowIso,
-        lastError: null,
+        lastError: parsed.truncated
+          ? 'Calendar feed was partially truncated due to size or recurrence limits.'
+          : null,
       });
     } catch (err) {
+      if (signal?.aborted) {
+        throw new Error('Per-user scheduled ICS sync deadline exceeded');
+      }
       const errMsg = err instanceof Error ? err.message : 'Failed to sync calendar feed';
       updatedFeeds.push({
         ...feed,
         lastError: errMsg.slice(0, 200),
       });
     }
+  }
+
+  if (signal?.aborted) {
+    throw new Error('Per-user scheduled ICS sync deadline exceeded');
   }
 
   // Diff ONLY ICS-sourced calendarEvents; never touch Google Calendar events
@@ -469,7 +500,7 @@ export async function syncUserIcsFeeds(
     )
   );
 
-  await commitInChunks(db, writeOps);
+  await commitInChunks(db, writeOps, signal);
 
   return {
     feedCount: succeededFeedIds.size,

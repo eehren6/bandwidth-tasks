@@ -997,4 +997,58 @@ test('reassigning an accepted task to another member requires pending status and
       assigneeId: 'alice',
     })
   );
+
+  // H2 additional coverage: legacy doc with no assignmentStatus, unassigning to null, and third-member edits
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, 'households', 'hh-1'), {
+      name: 'Test Home',
+      inviteCode: 'TESTCODE12',
+      memberUids: ['alice', 'bob', 'carol'],
+      memberEmails: ['alice@example.com', 'bob@example.com', 'carol@example.com'],
+    });
+    await setDoc(doc(db, 'tasks', 't-legacy-no-status'), {
+      householdId: 'hh-1',
+      ownerId: 'alice',
+      assigneeId: 'alice',
+      status: 'todo',
+      isPrivate: false,
+      title: 'Legacy No Status',
+    });
+  });
+
+  const carolDb = testEnv.authenticatedContext('carol').firestore();
+
+  // Reassigning a legacy doc (missing assignmentStatus) to another member without setting 'pending' -> DENIED
+  await assertFails(
+    updateDoc(doc(aliceDb, 'tasks', 't-legacy-no-status'), {
+      assigneeId: 'bob',
+    })
+  );
+  // Reassigning legacy doc with explicit 'pending' -> ALLOWED
+  await assertSucceeds(
+    updateDoc(doc(aliceDb, 'tasks', 't-legacy-no-status'), {
+      assigneeId: 'bob',
+      assignmentStatus: 'pending',
+    })
+  );
+
+  // Unassigning an accepted task to null -> ALLOWED
+  await assertSucceeds(
+    updateDoc(doc(aliceDb, 'tasks', 't-accepted-bob'), {
+      assigneeId: null,
+    })
+  );
+
+  // Third member editing title of a shared accepted task -> ALLOWED; reassigning to bob without pending -> DENIED
+  await assertSucceeds(
+    updateDoc(doc(carolDb, 'tasks', 't-accepted-bob'), {
+      title: 'Edited by Carol',
+    })
+  );
+  await assertFails(
+    updateDoc(doc(carolDb, 'tasks', 't-accepted-bob'), {
+      assigneeId: 'bob',
+    })
+  );
 });

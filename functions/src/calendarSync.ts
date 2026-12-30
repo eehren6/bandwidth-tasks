@@ -852,29 +852,23 @@ export const scheduledGoogleCalendarSync = onSchedule(
       }
     }
 
-    // H3: Fan out per-user ICS sync in bounded concurrent batches with per-user deadline
-    // isolation so one slow/malicious external feed cannot stall other users.
+    // H3: Fan out per-user ICS sync in bounded concurrent batches with cooperative
+    // AbortController cancellation so timed-out syncs actually stop fetching and never
+    // commit partial chunks after the deadline.
     const ICS_BATCH_CONCURRENCY = 5;
-    const PER_USER_ICS_DEADLINE_MS = 25_000;
+    const PER_USER_ICS_DEADLINE_MS = 55_000; // 5 feeds x 10s fetch timeout + 5s buffer
     for (let i = 0; i < icsUids.length; i += ICS_BATCH_CONCURRENCY) {
       const batchUids = icsUids.slice(i, i + ICS_BATCH_CONCURRENCY);
       await Promise.allSettled(
         batchUids.map(async (uid) => {
-          let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+          const controller = new AbortController();
+          const deadlineTimer = setTimeout(() => controller.abort(), PER_USER_ICS_DEADLINE_MS);
           try {
-            await Promise.race([
-              syncUserIcsFeeds(uid),
-              new Promise<never>((_, reject) => {
-                deadlineTimer = setTimeout(
-                  () => reject(new Error('Per-user scheduled ICS sync deadline exceeded')),
-                  PER_USER_ICS_DEADLINE_MS
-                );
-              }),
-            ]);
+            await syncUserIcsFeeds(uid, undefined, { signal: controller.signal });
           } catch (err) {
             console.error(`Scheduled ICS feed sync failed for user ${uid}:`, err);
           } finally {
-            if (deadlineTimer) clearTimeout(deadlineTimer);
+            clearTimeout(deadlineTimer);
           }
         })
       );

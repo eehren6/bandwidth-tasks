@@ -22,6 +22,7 @@ export interface ParseIcsOptions {
 export interface ParseIcsResult {
   calendarName: string | null;
   events: ParsedIcsEvent[];
+  truncated: boolean;
 }
 
 export type UrlValidationResult =
@@ -100,6 +101,7 @@ function getCachedPartsFormatter(timeZone: string): Intl.DateTimeFormat {
 interface ParseBudget {
   iterations: number;
   occurrences: number;
+  truncated: boolean;
 }
 
 /**
@@ -597,14 +599,17 @@ function expandRRuleOccurrences(
     budget.occurrences < MAX_TOTAL_OCCURRENCES;
 
   const pushCandidate = (dt: Date): 'stop' | 'continue' => {
-    if (budget.occurrences >= MAX_TOTAL_OCCURRENCES) return 'stop';
     const ms = dt.getTime();
     if (ms < start.date.getTime()) return 'continue';
     if (ms > effectiveEndMs) return 'stop';
     generatedCount++;
-    budget.occurrences++;
     if (rrule.count !== undefined && generatedCount > rrule.count) return 'stop';
     if (ms >= windowStartMs && ms <= windowEndMs) {
+      if (budget.occurrences >= MAX_TOTAL_OCCURRENCES) {
+        budget.truncated = true;
+        return 'stop';
+      }
+      budget.occurrences++;
       results.push(dt);
     }
     return 'continue';
@@ -625,9 +630,10 @@ function expandRRuleOccurrences(
       budget.iterations++;
       const d = new Date(baseDayUtc + step * 86_400_000);
       const dt = makeOccurrenceDate(start, d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
-      if (pushCandidate(dt) === 'stop') break;
+      if (pushCandidate(dt) === 'stop') return results;
       step += rrule.interval;
     }
+    if (!canIterate()) budget.truncated = true;
     return results;
   }
 
@@ -660,9 +666,10 @@ function expandRRuleOccurrences(
           break;
         }
       }
-      if (stopped) break;
+      if (stopped) return results;
       weekIndex += rrule.interval;
     }
+    if (!canIterate()) budget.truncated = true;
     return results;
   }
 
@@ -725,11 +732,12 @@ function expandRRuleOccurrences(
           break;
         }
       }
-      if (stopped) break;
+      if (stopped) return results;
       // If month is already past effectiveEndMs, stop even when candidateDays was empty
-      if (Date.UTC(year, month - 1, 1) > effectiveEndMs + 86_400_000) break;
+      if (Date.UTC(year, month - 1, 1) > effectiveEndMs + 86_400_000) return results;
       monthOffset += rrule.interval;
     }
+    if (!canIterate()) budget.truncated = true;
     return results;
   }
 
@@ -758,10 +766,11 @@ function expandRRuleOccurrences(
         break;
       }
     }
-    if (stopped) break;
-    if (Date.UTC(year, 0, 1) > effectiveEndMs + 86_400_000) break;
+    if (stopped) return results;
+    if (Date.UTC(year, 0, 1) > effectiveEndMs + 86_400_000) return results;
     yearOffset += rrule.interval;
   }
+  if (!canIterate()) budget.truncated = true;
 
   return results;
 }
@@ -796,11 +805,47 @@ export function parseIcsCalendar(icsText: string, options: ParseIcsOptions): Par
   const { windowStartYmd, windowEndYmd, timeZone, maxEvents = DEFAULT_MAX_EVENTS } = options;
   const lines = unfoldIcsLines(icsText);
 
+  // Compute padded UTC window bounds (+/- 2 days around local window for timezone safety)
+  // before parsing VEVENTs so past/out-of-window events do not consume MAX_VEVENTS.
+  const [sy, sm, sd] = windowStartYmd.split('-').map(Number);
+  const [ey, em, ed] = windowEndYmd.split('-').map(Number);
+  const windowStartMs = Date.UTC(sy, sm - 1, sd - 2, 0, 0, 0);
+  const windowEndMs = Date.UTC(ey, em - 1, ed + 2, 23, 59, 59);
+
   let calendarName: string | null = null;
   const rawEvents: RawVEvent[] = [];
+  let truncated = false;
   let inEvent = false;
   let inAlarm = false;
   let current: RawVEvent | null = null;
+
+  const isCandidateInWindow = (ev: RawVEvent): boolean => {
+    if (!ev.dtstart) return false;
+    // Keep cancelled RECURRENCE-ID overrides so they can suppress master occurrences
+    if (ev.status === 'CANCELLED' && !ev.recurrenceId) return false;
+
+    const start = parseIcsDateTime(ev.dtstart.value, ev.dtstart.params, timeZone);
+    if (!start || start.isAllDay) return false;
+    const startMs = start.date.getTime();
+
+    if (ev.recurrenceId) {
+      const recDt = parseIcsDateTime(ev.recurrenceId.value, ev.recurrenceId.params, timeZone);
+      const recMs = recDt?.date.getTime();
+      const startInWin = startMs >= windowStartMs && startMs <= windowEndMs;
+      const recInWin = recMs !== undefined && recMs >= windowStartMs && recMs <= windowEndMs;
+      return startInWin || recInWin;
+    }
+
+    if (ev.rrule) {
+      if (startMs > windowEndMs) return false;
+      const rrule = parseRRule(ev.rrule, start.sourceTz);
+      if (!rrule) return false;
+      if (rrule.untilMs !== undefined && rrule.untilMs < windowStartMs) return false;
+      return true;
+    }
+
+    return startMs >= windowStartMs && startMs <= windowEndMs;
+  };
 
   for (const line of lines) {
     const upper = line.trim().toUpperCase();
@@ -811,8 +856,12 @@ export function parseIcsCalendar(icsText: string, options: ParseIcsOptions): Par
       continue;
     }
     if (upper === 'END:VEVENT') {
-      if (current && rawEvents.length < MAX_VEVENTS) {
-        rawEvents.push(current);
+      if (current && isCandidateInWindow(current)) {
+        if (rawEvents.length < MAX_VEVENTS) {
+          rawEvents.push(current);
+        } else {
+          truncated = true;
+        }
       }
       inEvent = false;
       inAlarm = false;
@@ -892,12 +941,6 @@ export function parseIcsCalendar(icsText: string, options: ParseIcsOptions): Par
     }
   }
 
-  // Compute padded UTC window bounds (+/- 2 days around local window for timezone safety)
-  const [sy, sm, sd] = windowStartYmd.split('-').map(Number);
-  const [ey, em, ed] = windowEndYmd.split('-').map(Number);
-  const windowStartMs = Date.UTC(sy, sm - 1, sd - 2, 0, 0, 0);
-  const windowEndMs = Date.UTC(ey, em - 1, ed + 2, 23, 59, 59);
-
   const results: ParsedIcsEvent[] = [];
 
   const emitInstance = (
@@ -907,11 +950,14 @@ export function parseIcsCalendar(icsText: string, options: ParseIcsOptions): Par
     durationMs: number,
     htmlLink: string | null
   ) => {
-    if (results.length >= maxEvents) return;
     const endDt = new Date(startDt.getTime() + Math.max(15 * 60_000, durationMs));
     const localStart = getLocalDateTimeParts(startDt, timeZone);
     const localEnd = getLocalDateTimeParts(endDt, timeZone);
     if (localStart.dateStr < windowStartYmd || localStart.dateStr > windowEndYmd) {
+      return;
+    }
+    if (results.length >= maxEvents) {
+      truncated = true;
       return;
     }
     const durationMinutes = Math.max(15, Math.round((endDt.getTime() - startDt.getTime()) / 60_000));
@@ -942,13 +988,10 @@ export function parseIcsCalendar(icsText: string, options: ParseIcsOptions): Par
   };
 
   // Process master (non-override) events with a global CPU/occurrence budget (H3)
-  const budget: ParseBudget = { iterations: 0, occurrences: 0 };
+  const budget: ParseBudget = { iterations: 0, occurrences: 0, truncated: false };
   for (let idx = 0; idx < masterEvents.length; idx++) {
-    if (
-      results.length >= maxEvents ||
-      budget.iterations >= MAX_TOTAL_ITERATIONS ||
-      budget.occurrences >= MAX_TOTAL_OCCURRENCES
-    ) {
+    if (results.length >= maxEvents) {
+      truncated = true;
       break;
     }
     const ev = masterEvents[idx];
@@ -963,6 +1006,13 @@ export function parseIcsCalendar(icsText: string, options: ParseIcsOptions): Par
     const htmlLink = sanitizeEventUrl(ev.url);
 
     if (ev.rrule) {
+      if (
+        budget.iterations >= MAX_TOTAL_ITERATIONS ||
+        budget.occurrences >= MAX_TOTAL_OCCURRENCES
+      ) {
+        budget.truncated = true;
+        continue;
+      }
       const rrule = parseRRule(ev.rrule, start.sourceTz);
       if (!rrule) continue;
 
@@ -991,7 +1041,10 @@ export function parseIcsCalendar(icsText: string, options: ParseIcsOptions): Par
 
   // Process RECURRENCE-ID override events (skip cancelled overrides)
   for (let idx = 0; idx < overrideEvents.length; idx++) {
-    if (results.length >= maxEvents) break;
+    if (results.length >= maxEvents) {
+      truncated = true;
+      break;
+    }
     const ev = overrideEvents[idx];
     if (ev.status === 'CANCELLED') continue;
     if (!ev.dtstart) continue;
@@ -1008,5 +1061,5 @@ export function parseIcsCalendar(icsText: string, options: ParseIcsOptions): Par
     emitInstance(uid, ev.summary, start.date, durationMs, htmlLink);
   }
 
-  return { calendarName, events: results };
+  return { calendarName, events: results, truncated: truncated || budget.truncated };
 }
