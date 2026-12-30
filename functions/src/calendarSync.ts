@@ -814,6 +814,7 @@ export const disconnectGoogleCalendarServer = onCall(
 export const scheduledGoogleCalendarSync = onSchedule(
   {
     schedule: 'every 15 minutes',
+    timeoutSeconds: 300,
     secrets: [GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET],
   },
   async () => {
@@ -823,6 +824,8 @@ export const scheduledGoogleCalendarSync = onSchedule(
 
     const db = admin.firestore();
     const secretsSnap = await db.collection('calendarSecrets').get();
+    const icsUids: string[] = [];
+
     for (const secretDoc of secretsSnap.docs) {
       const uid = secretDoc.id;
       const secretData = secretDoc.data() || {};
@@ -845,12 +848,36 @@ export const scheduledGoogleCalendarSync = onSchedule(
       }
 
       if (hasIcsFeeds) {
-        try {
-          await syncUserIcsFeeds(uid);
-        } catch (err) {
-          console.error(`Scheduled ICS feed sync failed for user ${uid}:`, err);
-        }
+        icsUids.push(uid);
       }
+    }
+
+    // H3: Fan out per-user ICS sync in bounded concurrent batches with per-user deadline
+    // isolation so one slow/malicious external feed cannot stall other users.
+    const ICS_BATCH_CONCURRENCY = 5;
+    const PER_USER_ICS_DEADLINE_MS = 25_000;
+    for (let i = 0; i < icsUids.length; i += ICS_BATCH_CONCURRENCY) {
+      const batchUids = icsUids.slice(i, i + ICS_BATCH_CONCURRENCY);
+      await Promise.allSettled(
+        batchUids.map(async (uid) => {
+          let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+          try {
+            await Promise.race([
+              syncUserIcsFeeds(uid),
+              new Promise<never>((_, reject) => {
+                deadlineTimer = setTimeout(
+                  () => reject(new Error('Per-user scheduled ICS sync deadline exceeded')),
+                  PER_USER_ICS_DEADLINE_MS
+                );
+              }),
+            ]);
+          } catch (err) {
+            console.error(`Scheduled ICS feed sync failed for user ${uid}:`, err);
+          } finally {
+            if (deadlineTimer) clearTimeout(deadlineTimer);
+          }
+        })
+      );
     }
   }
 );

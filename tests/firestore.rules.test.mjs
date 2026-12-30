@@ -880,3 +880,121 @@ test('notes allow optional noteListId (string, null, deleted) and attachment siz
     })
   );
 });
+
+test('briefingDeliveryState and icsSyncRateLimits are completely inaccessible from client SDKs (H1, H3)', async () => {
+  await seedWorkspace();
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'briefingDeliveryState', 'alice'), {
+      lastSentDate: '2026-05-12',
+      updatedAt: Date.now(),
+    });
+    await setDoc(doc(ctx.firestore(), 'icsSyncRateLimits', 'alice'), {
+      attempts: [Date.now()],
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext('alice').firestore();
+  const anonDb = testEnv.unauthenticatedContext().firestore();
+
+  // H1: briefingDeliveryState/{uid} client read/write denied
+  await assertFails(getDoc(doc(anonDb, 'briefingDeliveryState', 'alice')));
+  await assertFails(getDoc(doc(aliceDb, 'briefingDeliveryState', 'alice')));
+  await assertFails(
+    setDoc(doc(aliceDb, 'briefingDeliveryState', 'alice'), {
+      lastSentDate: '2026-05-13',
+    })
+  );
+  await assertFails(
+    updateDoc(doc(aliceDb, 'briefingDeliveryState', 'alice'), {
+      lastSentDate: '2026-05-13',
+    })
+  );
+  await assertFails(deleteDoc(doc(aliceDb, 'briefingDeliveryState', 'alice')));
+
+  // H3: icsSyncRateLimits/{uid} client read/write denied
+  await assertFails(getDoc(doc(anonDb, 'icsSyncRateLimits', 'alice')));
+  await assertFails(getDoc(doc(aliceDb, 'icsSyncRateLimits', 'alice')));
+  await assertFails(
+    setDoc(doc(aliceDb, 'icsSyncRateLimits', 'alice'), {
+      attempts: [],
+    })
+  );
+  await assertFails(
+    updateDoc(doc(aliceDb, 'icsSyncRateLimits', 'alice'), {
+      attempts: [],
+    })
+  );
+  await assertFails(deleteDoc(doc(aliceDb, 'icsSyncRateLimits', 'alice')));
+});
+
+test('reassigning an accepted task to another member requires pending status and preserves decline/undo-decline/self-assign (H2)', async () => {
+  await seedWorkspace();
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, 'tasks', 't-accepted-alice'), {
+      householdId: 'hh-1',
+      ownerId: 'alice',
+      assigneeId: 'alice',
+      assignmentStatus: 'accepted',
+      status: 'todo',
+      isPrivate: false,
+      title: 'Accepted by Alice',
+    });
+    await setDoc(doc(db, 'tasks', 't-accepted-bob'), {
+      householdId: 'hh-1',
+      ownerId: 'alice',
+      assigneeId: 'bob',
+      assignmentStatus: 'accepted',
+      status: 'todo',
+      isPrivate: false,
+      title: 'Accepted by Bob',
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext('alice').firestore();
+  const bobDb = testEnv.authenticatedContext('bob').firestore();
+
+  // H2 negative: owner reassigning an 'accepted' task to another member while preserving 'accepted' (implicit or explicit) -> DENIED
+  await assertFails(
+    updateDoc(doc(aliceDb, 'tasks', 't-accepted-alice'), {
+      assigneeId: 'bob',
+    })
+  );
+  await assertFails(
+    updateDoc(doc(aliceDb, 'tasks', 't-accepted-alice'), {
+      assigneeId: 'bob',
+      assignmentStatus: 'accepted',
+    })
+  );
+
+  // H2 positive: owner reassigning an 'accepted' task to another member with assignmentStatus: 'pending' -> ALLOWED
+  await assertSucceeds(
+    updateDoc(doc(aliceDb, 'tasks', 't-accepted-alice'), {
+      assigneeId: 'bob',
+      assignmentStatus: 'pending',
+    })
+  );
+
+  // H2 positive: assignee declining a task (setting assignmentStatus: 'declined' and returning assigneeId to assigner) -> ALLOWED
+  await assertSucceeds(
+    updateDoc(doc(bobDb, 'tasks', 't-accepted-alice'), {
+      assignmentStatus: 'declined',
+      assigneeId: 'alice',
+    })
+  );
+
+  // H2 positive: Undo-Decline by assignee (setting assignmentStatus: 'pending' when reassigning back) -> ALLOWED
+  await assertSucceeds(
+    updateDoc(doc(bobDb, 'tasks', 't-accepted-alice'), {
+      assignmentStatus: 'pending',
+      assigneeId: 'bob',
+    })
+  );
+
+  // H2 positive: reassigning to self with assignmentStatus unchanged ('accepted') -> ALLOWED
+  await assertSucceeds(
+    updateDoc(doc(aliceDb, 'tasks', 't-accepted-bob'), {
+      assigneeId: 'alice',
+    })
+  );
+});

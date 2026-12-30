@@ -187,7 +187,9 @@ export function shiftRemindersForNextOccurrence(
 
 /**
  * Pure builder for the next occurrence document.
- * Preserves the original `ownerId` and `'accepted'` assignmentStatus (N2 Option A).
+ * Preserves the original `ownerId`, and only marks the next occurrence `'accepted'`
+ * when the task is self-assigned (`ownerId === assigneeId`) or was already `'accepted'`
+ * by the assignee (H2). Otherwise spawns as `'pending'`.
  */
 export function buildNextRecurringTaskDoc(
   completedTask: RecurringTaskDoc,
@@ -206,13 +208,16 @@ export function buildNextRecurringTaskDoc(
     ? completedTask.subtasks.map((st) => ({ ...st, done: false }))
     : [];
   const reminders = shiftRemindersForNextOccurrence(completedTask.reminders, baseDateStr, nextDate);
+  const isSelfAssigned = completedTask.ownerId === completedTask.assigneeId;
+  const nextAssignmentStatus: 'pending' | 'accepted' =
+    isSelfAssigned || completedTask.assignmentStatus === 'accepted' ? 'accepted' : 'pending';
 
   const nextDoc: RecurringTaskDoc = {
     ...completedTask,
     id: occurrenceId,
     ownerId: completedTask.ownerId,
     assigneeId: completedTask.assigneeId,
-    assignmentStatus: 'accepted',
+    assignmentStatus: nextAssignmentStatus,
     assignedByUid: completedTask.assignedByUid ?? null,
     recurrence: anchoredRule,
     recurrenceSeriesId: seriesId,

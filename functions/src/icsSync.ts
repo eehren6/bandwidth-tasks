@@ -35,6 +35,43 @@ const MAX_ICS_FEEDS_PER_USER = 5;
 const MAX_REDIRECT_HOPS = 3;
 const FETCH_TIMEOUT_MS = 10_000;
 const MAX_ICS_BYTES = 2 * 1024 * 1024; // 2 MB
+const ICS_SYNC_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
+const ICS_SYNC_RATE_LIMIT_MAX_ATTEMPTS = 10;
+
+export function evaluateIcsRateLimitWindow(
+  rawAttempts: unknown,
+  nowMs: number,
+  windowMs: number = ICS_SYNC_RATE_LIMIT_WINDOW_MS,
+  maxAttempts: number = ICS_SYNC_RATE_LIMIT_MAX_ATTEMPTS
+): { allowed: boolean; nextAttempts: number[] } {
+  const list = Array.isArray(rawAttempts) ? rawAttempts : [];
+  const recent = list.filter(
+    (ts): ts is number => typeof ts === 'number' && Number.isFinite(ts) && nowMs - ts < windowMs && ts <= nowMs + 60_000
+  );
+  if (recent.length >= maxAttempts) {
+    return { allowed: false, nextAttempts: recent };
+  }
+  return { allowed: true, nextAttempts: [...recent, nowMs] };
+}
+
+async function enforceIcsSyncRateLimit(
+  db: FirebaseFirestore.Firestore,
+  uid: string
+): Promise<void> {
+  const rateRef = db.collection('icsSyncRateLimits').doc(uid);
+  const nowMs = Date.now();
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(rateRef);
+    const { allowed, nextAttempts } = evaluateIcsRateLimitWindow(snap.data()?.attempts, nowMs);
+    if (!allowed) {
+      throw new HttpsError(
+        'resource-exhausted',
+        'Too many calendar feed sync requests. Please wait a few minutes and try again.'
+      );
+    }
+    tx.set(rateRef, { attempts: nextAttempts, updatedAt: new Date(nowMs).toISOString() });
+  });
+}
 
 export function toPublicIcsFeed(feed: IcsFeedSecret): IcsFeedPublicInfo {
   return {
@@ -88,7 +125,14 @@ async function assertPublicHostDns(hostname: string): Promise<void> {
   }
 }
 
-async function readResponseTextWithLimit(resp: Response, maxBytes: number): Promise<string> {
+export async function readResponseTextWithLimit(
+  resp: Response,
+  maxBytes: number,
+  signal?: AbortSignal
+): Promise<string> {
+  if (signal?.aborted) {
+    throw new Error('Timed out reading the calendar feed.');
+  }
   const contentLengthHeader = resp.headers.get('content-length');
   if (contentLengthHeader) {
     const declared = Number(contentLengthHeader);
@@ -99,6 +143,9 @@ async function readResponseTextWithLimit(resp: Response, maxBytes: number): Prom
 
   if (!resp.body) {
     const text = await resp.text();
+    if (signal?.aborted) {
+      throw new Error('Timed out reading the calendar feed.');
+    }
     if (Buffer.byteLength(text, 'utf8') > maxBytes) {
       throw new Error('Calendar feed is too large (exceeds 2 MB limit).');
     }
@@ -109,17 +156,37 @@ async function readResponseTextWithLimit(resp: Response, maxBytes: number): Prom
   const chunks: Uint8Array[] = [];
   let totalBytes = 0;
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value) {
-      totalBytes += value.byteLength;
-      if (totalBytes > maxBytes) {
-        await reader.cancel().catch(() => undefined);
-        throw new Error('Calendar feed is too large (exceeds 2 MB limit).');
+  const onAbort = () => {
+    void reader.cancel().catch(() => undefined);
+  };
+  signal?.addEventListener('abort', onAbort, { once: true });
+
+  try {
+    while (true) {
+      if (signal?.aborted) {
+        throw new Error('Timed out reading the calendar feed.');
       }
-      chunks.push(value);
+      const { done, value } = await reader.read();
+      if (signal?.aborted) {
+        throw new Error('Timed out reading the calendar feed.');
+      }
+      if (done) break;
+      if (value) {
+        totalBytes += value.byteLength;
+        if (totalBytes > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          throw new Error('Calendar feed is too large (exceeds 2 MB limit).');
+        }
+        chunks.push(value);
+      }
     }
+  } catch (err) {
+    if (signal?.aborted || (err as { name?: string })?.name === 'AbortError') {
+      throw new Error('Timed out reading the calendar feed.');
+    }
+    throw err;
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
   }
 
   return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString('utf8');
@@ -129,69 +196,84 @@ async function readResponseTextWithLimit(resp: Response, maxBytes: number): Prom
  * Safely fetches an external `.ics` / `webcal://` feed with SSRF protection:
  * - Normalizes webcal:// to https:// and requires HTTPS
  * - Resolves DNS and blocks private/loopback/metadata IPs on every hop
- * - Enforces manual redirect limit (3 hops), 10s timeout, and 2 MB body cap
+ * - Enforces manual redirect limit (3 hops), single end-to-end 10s deadline
+ *   spanning fetch + body stream reading (H3), and 2 MB body cap
  */
-export async function fetchIcsFeedText(rawUrl: string): Promise<{ text: string; host: string; normalizedUrl: string }> {
+export async function fetchIcsFeedText(
+  rawUrl: string,
+  options?: { timeoutMs?: number; fetchImpl?: typeof fetch; skipDnsCheck?: boolean }
+): Promise<{ text: string; host: string; normalizedUrl: string }> {
   let currentUrl = rawUrl;
   let initialNormalizedUrl = '';
   let initialHost = '';
+  const timeoutMs = options?.timeoutMs ?? FETCH_TIMEOUT_MS;
+  const doFetch = options?.fetchImpl ?? fetch;
 
-  for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
-    const validation = normalizeAndValidateIcsUrl(currentUrl);
-    if (!validation.ok) {
-      throw new Error(validation.error);
-    }
-    if (hop === 0) {
-      initialNormalizedUrl = validation.normalizedUrl;
-      initialHost = validation.host;
-    }
+  // H3: Single end-to-end AbortController spanning redirects, fetch headers, AND body read
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-    await assertPublicHostDns(validation.host);
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-    let resp: Response;
-    try {
-      resp = await fetch(validation.normalizedUrl, {
-        method: 'GET',
-        redirect: 'manual',
-        signal: controller.signal,
-        headers: {
-          'User-Agent': 'Bandwidth-Calendar-Sync/1.0',
-          Accept: 'text/calendar, text/plain;q=0.9, */*;q=0.1',
-        },
-      });
-    } catch (err) {
-      if ((err as { name?: string })?.name === 'AbortError') {
+  try {
+    for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
+      if (controller.signal.aborted) {
         throw new Error('Timed out fetching the calendar feed.');
       }
-      throw new Error('Could not reach the calendar feed URL.');
-    } finally {
-      clearTimeout(timer);
-    }
-
-    if (resp.status >= 300 && resp.status < 400) {
-      const location = resp.headers.get('location');
-      if (!location || hop === MAX_REDIRECT_HOPS) {
-        throw new Error('Calendar feed redirected too many times.');
+      const validation = normalizeAndValidateIcsUrl(currentUrl);
+      if (!validation.ok) {
+        throw new Error(validation.error);
       }
-      currentUrl = new URL(location, validation.normalizedUrl).toString();
-      continue;
+      if (hop === 0) {
+        initialNormalizedUrl = validation.normalizedUrl;
+        initialHost = validation.host;
+      }
+
+      if (!options?.skipDnsCheck) {
+        await assertPublicHostDns(validation.host);
+      }
+
+      let resp: Response;
+      try {
+        resp = await doFetch(validation.normalizedUrl, {
+          method: 'GET',
+          redirect: 'manual',
+          signal: controller.signal,
+          headers: {
+            'User-Agent': 'Bandwidth-Calendar-Sync/1.0',
+            Accept: 'text/calendar, text/plain;q=0.9, */*;q=0.1',
+          },
+        });
+      } catch (err) {
+        if (controller.signal.aborted || (err as { name?: string })?.name === 'AbortError') {
+          throw new Error('Timed out fetching the calendar feed.');
+        }
+        throw new Error('Could not reach the calendar feed URL.');
+      }
+
+      if (resp.status >= 300 && resp.status < 400) {
+        const location = resp.headers.get('location');
+        if (!location || hop === MAX_REDIRECT_HOPS) {
+          throw new Error('Calendar feed redirected too many times.');
+        }
+        currentUrl = new URL(location, validation.normalizedUrl).toString();
+        continue;
+      }
+
+      if (!resp.ok) {
+        throw new Error(`Calendar feed returned HTTP ${resp.status}. Make sure Public Calendar sharing is enabled.`);
+      }
+
+      const text = await readResponseTextWithLimit(resp, MAX_ICS_BYTES, controller.signal);
+      if (!text.includes('BEGIN:VCALENDAR')) {
+        throw new Error('The link did not return a valid .ics calendar file. Check that you copied the Public Calendar link.');
+      }
+
+      return { text, host: initialHost, normalizedUrl: initialNormalizedUrl };
     }
 
-    if (!resp.ok) {
-      throw new Error(`Calendar feed returned HTTP ${resp.status}. Make sure Public Calendar sharing is enabled.`);
-    }
-
-    const text = await readResponseTextWithLimit(resp, MAX_ICS_BYTES);
-    if (!text.includes('BEGIN:VCALENDAR')) {
-      throw new Error('The link did not return a valid .ics calendar file. Check that you copied the Public Calendar link.');
-    }
-
-    return { text, host: initialHost, normalizedUrl: initialNormalizedUrl };
+    throw new Error('Could not fetch calendar feed.');
+  } finally {
+    clearTimeout(timer);
   }
-
-  throw new Error('Could not fetch calendar feed.');
 }
 
 async function commitInChunks(
@@ -415,6 +497,7 @@ export const addIcsCalendarFeed = onCall(async (request) => {
   }
 
   const db = admin.firestore();
+  await enforceIcsSyncRateLimit(db, uid);
   try {
     await getActiveUserHousehold(db, uid);
   } catch (err) {
@@ -567,6 +650,7 @@ export const toggleIcsCalendarFeed = onCall(async (request) => {
   }
 
   const db = admin.firestore();
+  await enforceIcsSyncRateLimit(db, uid);
   const secretRef = db.collection('calendarSecrets').doc(uid);
   const secretSnap = await secretRef.get();
   const existingFeeds = readStoredIcsFeeds(secretSnap.exists ? secretSnap.data() : undefined);
@@ -594,11 +678,14 @@ export const syncIcsCalendarFeeds = onCall(async (request) => {
   if (!request.auth) {
     throw new HttpsError('unauthenticated', 'Sign in first.');
   }
+  const db = admin.firestore();
+  await enforceIcsSyncRateLimit(db, request.auth.uid);
   const tz = typeof request.data?.timezone === 'string' ? request.data.timezone.trim() : undefined;
   try {
     const syncRes = await syncUserIcsFeeds(request.auth.uid, tz);
     return { ok: true, ...syncRes };
   } catch (err) {
+    if (err instanceof HttpsError) throw err;
     throw new HttpsError('internal', err instanceof Error ? err.message : 'Calendar feed sync failed.');
   }
 });

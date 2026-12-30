@@ -17,7 +17,13 @@ service cloud.firestore {
     }
 
     function isValidAssignmentStatusTransition(existingData, nextData) {
-      return nextData.get('assignmentStatus', null) == existingData.get('assignmentStatus', null) ||
+      return (
+          nextData.get('assignmentStatus', null) == existingData.get('assignmentStatus', null) &&
+          (
+            nextData.get('assigneeId', null) == existingData.get('assigneeId', null) ||
+            nextData.get('assigneeId', null) == request.auth.uid
+          )
+        ) ||
         (
           nextData.get('assignmentStatus', null) == 'accepted' &&
           request.auth.uid == nextData.get('assigneeId', null)
@@ -275,6 +281,14 @@ service cloud.firestore {
     }
 
     match /sharedUpdateNotifCooldowns/{docId} {
+      allow read, write: if false;
+    }
+
+    match /briefingDeliveryState/{uid} {
+      allow read, write: if false;
+    }
+
+    match /icsSyncRateLimits/{uid} {
       allow read, write: if false;
     }
   }

@@ -207,11 +207,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setSendingTestEmail(true);
     try {
       const callable = httpsCallable<
-        { emailTo?: string; timezone?: string },
+        { timezone?: string },
         { ok: boolean; to: string; provider: string }
       >(fns, 'sendTestMorningBriefingEmail');
       const res = await callable({
-        emailTo: (currentUser.morningBriefing?.emailTo || '').trim(),
         timezone: currentUser.morningBriefing?.timezone || getLocalTimezone(),
       });
       pushToast(`Test briefing email sent to ${res.data.to}`);
@@ -1351,17 +1350,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <input
                   type="email"
                   className="m3-input"
-                  placeholder={currentUser.email || 'you@example.com'}
-                  value={currentUser.morningBriefing?.emailTo ?? ''}
-                  onChange={(e) =>
-                    updateMorningBriefingSettings({
-                      emailTo: e.target.value.trim(),
-                      timezone: getLocalTimezone(),
-                    })
-                  }
+                  readOnly
+                  aria-readonly="true"
+                  value={currentUser.email || 'Signed-in Google account email'}
+                  style={{ opacity: 0.85, cursor: 'default' }}
                 />
                 <div style={{ fontSize: 11.5, color: 'var(--md-on-surface-variant)' }}>
-                  Leave blank to use {currentUser.email || 'your account email'}
+                  Briefing emails are sent exclusively to your verified Google account email.
                 </div>
               </div>
             )}

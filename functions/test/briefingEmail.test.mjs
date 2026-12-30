@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildMorningBriefingEmail,
+  hasBriefingBeenSentForDate,
   isValidRecipientEmail,
+  resolveVerifiedBriefingRecipient,
   sendMorningBriefingEmail,
 } from '../lib/briefingEmail.js';
 
@@ -88,4 +90,32 @@ test('sendMorningBriefingEmail returns error cleanly when no provider is configu
     email,
   });
   assert.equal(badEmail.ok, false);
+});
+
+test('resolveVerifiedBriefingRecipient requires emailVerified === true and rejects unverified or spoofed addresses (H1)', () => {
+  assert.equal(
+    resolveVerifiedBriefingRecipient({ email: 'verified@example.com', emailVerified: true }),
+    'verified@example.com'
+  );
+  assert.equal(
+    resolveVerifiedBriefingRecipient({ email: 'unverified@example.com', emailVerified: false }),
+    null
+  );
+  assert.equal(
+    resolveVerifiedBriefingRecipient({ email: 'missingflag@example.com' }),
+    null
+  );
+  assert.equal(
+    resolveVerifiedBriefingRecipient({ email: 'bad\r\n@example.com', emailVerified: true }),
+    null
+  );
+  assert.equal(resolveVerifiedBriefingRecipient(null), null);
+});
+
+test('hasBriefingBeenSentForDate blocks same-day and backward timezone oscillation (H1)', () => {
+  assert.equal(hasBriefingBeenSentForDate(undefined, '2026-12-30'), false);
+  assert.equal(hasBriefingBeenSentForDate('2026-12-29', '2026-12-30'), false);
+  assert.equal(hasBriefingBeenSentForDate('2026-12-30', '2026-12-30'), true);
+  // Attacker flips timezone from UTC+14 (2026-12-31) back to UTC-11 (2026-12-30)
+  assert.equal(hasBriefingBeenSentForDate('2026-12-31', '2026-12-30'), true);
 });
