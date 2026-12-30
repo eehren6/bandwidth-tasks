@@ -69,8 +69,19 @@ This document records the engineering decisions, tradeoffs, and intentionally de
 
 ---
 
-## 5. Intentionally Deferred / Open Items
+## 5. Planned / Approved Decisions (Round 5 Pre-Store-Submission — `docs/ROUND5_PRE_STORE_PLAN.md`)
 
-- **`H1` (Per-user Apps Script bridge tokens)**: `integrations/apps-script/SETUP.md` still uses a shared `BRIDGE_SECRET` for Gmail import (which has no Cloud Function replacement yet) and legacy Apps Script calendar sync. Per-user tokens (or `ScriptApp.getIdentityToken()`) remain open and should be implemented before onboarding untrusted/multi-household bridge users.
+The following architectural decisions from the Round 5 review (`4b2e182`) are approved and scheduled for implementation prior to Play Store submission:
+
+- **Play Store vs. Sideload Gradle Product Flavors (`S1`, `S2`)**: Split Android builds into `play` and `sideload` product flavors so `play` strips `REQUEST_INSTALL_PACKAGES`, the `apk_updates` FileProvider path, and the in-app updater code (`BuildConfig.SELF_UPDATE = false`) for `bundlePlayRelease` AABs, while `sideload` retains the rolling `android-latest` self-updating APK.
+- **Briefing Email Locked to Verified Auth Email (`H1`, Decision `2A`)**: Morning Briefing emails and test sends will be restricted exclusively to the user's verified Firebase Auth email (no arbitrary client-written `emailTo`), with delivery timestamps (`lastEmailSentDate` / `lastPushSentDate`) moved to server-only `briefingDeliveryState/{uid}`.
+- **Pre-Launch Multi-Assignee Single-Doc Cutover (`Part 4`, Decision `1B`)**: Because the user base is still small/private, the single-document multi-assignee model (`assigneeUids`, `completionMode: 'any' | 'each'`, per-UID `assignments`, per-UID server-only `googleCalendarEventIds`) will be implemented and adversarially tested *before* Play Store launch rather than deferred behind a launch flag, avoiding long-term legacy-client compatibility overhead and superseding all copy-model defects (`D3`).
+
+---
+
+## 6. Intentionally Deferred / Open Items
+
+- **`H1` (Per-user Apps Script bridge tokens)**: `integrations/apps-script/SETUP.md` still uses a shared `BRIDGE_SECRET` for Gmail import (which has no Cloud Function replacement yet) and legacy Apps Script calendar sync. Per-user tokens (or `ScriptApp.getIdentityToken()`) remain open and should be implemented before onboarding untrusted/multi-household bridge users (`bridgeApi` kept disabled for untrusted users at launch).
 - **`P2` (Shared runtime schema validation)**: Tasks are written from multiple places (client store, `bridgeApi`, `calendarSync.ts`, `dispatchScheduledReminders`, `deleteUserAccount`, `onTaskWrittenRecurringSpawn`). Full Zod validation across web + functions + rules is deferred due to effort (`M–L`); incremental runtime guards in `normalize.ts` are the current mitigation.
 - **`P7` / `P9` (Component/handler tests for `use*Actions` hooks & versioned JS-to-Java bridge)**: Deferred for now; local Java installation is also needed to run `npm run test:rules` locally (currently executed in GitHub Actions CI before deploying `firestore:rules`).
+- **Scheduled Reminder / Briefing Query Indexing (Round 5 Low)**: `dispatchScheduledReminders` (5-min `status == 'todo'` scan) and `dispatchMorningBriefings` (15-min `users` scan) will be migrated to indexed `nextReminderAt` / schedule-bucket queries post-launch before user volume grows.

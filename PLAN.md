@@ -1,6 +1,13 @@
 # Bandwidth — Project Plan & Task Tracker
 
-## Up Next (Features & Adjustments — Synced from Live `"Bandwidth project"` List)
+## Up Next (Round 5 Pre-Store-Submission Plan — See `docs/ROUND5_PRE_STORE_PLAN.md`)
+- [ ] **Phase 1 — Play Store & OAuth Blockers (`S1–S6`)**: Gradle `play`/`sideload` product flavors (strip `REQUEST_INSTALL_PACKAGES` & self-updater from Play), CI `bundlePlayRelease` AAB job, `/delete-account.html`, comprehensive `privacy.html`, `deleteUserAccount` Storage prefix cleanup + in-place solo household retirement, `VoiceCaptureActivity` `exported="false"`, `.gitignore` keystores, and dead client OAuth removal.
+- [ ] **Phase 2 — High-Severity Security (`H1–H3`)**: Lock Morning Briefing email strictly to verified Firebase Auth email (**Decision 2A**) + server-only `briefingDeliveryState/{uid}`; enforce `'pending'` on cross-member reassignment & recurring spawn (`H2`); add end-to-end ICS fetch/body deadline, parser CPU/occurrence budgets, TZ formatter cache, per-UID rate limits, and per-user sync fan-out (`H3`).
+- [ ] **Phase 3 — Client Data-Loss & Medium/Low Security (`D1`, `D2`, `M1–M3`)**: Reconcile Storage deletions against final committed attachments on conflict (`D1`); scope list-delete tasks to `ownerId === me && assigneeId === me` with `writeBatch`, Undo, and server orphan re-homing (`D2`); enforce `updatedByUid == auth.uid`, array caps, owner-only `isPrivate` flips, recurring reopen household/series check, and server-write notification suppression (`M1–M3`).
+- [ ] **Phase 4 — Server-Only Recurrence Rollover & Realtime Editor Correctness (`D4–D6`)**: Scheduled server-only missed-recurrence rollover (`D4`), content-based conflict detection replacing `updatedByUid === me` echo-skip (`D5`), remove pre-save subtask writes (`D6`), and Storage cleanup on task/note delete.
+- [ ] **Phase 5 — Multi-Assignee Single-Doc Redesign (Pre-Launch — Decision 1B)**: Replace copy-per-assignee with single-doc `assigneeUids`, `completionMode` (`'any' | 'each'`), per-UID `assignments`, and per-UID `googleCalendarEventIds` across Firestore rules/indexes, queries, Bandwidth, Calendar sync, recurrence, notifications, account deletion, widgets, and UI — with full adversarial test pass before Play submission.
+
+## Backlog (Features & Adjustments — Synced from Live `"Bandwidth project"` List)
 - [ ] **Optional Google Drive Note Attachments** *(Follow-up)*: Optional Settings toggle to store note attachments in the user's Google Drive (`drive.file` scope) as an alternative to Firebase Storage.
 - [ ] **Jump to Task Difficulty Settings** *(On hold)*: Potential quick link from `TaskEditorDialog` to Difficulty settings after evaluating the new section order.
 - [ ] **Quick Task Options** `[Question]` `[Feature]` *(Paused — revisiting later)*: Potential second Quick Task button on persistent notification + Settings option for `+` FAB default behavior.
