@@ -48,6 +48,14 @@ export function resolveVerifiedBriefingRecipient(
 }
 
 /**
+ * H1: Monotonic delivery-date guard preventing timezone-oscillation quota abuse
+ * (e.g. toggling between UTC+14 and UTC-11 to trigger repeated sends in the same day).
+ */
+export function hasBriefingBeenSentForDate(lastSentDate: unknown, todayStr: string): boolean {
+  return typeof lastSentDate === 'string' && lastSentDate >= todayStr;
+}
+
+/**
  * Builds both HTML and plain-text bodies for the daily Morning Briefing email.
  */
 export function buildMorningBriefingEmail(

@@ -650,6 +650,7 @@ export const toggleIcsCalendarFeed = onCall(async (request) => {
   }
 
   const db = admin.firestore();
+  await enforceIcsSyncRateLimit(db, uid);
   const secretRef = db.collection('calendarSecrets').doc(uid);
   const secretSnap = await secretRef.get();
   const existingFeeds = readStoredIcsFeeds(secretSnap.exists ? secretSnap.data() : undefined);

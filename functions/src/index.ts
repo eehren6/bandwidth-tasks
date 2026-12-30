@@ -12,6 +12,7 @@ import {
 import {
   buildMorningBriefingEmail,
   createGmailSmtpTransport,
+  hasBriefingBeenSentForDate,
   resolveVerifiedBriefingRecipient,
   sendMorningBriefingEmail,
   SmtpSenderLike,
@@ -612,8 +613,14 @@ export const dispatchMorningBriefings = onSchedule(
 
           const wantsEmail = mode === 'email' || mode === 'both';
           const wantsPush = mode === 'in_app_banner' || mode === 'both';
-          const emailNotSentToday = deliveryState.lastEmailSentDate !== todayStr;
-          const pushNotSentToday = deliveryState.lastPushSentDate !== todayStr;
+          const emailNotSentToday = !hasBriefingBeenSentForDate(
+            deliveryState.lastEmailSentDate,
+            todayStr
+          );
+          const pushNotSentToday = !hasBriefingBeenSentForDate(
+            deliveryState.lastPushSentDate,
+            todayStr
+          );
 
           if ((!wantsEmail || !emailNotSentToday) && (!wantsPush || !pushNotSentToday)) continue;
 

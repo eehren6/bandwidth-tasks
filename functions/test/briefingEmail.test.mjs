@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildMorningBriefingEmail,
+  hasBriefingBeenSentForDate,
   isValidRecipientEmail,
   resolveVerifiedBriefingRecipient,
   sendMorningBriefingEmail,
@@ -109,4 +110,12 @@ test('resolveVerifiedBriefingRecipient requires emailVerified === true and rejec
     null
   );
   assert.equal(resolveVerifiedBriefingRecipient(null), null);
+});
+
+test('hasBriefingBeenSentForDate blocks same-day and backward timezone oscillation (H1)', () => {
+  assert.equal(hasBriefingBeenSentForDate(undefined, '2026-12-30'), false);
+  assert.equal(hasBriefingBeenSentForDate('2026-12-29', '2026-12-30'), false);
+  assert.equal(hasBriefingBeenSentForDate('2026-12-30', '2026-12-30'), true);
+  // Attacker flips timezone from UTC+14 (2026-12-31) back to UTC-11 (2026-12-30)
+  assert.equal(hasBriefingBeenSentForDate('2026-12-31', '2026-12-30'), true);
 });
