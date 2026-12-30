@@ -1,4 +1,4 @@
-import { isNativeAndroid } from './androidBridge';
+import { isAndroidSelfUpdateSupported, isNativeAndroid } from './androidBridge';
 
 export interface AvailableUpdate {
   platform: 'android' | 'web';
@@ -91,6 +91,7 @@ export function parseReleaseUpdate(
  */
 export async function checkForAndroidUpdate(): Promise<AvailableUpdate | null> {
   if (!isNativeAndroid()) return null;
+  if (!(await isAndroidSelfUpdateSupported())) return null;
 
   try {
     const resp = await fetch(RELEASE_API_URL, {

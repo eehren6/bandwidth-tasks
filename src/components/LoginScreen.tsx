@@ -145,6 +145,8 @@ export const LoginScreen: React.FC = () => {
             color: 'var(--md-on-surface-variant)',
             display: 'flex',
             alignItems: 'center',
+            justifyContent: 'center',
+            flexWrap: 'wrap',
             gap: 10,
             marginTop: 2,
           }}
@@ -173,6 +175,19 @@ export const LoginScreen: React.FC = () => {
             style={{ color: 'var(--md-primary)', textDecoration: 'none', fontWeight: 500 }}
           >
             Terms of Service
+          </a>
+          <span aria-hidden="true">·</span>
+          <a
+            href="/delete-account.html"
+            target="_blank"
+            rel="noreferrer"
+            onClick={(e) => {
+              e.preventDefault();
+              openExternalUrl('https://bandwidth-tasks-app.web.app/delete-account.html');
+            }}
+            style={{ color: 'var(--md-primary)', textDecoration: 'none', fontWeight: 500 }}
+          >
+            Delete Account
           </a>
         </div>
       </div>

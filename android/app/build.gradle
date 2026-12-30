@@ -16,6 +16,20 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    buildFeatures {
+        buildConfig = true
+    }
+    flavorDimensions "distribution"
+    productFlavors {
+        play {
+            dimension "distribution"
+            buildConfigField "boolean", "SELF_UPDATE", "false"
+        }
+        sideload {
+            dimension "distribution"
+            buildConfigField "boolean", "SELF_UPDATE", "true"
+        }
+    }
     signingConfigs {
         debug {
             if (file('debug.p12').exists()) {
