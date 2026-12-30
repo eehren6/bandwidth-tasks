@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildMorningBriefingEmail,
   isValidRecipientEmail,
+  resolveVerifiedBriefingRecipient,
   sendMorningBriefingEmail,
 } from '../lib/briefingEmail.js';
 
@@ -88,4 +89,24 @@ test('sendMorningBriefingEmail returns error cleanly when no provider is configu
     email,
   });
   assert.equal(badEmail.ok, false);
+});
+
+test('resolveVerifiedBriefingRecipient requires emailVerified === true and rejects unverified or spoofed addresses (H1)', () => {
+  assert.equal(
+    resolveVerifiedBriefingRecipient({ email: 'verified@example.com', emailVerified: true }),
+    'verified@example.com'
+  );
+  assert.equal(
+    resolveVerifiedBriefingRecipient({ email: 'unverified@example.com', emailVerified: false }),
+    null
+  );
+  assert.equal(
+    resolveVerifiedBriefingRecipient({ email: 'missingflag@example.com' }),
+    null
+  );
+  assert.equal(
+    resolveVerifiedBriefingRecipient({ email: 'bad\r\n@example.com', emailVerified: true }),
+    null
+  );
+  assert.equal(resolveVerifiedBriefingRecipient(null), null);
 });

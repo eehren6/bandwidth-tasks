@@ -68,3 +68,42 @@ test('shiftRemindersForNextOccurrence shifts timestamps by day delta and resets 
   assert.equal(shifted[0].triggerAt, '2026-12-07T09:00:00.000Z');
   assert.equal(shifted[0].sent, false);
 });
+
+test('buildNextRecurringTaskDoc spawns pending for unaccepted cross-member tasks and accepted for self-assigned tasks (H2)', () => {
+  const crossMemberPending = {
+    id: 'task-pending',
+    householdId: 'hh-1',
+    listId: 'list-1',
+    isPrivate: false,
+    ownerId: 'alice',
+    assigneeId: 'bob',
+    assignmentStatus: 'pending',
+    assignedByUid: 'alice',
+    title: 'Weekly report',
+    status: 'done',
+    scheduledDate: '2026-12-01',
+    recurrence: { mode: 'fixed', interval: 1, unit: 'weeks' },
+    recurrenceSeriesId: 'series-report',
+  };
+  const builtCross = buildNextRecurringTaskDoc(
+    crossMemberPending,
+    '2026-12-01',
+    '2026-12-01T12:00:00.000Z'
+  );
+  assert.ok(builtCross);
+  assert.equal(builtCross.nextDoc.assignmentStatus, 'pending');
+
+  const selfAssigned = {
+    ...crossMemberPending,
+    id: 'task-self',
+    assigneeId: 'alice',
+    assignmentStatus: undefined,
+  };
+  const builtSelf = buildNextRecurringTaskDoc(
+    selfAssigned,
+    '2026-12-01',
+    '2026-12-01T12:00:00.000Z'
+  );
+  assert.ok(builtSelf);
+  assert.equal(builtSelf.nextDoc.assignmentStatus, 'accepted');
+});

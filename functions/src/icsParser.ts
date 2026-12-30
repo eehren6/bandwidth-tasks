@@ -65,7 +65,42 @@ const WEEKDAY_INDEX: Record<string, number> = {
 };
 
 const MAX_RECURRENCE_ITERATIONS = 1000;
+const MAX_TOTAL_ITERATIONS = 5000;
+const MAX_TOTAL_OCCURRENCES = 2000;
+const MAX_VEVENTS = 2000;
+const MAX_RRULE_COUNT = 2000;
 const DEFAULT_MAX_EVENTS = 500;
+const MAX_TZ_CACHE_SIZE = 128;
+
+const tzPartsFormatterCache = new Map<string, Intl.DateTimeFormat>();
+const validTzCache = new Set<string>(['UTC']);
+
+function getCachedPartsFormatter(timeZone: string): Intl.DateTimeFormat {
+  const key = timeZone || 'UTC';
+  const existing = tzPartsFormatterCache.get(key);
+  if (existing) return existing;
+  const fmt = new Intl.DateTimeFormat('en-CA', {
+    timeZone: key,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  });
+  if (tzPartsFormatterCache.size >= MAX_TZ_CACHE_SIZE) {
+    const firstKey = tzPartsFormatterCache.keys().next().value;
+    if (firstKey !== undefined) tzPartsFormatterCache.delete(firstKey);
+  }
+  tzPartsFormatterCache.set(key, fmt);
+  return fmt;
+}
+
+interface ParseBudget {
+  iterations: number;
+  occurrences: number;
+}
 
 /**
  * Checks whether an IPv4 or IPv6 address belongs to a private, loopback,
@@ -291,8 +326,12 @@ function resolveTimeZone(tzid: string | undefined, fallbackTz: string): string {
   if (!tzid) return fallbackTz || 'UTC';
   const cleaned = tzid.replace(/^\/+/, '').trim();
   const mapped = WINDOWS_TZ_MAP[cleaned] || cleaned;
+  if (validTzCache.has(mapped)) return mapped;
   try {
-    new Intl.DateTimeFormat('en-US', { timeZone: mapped });
+    getCachedPartsFormatter(mapped);
+    if (validTzCache.size < MAX_TZ_CACHE_SIZE) {
+      validTzCache.add(mapped);
+    }
     return mapped;
   } catch {
     return fallbackTz || 'UTC';
@@ -343,16 +382,7 @@ function getLocalPartsWithSeconds(
   date: Date,
   timeZone: string
 ): { year: number; month: number; day: number; hour: number; minute: number; second: number } {
-  const fmt = new Intl.DateTimeFormat('en-CA', {
-    timeZone: timeZone || 'UTC',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  });
+  const fmt = getCachedPartsFormatter(timeZone || 'UTC');
   const parts = fmt.formatToParts(date);
   const num = (type: string) => Number(parts.find((p) => p.type === type)?.value || '0');
   return {
@@ -485,7 +515,8 @@ function parseRRule(raw: string, fallbackTz: string): ParsedRRule | null {
     return null;
   }
   const interval = Math.max(1, Math.min(365, parseInt(kv.INTERVAL || '1', 10) || 1));
-  const count = kv.COUNT ? Math.max(1, parseInt(kv.COUNT, 10) || 0) : undefined;
+  const rawCount = kv.COUNT ? parseInt(kv.COUNT, 10) : NaN;
+  const count = !Number.isNaN(rawCount) && rawCount > 0 ? Math.min(MAX_RRULE_COUNT, rawCount) : undefined;
   let untilMs: number | undefined;
   if (kv.UNTIL) {
     const parsedUntil = parseIcsDateTime(kv.UNTIL, {}, fallbackTz);
@@ -550,7 +581,8 @@ function expandRRuleOccurrences(
   start: ParsedDateTime,
   rrule: ParsedRRule,
   windowStartMs: number,
-  windowEndMs: number
+  windowEndMs: number,
+  budget: ParseBudget
 ): Date[] {
   const results: Date[] = [];
   const effectiveEndMs = rrule.untilMs !== undefined ? Math.min(rrule.untilMs, windowEndMs) : windowEndMs;
@@ -559,11 +591,18 @@ function expandRRuleOccurrences(
   let generatedCount = 0;
   let iterations = 0;
 
+  const canIterate = (): boolean =>
+    iterations < MAX_RECURRENCE_ITERATIONS &&
+    budget.iterations < MAX_TOTAL_ITERATIONS &&
+    budget.occurrences < MAX_TOTAL_OCCURRENCES;
+
   const pushCandidate = (dt: Date): 'stop' | 'continue' => {
+    if (budget.occurrences >= MAX_TOTAL_OCCURRENCES) return 'stop';
     const ms = dt.getTime();
     if (ms < start.date.getTime()) return 'continue';
     if (ms > effectiveEndMs) return 'stop';
     generatedCount++;
+    budget.occurrences++;
     if (rrule.count !== undefined && generatedCount > rrule.count) return 'stop';
     if (ms >= windowStartMs && ms <= windowEndMs) {
       results.push(dt);
@@ -581,8 +620,9 @@ function expandRRuleOccurrences(
         step = Math.floor(diffDays / rrule.interval) * rrule.interval;
       }
     }
-    while (iterations < MAX_RECURRENCE_ITERATIONS) {
+    while (canIterate()) {
       iterations++;
+      budget.iterations++;
       const d = new Date(baseDayUtc + step * 86_400_000);
       const dt = makeOccurrenceDate(start, d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
       if (pushCandidate(dt) === 'stop') break;
@@ -608,8 +648,9 @@ function expandRRuleOccurrences(
       }
     }
 
-    while (iterations < MAX_RECURRENCE_ITERATIONS) {
+    while (canIterate()) {
       iterations++;
+      budget.iterations++;
       let stopped = false;
       for (const wd of weekdays) {
         const d = new Date(weekStartNoonMs + (weekIndex * 7 + wd) * 86_400_000);
@@ -638,8 +679,9 @@ function expandRRuleOccurrences(
       }
     }
 
-    while (iterations < MAX_RECURRENCE_ITERATIONS) {
+    while (canIterate()) {
       iterations++;
+      budget.iterations++;
       const totalMonths = start.wallYear * 12 + (start.wallMonth - 1) + monthOffset;
       const year = Math.floor(totalMonths / 12);
       const month = (totalMonths % 12) + 1;
@@ -701,8 +743,9 @@ function expandRRuleOccurrences(
     }
   }
 
-  while (iterations < MAX_RECURRENCE_ITERATIONS) {
+  while (canIterate()) {
     iterations++;
+    budget.iterations++;
     const year = start.wallYear + yearOffset;
     const months = rrule.byMonth && rrule.byMonth.length > 0 ? rrule.byMonth : [start.wallMonth];
     let stopped = false;
@@ -768,7 +811,7 @@ export function parseIcsCalendar(icsText: string, options: ParseIcsOptions): Par
       continue;
     }
     if (upper === 'END:VEVENT') {
-      if (current) {
+      if (current && rawEvents.length < MAX_VEVENTS) {
         rawEvents.push(current);
       }
       inEvent = false;
@@ -898,9 +941,16 @@ export function parseIcsCalendar(icsText: string, options: ParseIcsOptions): Par
     return 30 * 60_000;
   };
 
-  // Process master (non-override) events
+  // Process master (non-override) events with a global CPU/occurrence budget (H3)
+  const budget: ParseBudget = { iterations: 0, occurrences: 0 };
   for (let idx = 0; idx < masterEvents.length; idx++) {
-    if (results.length >= maxEvents) break;
+    if (
+      results.length >= maxEvents ||
+      budget.iterations >= MAX_TOTAL_ITERATIONS ||
+      budget.occurrences >= MAX_TOTAL_OCCURRENCES
+    ) {
+      break;
+    }
     const ev = masterEvents[idx];
     if (ev.status === 'CANCELLED') continue;
     if (!ev.dtstart) continue;
@@ -924,7 +974,7 @@ export function parseIcsCalendar(icsText: string, options: ParseIcsOptions): Par
         }
       }
 
-      const occurrences = expandRRuleOccurrences(start, rrule, windowStartMs, windowEndMs);
+      const occurrences = expandRRuleOccurrences(start, rrule, windowStartMs, windowEndMs, budget);
       for (const occDate of occurrences) {
         const occMs = occDate.getTime();
         if (exdateSet.has(occMs)) continue;

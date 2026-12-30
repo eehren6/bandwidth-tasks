@@ -5,7 +5,12 @@ import {
   normalizeAndValidateIcsUrl,
   parseIcsCalendar,
 } from '../lib/icsParser.js';
-import { sanitizeIcsEventDocId, toPublicIcsFeed } from '../lib/icsSync.js';
+import {
+  evaluateIcsRateLimitWindow,
+  fetchIcsFeedText,
+  sanitizeIcsEventDocId,
+  toPublicIcsFeed,
+} from '../lib/icsSync.js';
 
 test('normalizeAndValidateIcsUrl normalizes webcal:// and webcals:// to https://', () => {
   const res = normalizeAndValidateIcsUrl('webcal://p123-caldav.icloud.com/published/2/abc123');
@@ -203,4 +208,98 @@ test('toPublicIcsFeed strips raw secret URL and sanitizeIcsEventDocId prefixes u
 
   const docId = sanitizeIcsEventDocId('user123', 'ics-123', 'ev-1', '2026-12-15_1030');
   assert.ok(docId.startsWith('user123_ics_'));
+});
+
+test('parseIcsCalendar enforces global iteration and occurrence budgets on oversized COUNT (H3)', () => {
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0'];
+  // 20 events each requesting COUNT=999999 starting in 2020
+  for (let i = 0; i < 20; i++) {
+    lines.push(
+      'BEGIN:VEVENT',
+      `UID:spam-${i}`,
+      'DTSTART;TZID=America/New_York:20200101T090000',
+      'DTEND;TZID=America/New_York:20200101T093000',
+      'RRULE:FREQ=DAILY;COUNT=999999',
+      `SUMMARY:Spam ${i}`,
+      'END:VEVENT'
+    );
+  }
+  lines.push('END:VCALENDAR');
+
+  const startMs = Date.now();
+  const res = parseIcsCalendar(lines.join('\r\n'), {
+    windowStartYmd: '2026-12-01',
+    windowEndYmd: '2026-12-31',
+    timeZone: 'America/New_York',
+  });
+  const elapsedMs = Date.now() - startMs;
+  assert.ok(elapsedMs < 2000, `Expected parser budget to cap CPU time, took ${elapsedMs}ms`);
+  assert.ok(res.events.length <= 500);
+});
+
+test('fetchIcsFeedText enforces end-to-end timeout across slow trickle response body (H3)', async () => {
+  const fakeFetch = async () => {
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('BEGIN:VCALENDAR\r\n'));
+        // Never closes — simulates slowloris/trickle response body
+      },
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: { 'content-type': 'text/calendar' },
+    });
+  };
+
+  await assert.rejects(
+    () =>
+      fetchIcsFeedText('https://calendar.example.com/slow.ics', {
+        timeoutMs: 80,
+        fetchImpl: fakeFetch,
+        skipDnsCheck: true,
+      }),
+    /Timed out/i
+  );
+});
+
+test('fetchIcsFeedText rejects oversized response bodies exceeding 2 MB limit (H3)', async () => {
+  const bigChunk = new Uint8Array(1024 * 1024).fill(65); // 1 MB
+  const fakeFetch = async () => {
+    let sent = 0;
+    const stream = new ReadableStream({
+      pull(controller) {
+        if (sent < 3) {
+          controller.enqueue(bigChunk);
+          sent++;
+        } else {
+          controller.close();
+        }
+      },
+    });
+    return new Response(stream, { status: 200 });
+  };
+
+  await assert.rejects(
+    () =>
+      fetchIcsFeedText('https://calendar.example.com/huge.ics', {
+        timeoutMs: 2000,
+        fetchImpl: fakeFetch,
+        skipDnsCheck: true,
+      }),
+    /too large/i
+  );
+});
+
+test('evaluateIcsRateLimitWindow enforces per-UID sliding window cap (H3)', () => {
+  const now = 1_700_000_000_000;
+  const windowMs = 15 * 60 * 1000;
+  // 10 recent attempts -> blocked
+  const full = Array.from({ length: 10 }, (_, i) => now - i * 1000);
+  assert.equal(evaluateIcsRateLimitWindow(full, now, windowMs, 10).allowed, false);
+
+  // Old attempts outside window are pruned -> allowed
+  const stale = Array.from({ length: 10 }, (_, i) => now - windowMs - 1000 - i * 1000);
+  const res = evaluateIcsRateLimitWindow(stale, now, windowMs, 10);
+  assert.equal(res.allowed, true);
+  assert.deepEqual(res.nextAttempts, [now]);
 });

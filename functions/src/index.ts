@@ -12,7 +12,7 @@ import {
 import {
   buildMorningBriefingEmail,
   createGmailSmtpTransport,
-  isValidRecipientEmail,
+  resolveVerifiedBriefingRecipient,
   sendMorningBriefingEmail,
   SmtpSenderLike,
 } from './briefingEmail';
@@ -604,21 +604,33 @@ export const dispatchMorningBriefings = onSchedule(
           const tz: string = mb.timezone || user.timezone || 'UTC';
           const { dateStr: todayStr, minutes: nowMinutes } = getLocalDateAndMinutes(now, tz);
 
-          const recipientEmail = String(mb.emailTo || user.email || '').trim();
-          const needsEmail =
-            (mode === 'email' || mode === 'both') &&
-            Boolean(recipientEmail) &&
-            mb.lastEmailSentDate !== todayStr;
-          const pushAlreadySentToday =
-            mb.lastPushSentDate === todayStr ||
-            (!mb.lastPushSentDate && mb.lastSentDate === todayStr);
-          const needsPush =
-            (mode === 'in_app_banner' || mode === 'both') && !pushAlreadySentToday;
+          // H1: Read delivery state exclusively from server-only briefingDeliveryState/{uid}
+          // so clients cannot reset lastEmailSentDate / lastPushSentDate to trigger spam.
+          const deliveryRef = db.collection('briefingDeliveryState').doc(uid);
+          const deliverySnap = await deliveryRef.get();
+          const deliveryState = deliverySnap.exists ? deliverySnap.data() || {} : {};
 
-          if (!needsEmail && !needsPush) continue;
+          const wantsEmail = mode === 'email' || mode === 'both';
+          const wantsPush = mode === 'in_app_banner' || mode === 'both';
+          const emailNotSentToday = deliveryState.lastEmailSentDate !== todayStr;
+          const pushNotSentToday = deliveryState.lastPushSentDate !== todayStr;
+
+          if ((!wantsEmail || !emailNotSentToday) && (!wantsPush || !pushNotSentToday)) continue;
 
           const targetMinutes = parseTargetMinutes(mb.time);
           if (nowMinutes < targetMinutes) continue;
+
+          // H1 (Decision 2A): Resolve recipient strictly from verified Firebase Auth email
+          let recipientEmail: string | null = null;
+          if (wantsEmail && emailNotSentToday) {
+            const authUser = await admin.auth().getUser(uid).catch(() => null);
+            recipientEmail = resolveVerifiedBriefingRecipient(authUser);
+          }
+
+          const needsEmail = wantsEmail && emailNotSentToday && Boolean(recipientEmail);
+          const needsPush = wantsPush && pushNotSentToday;
+
+          if (!needsEmail && !needsPush) continue;
 
           const yesterdayStr = shiftDateString(todayStr, -1);
           const tomorrowStr = shiftDateString(todayStr, 1);
@@ -674,7 +686,7 @@ export const dispatchMorningBriefings = onSchedule(
           let pushDelivered = false;
 
           // 1) Optional Email Delivery (Gmail SMTP primary, Resend fallback)
-          if (needsEmail) {
+          if (needsEmail && recipientEmail) {
             const builtEmail = buildMorningBriefingEmail({
               headlineTitle,
               metricName,
@@ -741,20 +753,18 @@ export const dispatchMorningBriefings = onSchedule(
             }
           }
 
-          // Track email and push delivery independently so a push/banner never blocks
-          // email delivery (or retries after transient SMTP issues) for the rest of the day.
-          const mbPatch: Record<string, unknown> = {};
+          // H1: Persist delivery timestamps in server-only briefingDeliveryState/{uid}.
+          const deliveryPatch: Record<string, unknown> = {};
           if (emailDelivered) {
-            mbPatch['morningBriefing.lastEmailSentDate'] = todayStr;
-            mbPatch['morningBriefing.lastSentDate'] = todayStr;
+            deliveryPatch.lastEmailSentDate = todayStr;
           }
           if (needsPush && (pushDelivered || mode === 'in_app_banner')) {
-            mbPatch['morningBriefing.lastPushSentDate'] = todayStr;
-            mbPatch['morningBriefing.lastSentDate'] = todayStr;
+            deliveryPatch.lastPushSentDate = todayStr;
           }
 
-          if (Object.keys(mbPatch).length > 0) {
-            await userDoc.ref.update(mbPatch);
+          if (Object.keys(deliveryPatch).length > 0) {
+            deliveryPatch.updatedAt = now.toISOString();
+            await deliveryRef.set(deliveryPatch, { merge: true });
           }
         } catch (err) {
           console.error(`Failed morning briefing for user ${userDoc.id}:`, err);
@@ -811,29 +821,16 @@ export const sendTestMorningBriefingEmail = onCall(
     const user = userSnap.data() || {};
     const mb = user.morningBriefing || {};
 
-    const allowedRecipients = new Set<string>(
-      [mb.emailTo, user.email, request.auth.token.email]
-        .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
-        .map((v) => v.trim().toLowerCase())
-    );
-    const requestedEmailTo =
-      typeof request.data?.emailTo === 'string' ? request.data.emailTo.trim() : '';
-
-    let recipientEmail = String(
-      mb.emailTo || user.email || request.auth.token.email || ''
-    ).trim();
-    if (requestedEmailTo) {
-      if (!allowedRecipients.has(requestedEmailTo.toLowerCase())) {
-        throw new HttpsError(
-          'permission-denied',
-          'Save your recipient email in Settings first, or use your Google account email.'
-        );
-      }
-      recipientEmail = requestedEmailTo;
-    }
-
-    if (!recipientEmail || !isValidRecipientEmail(recipientEmail)) {
-      throw new HttpsError('invalid-argument', 'No valid recipient email address found on your account.');
+    // H1 (Decision 2A): Always deliver exclusively to the authenticated user's verified Firebase Auth email.
+    const recipientEmail = resolveVerifiedBriefingRecipient({
+      email: typeof request.auth.token.email === 'string' ? request.auth.token.email : null,
+      emailVerified: request.auth.token.email_verified === true,
+    });
+    if (!recipientEmail) {
+      throw new HttpsError(
+        'failed-precondition',
+        'A verified Google account email address is required to receive morning briefing emails.'
+      );
     }
 
     const requestedTz =
@@ -1083,10 +1080,12 @@ export const deleteUserAccount = onCall(async (request) => {
     }
   }
 
-  // 4. Delete user profile doc
+  // 4. Delete user profile doc & server-only per-user state docs
   if (userSnap.exists) {
     ops.push((batch) => batch.delete(userSnap.ref));
   }
+  ops.push((batch) => batch.delete(db.collection('briefingDeliveryState').doc(uid)));
+  ops.push((batch) => batch.delete(db.collection('icsSyncRateLimits').doc(uid)));
 
   if (ops.length > 0) {
     await commitInChunks(ops);

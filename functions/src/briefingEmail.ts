@@ -35,6 +35,19 @@ export function isValidRecipientEmail(email: string): boolean {
 }
 
 /**
+ * H1 (Decision 2A): Resolves the morning briefing email recipient strictly from
+ * a verified Firebase Auth record/token. Ignores any client-editable profile fields.
+ */
+export function resolveVerifiedBriefingRecipient(
+  authRecord: { email?: string | null; emailVerified?: boolean | null } | null | undefined
+): string | null {
+  if (!authRecord || authRecord.emailVerified !== true) return null;
+  const email = typeof authRecord.email === 'string' ? authRecord.email.trim() : '';
+  if (!email || !isValidRecipientEmail(email)) return null;
+  return email;
+}
+
+/**
  * Builds both HTML and plain-text bodies for the daily Morning Briefing email.
  */
 export function buildMorningBriefingEmail(
