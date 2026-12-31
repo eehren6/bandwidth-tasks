@@ -349,6 +349,7 @@ export interface UserTimezoneProfile {
 
 export interface ServerRolloverPlanItem {
   archivedTaskId: string;
+  expectedScheduledDate: string;
   archivedPatch: {
     archived: true;
     recurrenceSeriesId: string;
@@ -479,6 +480,7 @@ export function planServerRecurringRollover(
 
     plan.push({
       archivedTaskId: task.id,
+      expectedScheduledDate: task.scheduledDate,
       archivedPatch: {
         archived: true,
         recurrenceSeriesId: seriesId,
@@ -540,7 +542,16 @@ export const rolloverExpiredRecurringTasksServer = onSchedule(
           const archivedSnap = await tx.get(archivedRef);
           if (!archivedSnap.exists) return;
           const current = archivedSnap.data() as RecurringTaskDoc;
-          if (current.status !== 'todo' || current.archived) return;
+          if (
+            current.status !== 'todo' ||
+            current.archived ||
+            current.isSomeday ||
+            !current.recurrence ||
+            current.recurrence.mode !== 'fixed' ||
+            current.scheduledDate !== item.expectedScheduledDate
+          ) {
+            return;
+          }
 
           const existingNextSnap = nextRef ? await tx.get(nextRef) : null;
           tx.update(archivedRef, item.archivedPatch);

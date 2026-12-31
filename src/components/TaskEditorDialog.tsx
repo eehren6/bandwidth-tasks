@@ -35,6 +35,7 @@ import {
   getSharedTaskParticipantUids,
   hasRemoteTaskContentChange,
   mergeTask3Way,
+  preserveRemoteSentFlags,
   resolveConflicts,
   TaskEditableFields,
   ThreeWayMergeResult,
@@ -412,6 +413,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
     // while server-managed reminder `sent` transitions and identical echoes advance silently.
     if (!hasRemoteTaskContentChange(baseFieldsRef.current, remoteFields)) {
       baseFieldsRef.current = remoteFields;
+      setReminders((prev) => preserveRemoteSentFlags(prev, remoteFields.reminders));
       if (initialTaskSnapshotRef.current) {
         initialTaskSnapshotRef.current = {
           ...initialTaskSnapshotRef.current,

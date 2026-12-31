@@ -53,14 +53,22 @@ export function normalizeRemindersForDiff(
  * Preserves server-written `sent: true` flags from `remote` on matching reminder IDs
  * without overwriting user edits.
  */
-function preserveRemoteSentFlags(
+export function preserveRemoteSentFlags(
   target: Task['reminders'],
   remote: Task['reminders']
 ): Task['reminders'] {
   if (!remote || remote.length === 0) return target;
   const sentIds = new Set(remote.filter((r) => r.sent).map((r) => r.id));
   if (sentIds.size === 0) return target;
-  return target.map((r) => (sentIds.has(r.id) ? { ...r, sent: true } : r));
+  let changed = false;
+  const next = target.map((r) => {
+    if (sentIds.has(r.id) && !r.sent) {
+      changed = true;
+      return { ...r, sent: true };
+    }
+    return r;
+  });
+  return changed ? next : target;
 }
 
 /**
