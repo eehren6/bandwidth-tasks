@@ -214,6 +214,7 @@ export function buildPullPatchFromGoogleEvent(
     return {
       googleCalendarEventId: null,
       googleCalendarSyncedAt: nowIso,
+      updatedByUid: 'system',
       updatedAt: nowIso,
     };
   }
@@ -221,6 +222,7 @@ export function buildPullPatchFromGoogleEvent(
   const patch: Record<string, unknown> = {
     googleCalendarEventId: ev.id,
     googleCalendarSyncedAt: nowIso,
+    updatedByUid: 'system',
     updatedAt: nowIso,
   };
   let changed = task.googleCalendarEventId !== ev.id;

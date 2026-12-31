@@ -117,6 +117,7 @@ export function buildTickTickImportRecords(params: {
       googleCalendarEventId: null,
       gmailSource: null,
       completedAt: pt.completedAt,
+      updatedByUid: currentUserUid,
       createdAt: pt.createdAt || nowIso,
       updatedAt: nowIso,
     };
@@ -139,6 +140,7 @@ export function buildTickTickImportRecords(params: {
       checklist: pn.checklist,
       attachments: [],
       customFields: [],
+      updatedByUid: currentUserUid,
       createdAt: nowIso,
       updatedAt: nowIso,
     };

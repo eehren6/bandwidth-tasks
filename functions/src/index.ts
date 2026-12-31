@@ -2,6 +2,7 @@ import * as crypto from 'node:crypto';
 import * as admin from 'firebase-admin';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { onRequest, onCall, HttpsError } from 'firebase-functions/v2/https';
+import { onDocumentDeleted } from 'firebase-functions/v2/firestore';
 import { defineSecret } from 'firebase-functions/params';
 import {
   getLocalDateAndMinutes,
@@ -21,6 +22,11 @@ import {
   buildRetiredHouseholdPatch,
   cleanupStorageForAccountDeletion,
 } from './accountDeletion';
+import {
+  buildFallbackGeneralListDoc,
+  MinimalListDoc,
+  selectFallbackSharedListId,
+} from './listCleanup';
 
 admin.initializeApp();
 const db = admin.firestore();
@@ -325,7 +331,11 @@ export const dispatchScheduledReminders = onSchedule('every 5 minutes', async ()
       }
 
       if (changed) {
-        await docSnap.ref.update({ reminders: updatedReminders, updatedAt: nowIso });
+        await docSnap.ref.update({
+          reminders: updatedReminders,
+          updatedByUid: 'system',
+          updatedAt: nowIso,
+        });
       }
     } catch (taskErr) {
       console.error(`Failed processing reminders for task ${docSnap.id}:`, taskErr);
@@ -436,6 +446,7 @@ export const bridgeApi = onRequest({ secrets: [BRIDGE_SECRET], cors: false }, as
       googleCalendarEventId: null,
       gmailSource: safePayload.gmailSource || null,
       completedAt: null,
+      updatedByUid: 'system',
       createdAt: nowIso,
       updatedAt: nowIso,
     };
@@ -469,7 +480,13 @@ export const bridgeApi = onRequest({ secrets: [BRIDGE_SECRET], cors: false }, as
       }
       const existingTask = existingSnap.data() || {};
       if (upd.deleted) {
-        ops.push((batch) => batch.update(ref, { googleCalendarEventId: null, updatedAt: nowIso }));
+        ops.push((batch) =>
+          batch.update(ref, {
+            googleCalendarEventId: null,
+            updatedByUid: 'system',
+            updatedAt: nowIso,
+          })
+        );
       } else {
         // Only apply Calendar schedule edits if Calendar was modified AFTER the task's last app update
         const calUpdatedMs = upd.lastUpdatedAt ? Date.parse(upd.lastUpdatedAt) : NaN;
@@ -483,6 +500,7 @@ export const bridgeApi = onRequest({ secrets: [BRIDGE_SECRET], cors: false }, as
             scheduledDate: upd.scheduledDate,
             scheduledTime: upd.scheduledTime,
             durationMinutes: upd.durationMinutes,
+            updatedByUid: 'system',
             updatedAt: nowIso,
           })
         );
@@ -1062,6 +1080,7 @@ export const deleteUserAccount = onCall(async (request) => {
                 ops.push((batch) =>
                   batch.update(d.ref, {
                     assigneeId: fallbackUid,
+                    updatedByUid: 'system',
                     updatedAt: nowIso,
                   })
                 );
@@ -1111,6 +1130,7 @@ export const deleteUserAccount = onCall(async (request) => {
   ops.push((batch) => batch.delete(db.collection('icsSyncRateLimits').doc(uid)));
   ops.push((batch) => batch.delete(db.collection('testEmailRateLimits').doc(uid)));
   ops.push((batch) => batch.delete(db.collection('joinRateLimits').doc(uid)));
+  ops.push((batch) => batch.delete(db.collection('sharedUpdateActorRateLimits').doc(uid)));
 
   if (ops.length > 0) {
     await commitInChunks(ops);
@@ -1179,6 +1199,81 @@ export const rotateWorkspaceInviteCode = onCall(async (request) => {
   });
 
   return { ok: true, inviteCode: newCode };
+});
+
+/**
+ * 9. Re-home Orphan Tasks When a Task List is Deleted (D2)
+ * When any workspace list is deleted, another member's private tasks in that list
+ * cannot be seen or updated by the deleter's client. This server trigger re-homes
+ * any remaining tasks whose `listId === deletedListId` to the household's fallback
+ * non-private list (creating a non-private "General" list on demand if none exist).
+ */
+export const onListDeletedRehomeOrphanTasks = onDocumentDeleted('lists/{listId}', async (event) => {
+  const deletedSnap = event.data;
+  if (!deletedSnap?.exists) return;
+
+  const deletedListId = event.params.listId;
+  const deletedData = deletedSnap.data() || {};
+  const householdId = typeof deletedData.householdId === 'string' ? deletedData.householdId : '';
+  if (!householdId) return;
+
+  // Check if the household is still active (skip retired/deleted solo workspaces)
+  const hhSnap = await db.collection('households').doc(householdId).get();
+  if (!hhSnap.exists) return;
+  const memberUids = Array.isArray(hhSnap.data()?.memberUids) ? hhSnap.data()!.memberUids : [];
+  if (memberUids.length === 0) return;
+
+  const orphanTasksSnap = await db
+    .collection('tasks')
+    .where('householdId', '==', householdId)
+    .where('listId', '==', deletedListId)
+    .get();
+  if (orphanTasksSnap.empty) return;
+
+  const remainingListsSnap = await db
+    .collection('lists')
+    .where('householdId', '==', householdId)
+    .where('isPrivate', '==', false)
+    .get();
+  const remainingLists: MinimalListDoc[] = remainingListsSnap.docs.map((d) => ({
+    id: d.id,
+    ...(d.data() as Omit<MinimalListDoc, 'id'>),
+  }));
+
+  let fallbackListId = selectFallbackSharedListId(remainingLists, deletedListId);
+  const ops: Array<(batch: FirebaseFirestore.WriteBatch) => void> = [];
+
+  if (!fallbackListId) {
+    const newListRef = db.collection('lists').doc();
+    fallbackListId = newListRef.id;
+    const ownerId =
+      typeof deletedData.ownerId === 'string' && deletedData.ownerId
+        ? deletedData.ownerId
+        : String(memberUids[0] || 'system');
+    ops.push((batch) =>
+      batch.set(
+        newListRef,
+        buildFallbackGeneralListDoc({
+          listId: fallbackListId!,
+          householdId,
+          ownerId,
+        })
+      )
+    );
+  }
+
+  const nowIso = new Date().toISOString();
+  for (const taskDoc of orphanTasksSnap.docs) {
+    ops.push((batch) =>
+      batch.update(taskDoc.ref, {
+        listId: fallbackListId,
+        updatedByUid: 'system',
+        updatedAt: nowIso,
+      })
+    );
+  }
+
+  await commitInChunks(ops);
 });
 
 export {

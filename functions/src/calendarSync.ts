@@ -307,6 +307,7 @@ export async function syncUserGoogleCalendar(
             batch.update(docSnap.ref, {
               googleCalendarEventId: null,
               googleCalendarSyncedAt: nowIso,
+              updatedByUid: 'system',
               updatedAt: nowIso,
             })
           );

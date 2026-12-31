@@ -392,6 +392,7 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       void patchDoc('tasks', archived.id, {
         archived: true,
         recurrenceSeriesId: archived.recurrenceSeriesId ?? archived.id,
+        updatedByUid: currentUser.uid,
         updatedAt: archived.updatedAt,
       });
     }

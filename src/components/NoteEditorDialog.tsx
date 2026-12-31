@@ -24,6 +24,7 @@ import {
   uploadNoteFile,
   uploadNoteImage,
 } from '../lib/storage';
+import { computeStoragePathsToDeleteOnCommit } from '../lib/attachmentReconciliation';
 import { formatCreatedDateTime } from '../lib/dateUtils';
 import { shareTextOut } from '../lib/androidBridge';
 import { formatNoteForShare } from '../lib/shareFormat';
@@ -120,7 +121,7 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
   const [attachments, setAttachments] = useState<NoteAttachment[]>(
     existingNote?.attachments ?? prefill?.attachments ?? []
   );
-  const [pendingDeletions, setPendingDeletions] = useState<string[]>([]);
+  const initialAttachmentsRef = useRef<NoteAttachment[]>(existingNote?.attachments ?? []);
   const [unsavedUploads, setUnsavedUploads] = useState<string[]>([]);
   const [uploadingCount, setUploadingCount] = useState(0);
   const uploading = uploadingCount > 0;
@@ -456,16 +457,16 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
     } else {
       createNote(normalizedPayload);
     }
-    pendingDeletions.forEach((p) => {
-      const stillReferencedByNote = allNotes.some(
-        (n) => n.id !== existingNote?.id && (n.attachments || []).some((a) => a.storagePath === p)
-      );
-      const stillReferencedByTask = allTasks.some((t) =>
-        (t.attachments || []).some((a) => a.storagePath === p)
-      );
-      if (!stillReferencedByNote && !stillReferencedByTask) {
-        void deleteAttachmentFromStorage(p);
-      }
+    const pathsToDelete = computeStoragePathsToDeleteOnCommit({
+      initialAttachments: initialAttachmentsRef.current,
+      baseAttachments: baseFieldsRef.current?.attachments,
+      unsavedUploads,
+      finalCommittedAttachments: normalizedPayload.attachments || [],
+      otherTasks: allTasks,
+      otherNotes: allNotes.filter((n) => n.id !== existingNote?.id),
+    });
+    pathsToDelete.forEach((p) => {
+      void deleteAttachmentFromStorage(p);
     });
     onClose();
   };
@@ -1010,9 +1011,6 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          if (att.storagePath) {
-                            setPendingDeletions((prev) => [...prev, att.storagePath!]);
-                          }
                           setAttachments((prev) => prev.filter((a) => a.id !== att.id));
                         }}
                         style={{
@@ -1115,9 +1113,6 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
                         className="icon-btn"
                         style={{ width: 26, height: 26 }}
                         onClick={() => {
-                          if (att.storagePath) {
-                            setPendingDeletions((prev) => [...prev, att.storagePath!]);
-                          }
                           setAttachments((prev) => prev.filter((a) => a.id !== att.id));
                         }}
                         aria-label={`Remove ${att.name}`}
@@ -1323,18 +1318,16 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
                         updateNote(existingNote.id, deltaPatch);
                       }
                     }
-                    pendingDeletions.forEach((p) => {
-                      const stillReferencedByNote = allNotes.some(
-                        (n) =>
-                          n.id !== existingNote.id &&
-                          (n.attachments || []).some((a) => a.storagePath === p)
-                      );
-                      const stillReferencedByTask = allTasks.some((t) =>
-                        (t.attachments || []).some((a) => a.storagePath === p)
-                      );
-                      if (!stillReferencedByNote && !stillReferencedByTask) {
-                        void deleteAttachmentFromStorage(p);
-                      }
+                    const pathsToDelete = computeStoragePathsToDeleteOnCommit({
+                      initialAttachments: initialAttachmentsRef.current,
+                      baseAttachments: baseFieldsRef.current?.attachments,
+                      unsavedUploads,
+                      finalCommittedAttachments: freshPayload.attachments || [],
+                      otherTasks: allTasks,
+                      otherNotes: allNotes.filter((n) => n.id !== existingNote.id),
+                    });
+                    pathsToDelete.forEach((p) => {
+                      void deleteAttachmentFromStorage(p);
                     });
                     convertNoteToTask(existingNote.id, freshPayload, { deleteOriginal: false });
                     onClose();

@@ -230,11 +230,31 @@ export function buildNextRecurringTaskDoc(
     clearedFromTodayAt: null,
     googleCalendarEventId: null,
     googleCalendarSyncedAt: null,
+    updatedByUid: 'system',
     createdAt: nowIso,
     updatedAt: nowIso,
   };
 
   return { occurrenceId, seriesId, nextDoc };
+}
+
+/**
+ * Pure verification predicate for `done -> todo` reopen cleanup (M2).
+ * Ensures the deterministic occurrence ID belongs to the exact same household,
+ * owner, and recurrence series, and has not been completed or edited since spawn.
+ */
+export function canSafelyDeleteSpawnedOccurrence(
+  reopenedTask: Pick<RecurringTaskDoc, 'householdId' | 'ownerId'>,
+  spawned: Partial<RecurringTaskDoc> | undefined,
+  expectedSeriesId: string
+): boolean {
+  if (!spawned) return false;
+  if (spawned.householdId !== reopenedTask.householdId) return false;
+  if (spawned.ownerId !== reopenedTask.ownerId) return false;
+  if (spawned.recurrenceSeriesId !== expectedSeriesId) return false;
+  if (spawned.status !== 'todo') return false;
+  if (!spawned.createdAt || spawned.createdAt !== spawned.updatedAt) return false;
+  return true;
 }
 
 /**
@@ -312,7 +332,7 @@ export const onTaskWrittenRecurringSpawn = onDocumentWritten('tasks/{taskId}', a
       const spawnedSnap = await tx.get(spawnedRef);
       if (!spawnedSnap.exists) return;
       const spawned = spawnedSnap.data() as RecurringTaskDoc;
-      if (spawned.status === 'todo' && spawned.createdAt && spawned.createdAt === spawned.updatedAt) {
+      if (canSafelyDeleteSpawnedOccurrence(after, spawned, seriesId)) {
         tx.delete(spawnedRef);
       }
     });

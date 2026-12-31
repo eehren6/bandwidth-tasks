@@ -170,7 +170,7 @@ export function useTaskAlertEffects({
       prevNoteUpdatedAtRef.current.set(note.id, note.updatedAt);
 
       if (!prevUpdatedAt) continue;
-      if (!note.updatedByUid || note.updatedByUid === currentUserUid) continue;
+      if (!note.updatedByUid || note.updatedByUid === currentUserUid || note.updatedByUid === 'system') continue;
       const participants = getSharedNoteParticipantUids(note);
       if (!participants.includes(currentUserUid)) continue;
       if (isEditorOpen('note', note.id)) continue;
@@ -205,7 +205,7 @@ export function useTaskAlertEffects({
       prevTaskUpdatedAtRef.current.set(task.id, task.updatedAt);
 
       if (!prevUpdatedAt) continue;
-      if (!task.updatedByUid || task.updatedByUid === currentUserUid) continue;
+      if (!task.updatedByUid || task.updatedByUid === currentUserUid || task.updatedByUid === 'system') continue;
       const participants = getSharedTaskParticipantUids(task);
       if (!participants.includes(currentUserUid)) continue;
       if (isEditorOpen('task', task.id)) continue;

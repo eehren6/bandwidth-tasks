@@ -22,6 +22,7 @@ import { resolveListDefaults } from '../lib/listDefaults';
 import { openExternalUrl, shareTextOut } from '../lib/androidBridge';
 import { formatTaskForShare } from '../lib/shareFormat';
 import { deleteNoteImageFromStorage, uploadNoteImage } from '../lib/storage';
+import { computeStoragePathsToDeleteOnCommit } from '../lib/attachmentReconciliation';
 import { MemberPickerChips } from './MemberPickerChips';
 import { Icon } from './Icon';
 import { ImageLightbox, ModalDialog } from './ModalDialog';
@@ -133,7 +134,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
   const [attachments, setAttachments] = useState<NoteAttachment[]>(
     existingTask?.attachments ?? prefill?.attachments ?? []
   );
-  const [pendingDeletions, setPendingDeletions] = useState<string[]>([]);
+  const initialAttachmentsRef = useRef<NoteAttachment[]>(existingTask?.attachments ?? []);
   const [unsavedUploads, setUnsavedUploads] = useState<string[]>([]);
   const [uploadingCount, setUploadingCount] = useState(0);
   const uploadingImage = uploadingCount > 0;
@@ -631,16 +632,17 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
         });
       }
     }
-    pendingDeletions.forEach((p) => {
-      const stillReferencedByTask = tasks.some(
-        (t) => t.id !== existingTask?.id && (t.attachments || []).some((a) => a.storagePath === p)
-      );
-      const stillReferencedByNote = allNotes.some((n) =>
-        (n.attachments || []).some((a) => a.storagePath === p)
-      );
-      if (!stillReferencedByTask && !stillReferencedByNote) {
-        void deleteNoteImageFromStorage(p);
-      }
+    const finalCommittedAttachments = basePayload.attachments ?? [];
+    const pathsToDelete = computeStoragePathsToDeleteOnCommit({
+      initialAttachments: initialAttachmentsRef.current,
+      baseAttachments: baseFieldsRef.current?.attachments,
+      unsavedUploads,
+      finalCommittedAttachments,
+      otherTasks: tasks.filter((t) => t.id !== existingTask?.id),
+      otherNotes: allNotes,
+    });
+    pathsToDelete.forEach((p) => {
+      void deleteNoteImageFromStorage(p);
     });
     onClose();
   };
@@ -1088,9 +1090,6 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          if (att.storagePath) {
-                            setPendingDeletions((prev) => [...prev, att.storagePath!]);
-                          }
                           setAttachments((prev) => prev.filter((a) => a.id !== att.id));
                         }}
                         title="Remove image"

@@ -211,6 +211,7 @@ test('buildPullPatchFromGoogleEvent handles cancelled events, field updates, and
   assert.deepEqual(cancelPatch, {
     googleCalendarEventId: null,
     googleCalendarSyncedAt: nowIso,
+    updatedByUid: 'system',
     updatedAt: nowIso,
   });
 

@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ACTOR_NOTIF_MAX_PER_WINDOW,
+  ACTOR_NOTIF_WINDOW_MS,
   computeSharedNoteRecipients,
   computeSharedTaskRecipients,
+  evaluateActorNotificationRateLimit,
+  shouldEmitSharedUpdateNotification,
   summarizeSharedUpdate,
 } from '../lib/sharedUpdateNotifications.js';
 
@@ -131,4 +135,75 @@ test('summarizeSharedUpdate highlights newly added items vs general updates', ()
   });
   assert.equal(toggleOnly.addedNewItem, false);
   assert.equal(toggleOnly.body, 'Sam updated Groceries');
+});
+
+test('shouldEmitSharedUpdateNotification skips creates, unchanged updatedAt, and system writes (M3)', () => {
+  const members = new Set(['u-alex', 'u-sam']);
+
+  // Create (!beforeExists) must never emit "X updated"
+  assert.equal(
+    shouldEmitSharedUpdateNotification({
+      beforeExists: false,
+      afterUpdatedAt: '2026-12-30T10:00:00.000Z',
+      afterUpdatedByUid: 'u-alex',
+      householdMemberUids: members,
+    }),
+    false
+  );
+
+  // Server-originated write ('system') must never emit "X updated"
+  assert.equal(
+    shouldEmitSharedUpdateNotification({
+      beforeExists: true,
+      beforeUpdatedAt: '2026-12-30T09:00:00.000Z',
+      afterUpdatedAt: '2026-12-30T10:00:00.000Z',
+      afterUpdatedByUid: 'system',
+      householdMemberUids: members,
+    }),
+    false
+  );
+
+  // Same updatedAt (e.g. metadata-only server stamp) skipped
+  assert.equal(
+    shouldEmitSharedUpdateNotification({
+      beforeExists: true,
+      beforeUpdatedAt: '2026-12-30T10:00:00.000Z',
+      afterUpdatedAt: '2026-12-30T10:00:00.000Z',
+      afterUpdatedByUid: 'u-alex',
+      householdMemberUids: members,
+    }),
+    false
+  );
+
+  // Real member update emits
+  assert.equal(
+    shouldEmitSharedUpdateNotification({
+      beforeExists: true,
+      beforeUpdatedAt: '2026-12-30T09:00:00.000Z',
+      afterUpdatedAt: '2026-12-30T10:00:00.000Z',
+      afterUpdatedByUid: 'u-alex',
+      householdMemberUids: members,
+    }),
+    true
+  );
+});
+
+test('evaluateActorNotificationRateLimit caps rapid updates per actor and resets after window (M1)', () => {
+  const t0 = 1_700_000_000_000;
+  let state = undefined;
+  for (let i = 0; i < ACTOR_NOTIF_MAX_PER_WINDOW; i++) {
+    const res = evaluateActorNotificationRateLimit(state, t0 + i * 1000);
+    assert.equal(res.allowed, true);
+    state = res.nextState;
+  }
+
+  // Next event inside window is blocked
+  const blocked = evaluateActorNotificationRateLimit(state, t0 + 60_000);
+  assert.equal(blocked.allowed, false);
+  assert.equal(blocked.nextState.count, ACTOR_NOTIF_MAX_PER_WINDOW);
+
+  // After window elapses, actor is allowed again with count reset to 1
+  const afterWindow = evaluateActorNotificationRateLimit(state, t0 + ACTOR_NOTIF_WINDOW_MS + 1);
+  assert.equal(afterWindow.allowed, true);
+  assert.equal(afterWindow.nextState.count, 1);
 });
