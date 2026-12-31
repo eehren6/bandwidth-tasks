@@ -37,7 +37,7 @@
   </head>
   <body>
     <h1>Bandwidth Tasks — Privacy Policy</h1>
-    <p><strong>Last updated:</strong> December 30, 2026</p>
+    <p><strong>Last updated:</strong> December 31, 2026</p>
 
     <div class="card">
       <h2>1. Information We Collect &amp; Store</h2>
@@ -136,6 +136,37 @@
     </div>
 
     <div class="card">
+      <h2>3b. Optional Google Drive Snapshot Sync (for Gemini)</h2>
+      <p>
+        Connecting Google Drive Snapshot Sync is completely optional. If you choose to connect it
+        under <strong>Settings → Import &amp; Data</strong>, Bandwidth Tasks requests only the
+        limited, non-sensitive <code>drive.file</code> scope (plus <code>userinfo.email</code> to
+        verify account match) solely to:
+      </p>
+      <ul>
+        <li>
+          Create and update a single read-only plain-text snapshot file
+          (<code>Bandwidth Snapshot.txt</code>) in your personal Google Drive so you can query your
+          tasks, notes, and personal Bandwidth in Gemini via <code>@Google Drive</code> or a Gem.
+        </li>
+        <li>
+          Bandwidth Tasks <strong>cannot</strong> view, read, list, or modify any other file in
+          your Google Drive.
+        </li>
+        <li>
+          Secret and masked custom fields on notes are always redacted (<code>[REDACTED]</code>)
+          before upload, and Private items are excluded by default unless you explicitly enable
+          them in Settings.
+        </li>
+      </ul>
+      <p>
+        Google Drive OAuth tokens are stored exclusively server-side in a client-inaccessible
+        Firestore collection (<code>driveSecrets</code>) and are deleted immediately when you
+        disconnect or delete your account.
+      </p>
+    </div>
+
+    <div class="card">
       <h2>4. Third-Party Service Providers</h2>
       <p>
         We rely on the following infrastructure providers to operate the App (all data in transit is
@@ -143,7 +174,7 @@
       </p>
       <ul>
         <li><strong>Google Firebase (Google LLC):</strong> Authentication, Cloud Firestore database, Cloud Functions, Firebase Storage, Hosting, and Cloud Messaging (FCM).</li>
-        <li><strong>Google Calendar API (Google LLC):</strong> Optional 2-way calendar synchronization.</li>
+        <li><strong>Google Calendar &amp; Drive APIs (Google LLC):</strong> Optional 2-way calendar synchronization and optional single-file Google Drive snapshot sync.</li>
         <li><strong>Sentry (Functional Software, Inc.):</strong> Optional scrubbed crash and error telemetry.</li>
         <li><strong>Email Delivery (Gmail SMTP / Resend):</strong> Used only if you explicitly enable Morning Briefing emails in Settings.</li>
       </ul>
@@ -160,10 +191,10 @@
           <strong>Settings → Import &amp; Data</strong>.
         </li>
         <li>
-          <strong>Disconnect Google Calendar</strong> at any time under
-          <strong>Settings → Calendar Sync</strong> (which revokes and deletes stored OAuth tokens
-          and removes synced Google Calendar events), or revoke access in your Google Account
-          security settings.
+          <strong>Disconnect Google Calendar or Google Drive</strong> at any time under
+          <strong>Settings → Calendar Sync</strong> or <strong>Settings → Import &amp; Data</strong>
+          (which deletes stored server-side OAuth tokens and revokes access when no other Google
+          integration remains active), or revoke access in your Google Account security settings.
         </li>
         <li>
           <strong>Permanently delete your account and data</strong> directly in the app under

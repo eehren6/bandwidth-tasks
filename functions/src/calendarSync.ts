@@ -50,6 +50,11 @@ import {
   verifyState,
 } from './calendarOAuth';
 import { syncUserIcsFeeds } from './icsSync';
+import {
+  completeGoogleDriveOAuthCallback,
+  markDriveSnapshotDirtyForUids,
+} from './driveSync';
+import { shouldRevokeGoogleOAuthToken } from './driveSnapshot';
 
 export type { AvailableCalendarInfo };
 export { stripCompletedPrefix, formatTaskEventTitle };
@@ -270,14 +275,29 @@ export async function syncUserGoogleCalendar(
 
   // Diff external calendar events inside the sync window (never delete ICS feed events)
   const writeOps: Array<(batch: FirebaseFirestore.WriteBatch) => void> = [];
+  let externalEventsChanged = false;
   for (const [docId, oldEv] of existingById.entries()) {
     if (oldEv.isAppManagedTask || oldEv.source === 'ics') continue;
     const oldDate = String(oldEv.date || '');
     if (oldDate >= startDateStr && oldDate <= endDateStr && !nextExternalEvents.has(docId)) {
       writeOps.push((batch) => batch.delete(db.collection('calendarEvents').doc(docId)));
+      externalEventsChanged = true;
     }
   }
   for (const [docId, evData] of nextExternalEvents.entries()) {
+    const prevEv = existingById.get(docId);
+    if (
+      !prevEv ||
+      prevEv.date !== evData.date ||
+      prevEv.startTime !== evData.startTime ||
+      prevEv.endTime !== evData.endTime ||
+      prevEv.durationMinutes !== evData.durationMinutes ||
+      prevEv.title !== evData.title ||
+      prevEv.calendarName !== evData.calendarName ||
+      prevEv.excludeFromBandwidth !== evData.excludeFromBandwidth
+    ) {
+      externalEventsChanged = true;
+    }
     writeOps.push((batch) => batch.set(db.collection('calendarEvents').doc(docId), evData));
   }
 
@@ -411,6 +431,10 @@ export async function syncUserGoogleCalendar(
 
   await commitInChunks(db, writeOps);
 
+  if (externalEventsChanged) {
+    await markDriveSnapshotDirtyForUids(db, [uid]).catch(() => undefined);
+  }
+
   return {
     externalCount: nextExternalEvents.size,
     pushedCount,
@@ -494,7 +518,13 @@ export const googleCalendarOAuthCallback = onRequest(
     const clientSecret = GOOGLE_OAUTH_CLIENT_SECRET.value().trim();
     const cspNonce = crypto.randomBytes(16).toString('base64');
 
-    const sendOAuthHtml = (status: number, title: string, message: string, success: boolean) => {
+    const sendOAuthHtml = (
+      status: number,
+      title: string,
+      message: string,
+      success: boolean,
+      postMessageType = 'BANDWIDTH_GCAL_OAUTH_DONE'
+    ) => {
       res.setHeader('Content-Security-Policy', buildOAuthResultCsp(cspNonce));
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Cache-Control', 'no-store');
@@ -504,22 +534,28 @@ export const googleCalendarOAuthCallback = onRequest(
         'bw_gcal_oauth=; Path=/api/gcal-oauth-callback; Max-Age=0; SameSite=Lax; Secure'
       );
       res.status(status).type('text/html; charset=utf-8').send(
-        renderOAuthResultHtml(title, message, success, cspNonce)
+        renderOAuthResultHtml(title, message, success, cspNonce, postMessageType)
       );
     };
 
     const errorParam = typeof req.query.error === 'string' ? req.query.error : '';
+    const stateRaw = typeof req.query.state === 'string' ? req.query.state : '';
     if (errorParam) {
+      const peekState = stateRaw ? verifyState(stateRaw, clientSecret) : null;
+      const isDriveFlow = peekState?.flow === 'drive';
+      const serviceName = isDriveFlow ? 'Google Drive' : 'Google Calendar';
+      const postMsgType = isDriveFlow
+        ? 'BANDWIDTH_GDRIVE_OAUTH_DONE'
+        : 'BANDWIDTH_GCAL_OAUTH_DONE';
       const safeReason =
         errorParam === 'access_denied'
-          ? 'You declined the Google Calendar permission request. You can reconnect anytime in Settings.'
-          : 'Google Calendar authorization could not be completed. Please try connecting again.';
-      sendOAuthHtml(400, 'Connection Cancelled', safeReason, false);
+          ? `You declined the ${serviceName} permission request. You can reconnect anytime in Settings.`
+          : `${serviceName} authorization could not be completed. Please try connecting again.`;
+      sendOAuthHtml(400, 'Connection Cancelled', safeReason, false, postMsgType);
       return;
     }
 
     const code = typeof req.query.code === 'string' ? req.query.code : '';
-    const stateRaw = typeof req.query.state === 'string' ? req.query.state : '';
     if (!code || !stateRaw) {
       sendOAuthHtml(400, 'Invalid Request', 'Missing authorization code or state.', false);
       return;
@@ -539,6 +575,7 @@ export const googleCalendarOAuthCallback = onRequest(
 
     const uid = state.uid;
     const tz = typeof state.tz === 'string' ? state.tz : '';
+    const signedFlow = state.flow === 'drive' ? 'drive' : 'calendar';
     const db = admin.firestore();
 
     // Consume single-use OAuth state nonce atomically and verify browser-session cookie when bound
@@ -551,43 +588,76 @@ export const googleCalendarOAuthCallback = onRequest(
       }
       const data = snap.data() as {
         uid?: string;
+        flow?: string;
+        includeNotes?: boolean;
+        includePrivate?: boolean;
+        autoSyncEnabled?: boolean;
         expiresAt?: number;
         bindHash?: string;
       };
       tx.delete(stateRef);
+      const storedFlow = data.flow === 'drive' ? 'drive' : 'calendar';
       if (
         data.uid !== uid ||
+        storedFlow !== signedFlow ||
         typeof data.expiresAt !== 'number' ||
         Date.now() > data.expiresAt
       ) {
         return { ok: false as const, reason: 'expired' as const };
       }
+      const flowMeta = {
+        flow: storedFlow as 'calendar' | 'drive',
+        includeNotes: data.includeNotes !== false,
+        includePrivate: Boolean(data.includePrivate),
+        autoSyncEnabled: data.autoSyncEnabled !== false,
+      };
       if (data.bindHash) {
         if (!cookieToken || !hashesEqual(sha256Hex(cookieToken), data.bindHash)) {
           return { ok: false as const, reason: 'session_mismatch' as const };
         }
-        return { ok: true as const, requireEmailMatch: false };
+        return { ok: true as const, requireEmailMatch: false, ...flowMeta };
       }
       // Without browser cookie binding (e.g. Android external browser), require Google account email match (H4)
-      return { ok: true as const, requireEmailMatch: true };
+      return { ok: true as const, requireEmailMatch: true, ...flowMeta };
     });
 
     if (!stateCheck.ok) {
+      const postMsgType =
+        signedFlow === 'drive' ? 'BANDWIDTH_GDRIVE_OAUTH_DONE' : 'BANDWIDTH_GCAL_OAUTH_DONE';
       if (stateCheck.reason === 'session_mismatch') {
         sendOAuthHtml(
           403,
           'Browser Session Mismatch',
-          'Please start Google Calendar connection again from Bandwidth in this browser.',
-          false
+          'Please start the Google connection again from Bandwidth in this browser.',
+          false,
+          postMsgType
         );
       } else {
         sendOAuthHtml(
           400,
           'Session Expired',
-          'Your authorization link expired or was already used. Please tap Connect Google Calendar again in Bandwidth.',
-          false
+          'Your authorization link expired or was already used. Please tap Connect again in Bandwidth.',
+          false,
+          postMsgType
         );
       }
+      return;
+    }
+
+    if (stateCheck.flow === 'drive') {
+      await completeGoogleDriveOAuthCallback({
+        uid,
+        code,
+        tz,
+        requireEmailMatch: stateCheck.requireEmailMatch,
+        includeNotes: stateCheck.includeNotes,
+        includePrivate: stateCheck.includePrivate,
+        autoSyncEnabled: stateCheck.autoSyncEnabled,
+        clientId,
+        clientSecret,
+        sendOAuthHtml: (status, title, message, success) =>
+          sendOAuthHtml(status, title, message, success, 'BANDWIDTH_GDRIVE_OAUTH_DONE'),
+      });
       return;
     }
 
@@ -762,11 +832,17 @@ export const disconnectGoogleCalendarServer = onCall(
     const uid = request.auth.uid;
     const db = admin.firestore();
     const secretRef = db.collection('calendarSecrets').doc(uid);
-    const snap = await secretRef.get();
+    const [snap, driveSnap] = await Promise.all([
+      secretRef.get(),
+      db.collection('driveSecrets').doc(uid).get(),
+    ]);
     if (snap.exists) {
       const data = snap.data() as CalendarSecretDoc;
+      const hasDriveTokens = Boolean(
+        driveSnap.exists && (driveSnap.data()?.refreshToken || driveSnap.data()?.accessToken)
+      );
       const tokenToRevoke = data.refreshToken || data.accessToken;
-      if (tokenToRevoke) {
+      if (tokenToRevoke && shouldRevokeGoogleOAuthToken(hasDriveTokens)) {
         await fetch(`${GOOGLE_REVOKE_URL}?token=${encodeURIComponent(tokenToRevoke)}`, {
           method: 'POST',
         }).catch(() => undefined);

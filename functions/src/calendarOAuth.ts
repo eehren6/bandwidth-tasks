@@ -226,7 +226,8 @@ export function renderOAuthResultHtml(
   title: string,
   message: string,
   success: boolean,
-  cspNonce?: string
+  cspNonce?: string,
+  postMessageType = 'BANDWIDTH_GCAL_OAUTH_DONE'
 ): string {
   const accent = success ? '#1a73e8' : '#b3261e';
   const appUrl = `https://${process.env.GCLOUD_PROJECT || 'bandwidth-tasks-app'}.web.app/`;
@@ -267,7 +268,7 @@ export function renderOAuthResultHtml(
       }
       try {
         if (window.opener) {
-          window.opener.postMessage({ type: 'BANDWIDTH_GCAL_OAUTH_DONE', success: ${success ? 'true' : 'false'} }, ${JSON.stringify(appOrigin)});
+          window.opener.postMessage({ type: ${JSON.stringify(postMessageType)}, success: ${success ? 'true' : 'false'} }, ${JSON.stringify(appOrigin)});
           ${success ? 'setTimeout(function() { try { window.close(); } catch (e) {} }, 1200);' : ''}
         } else if (${success ? 'true' : 'false'}) {
           setTimeout(function() { window.location.replace(${JSON.stringify(appUrl)}); }, 1500);

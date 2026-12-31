@@ -70,6 +70,9 @@ export interface AppStateContextValue {
   calendarConnected: boolean;
   calendarSyncing: boolean;
   lastCalendarSyncAt: string | null;
+  driveConnected: boolean;
+  driveSyncing: boolean;
+  lastDriveSyncAt: string | null;
 }
 
 export interface AppActionsContextValue {
@@ -147,6 +150,14 @@ export interface AppActionsContextValue {
   removeIcsCalendarFeed: (feedId: string) => Promise<boolean>;
   toggleIcsCalendarFeed: (feedId: string, enabled: boolean) => Promise<boolean>;
   syncIcsFeedsNow: (interactive?: boolean) => Promise<boolean>;
+  connectGoogleDrive: () => Promise<boolean>;
+  disconnectGoogleDrive: () => Promise<void>;
+  syncGoogleDriveNow: () => Promise<boolean>;
+  updateGoogleDriveSettings: (patch: {
+    includeNotes?: boolean;
+    includePrivate?: boolean;
+    autoSyncEnabled?: boolean;
+  }) => Promise<boolean>;
   toggleCalendarEventIncluded: (eventId: string) => void;
   updateCalendarEventComplexity: (eventId: string, complexity: ComplexityLevel) => void;
   setDailyCapacityOverride: (dateStr: string, capacityPct: number | null, label?: string) => void;
@@ -486,6 +497,9 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       calendarConnected: calendarProfile.calendarConnected,
       calendarSyncing: calendarProfile.calendarSyncing,
       lastCalendarSyncAt: calendarProfile.lastCalendarSyncAt,
+      driveConnected: calendarProfile.driveConnected,
+      driveSyncing: calendarProfile.driveSyncing,
+      lastDriveSyncAt: calendarProfile.lastDriveSyncAt,
     }),
     [
       isLiveFirebase,
@@ -510,6 +524,9 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       calendarProfile.calendarConnected,
       calendarProfile.calendarSyncing,
       calendarProfile.lastCalendarSyncAt,
+      calendarProfile.driveConnected,
+      calendarProfile.driveSyncing,
+      calendarProfile.lastDriveSyncAt,
     ]
   );
 
@@ -563,6 +580,10 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       removeIcsCalendarFeed: calendarProfile.removeIcsCalendarFeed,
       toggleIcsCalendarFeed: calendarProfile.toggleIcsCalendarFeed,
       syncIcsFeedsNow: calendarProfile.syncIcsFeedsNow,
+      connectGoogleDrive: calendarProfile.connectGoogleDrive,
+      disconnectGoogleDrive: calendarProfile.disconnectGoogleDrive,
+      syncGoogleDriveNow: calendarProfile.syncGoogleDriveNow,
+      updateGoogleDriveSettings: calendarProfile.updateGoogleDriveSettings,
       toggleCalendarEventIncluded: calendarProfile.toggleCalendarEventIncluded,
       updateCalendarEventComplexity: calendarProfile.updateCalendarEventComplexity,
       setDailyCapacityOverride: calendarProfile.setDailyCapacityOverride,
@@ -622,6 +643,10 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       calendarProfile.removeIcsCalendarFeed,
       calendarProfile.toggleIcsCalendarFeed,
       calendarProfile.syncIcsFeedsNow,
+      calendarProfile.connectGoogleDrive,
+      calendarProfile.disconnectGoogleDrive,
+      calendarProfile.syncGoogleDriveNow,
+      calendarProfile.updateGoogleDriveSettings,
       calendarProfile.toggleCalendarEventIncluded,
       calendarProfile.updateCalendarEventComplexity,
       calendarProfile.setDailyCapacityOverride,
