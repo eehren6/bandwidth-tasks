@@ -37,6 +37,7 @@ import {
   ConflictResolutionStrategy,
   extractNoteEditableFields,
   getSharedNoteParticipantUids,
+  hasRemoteNoteContentChange,
   mergeKeyedItems3Way,
   mergeNote3Way,
   NoteEditableFields,
@@ -241,15 +242,21 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
     if (!existingNote || !liveNote || !baseFieldsRef.current) return;
     if (liveNote.updatedAt === lastSyncedUpdatedAtRef.current) return;
 
-    if (liveNote.updatedByUid === currentUser.uid) {
+    const remoteFields = extractNoteEditableFields(liveNote);
+    // D5: content-based remote change detection (replaces `updatedByUid === me` echo-skip)
+    // so edits from the same user on another device are never silently clobbered.
+    if (!hasRemoteNoteContentChange(baseFieldsRef.current, remoteFields)) {
       lastSyncedUpdatedAtRef.current = liveNote.updatedAt;
       return;
     }
 
-    const remoteFields = extractNoteEditableFields(liveNote);
     const mergeResult = mergeNote3Way(baseFieldsRef.current, localFieldsRef.current, remoteFields);
-    const editor = allMembers.find((m) => m.uid === liveNote.updatedByUid);
-    const editorName = editor?.displayName || 'Teammate';
+    const editorName =
+      liveNote.updatedByUid === currentUser.uid
+        ? 'Your other device'
+        : liveNote.updatedByUid === 'system'
+          ? 'System sync'
+          : allMembers.find((m) => m.uid === liveNote.updatedByUid)?.displayName || 'Teammate';
 
     if (mergeResult.autoMergedFields.length > 0) {
       applyEditableFieldsToState(mergeResult.merged);
@@ -569,25 +576,30 @@ export const NoteEditorDialog: React.FC<NoteEditorDialogProps> = ({
       existingNote &&
       liveNote &&
       baseFieldsRef.current &&
-      liveNote.updatedAt !== lastSyncedUpdatedAtRef.current &&
-      liveNote.updatedByUid &&
-      liveNote.updatedByUid !== currentUser.uid
+      liveNote.updatedAt !== lastSyncedUpdatedAtRef.current
     ) {
       const remoteFields = extractNoteEditableFields(liveNote);
-      const freshMerge = mergeNote3Way(baseFieldsRef.current, payload, remoteFields);
-      if (freshMerge.conflicts.length > 0) {
-        const editor = allMembers.find((m) => m.uid === liveNote.updatedByUid);
-        setPendingConflict({
-          editorName: editor?.displayName || 'Teammate',
-          mergeResult: freshMerge,
-          remoteNote: liveNote,
-          isPreSavePrompt: true,
-        });
+      if (hasRemoteNoteContentChange(baseFieldsRef.current, remoteFields)) {
+        const freshMerge = mergeNote3Way(baseFieldsRef.current, payload, remoteFields);
+        if (freshMerge.conflicts.length > 0) {
+          const editorName =
+            liveNote.updatedByUid === currentUser.uid
+              ? 'Your other device'
+              : liveNote.updatedByUid === 'system'
+                ? 'System sync'
+                : allMembers.find((m) => m.uid === liveNote.updatedByUid)?.displayName || 'Teammate';
+          setPendingConflict({
+            editorName,
+            mergeResult: freshMerge,
+            remoteNote: liveNote,
+            isPreSavePrompt: true,
+          });
+          return;
+        }
+        initialNoteSnapshotRef.current = remoteFields;
+        finalizeAndCommitNote(freshMerge.merged);
         return;
       }
-      initialNoteSnapshotRef.current = remoteFields;
-      finalizeAndCommitNote(freshMerge.merged);
-      return;
     }
 
     finalizeAndCommitNote(payload);

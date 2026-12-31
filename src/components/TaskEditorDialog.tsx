@@ -33,7 +33,7 @@ import {
   ConflictResolutionStrategy,
   extractTaskEditableFields,
   getSharedTaskParticipantUids,
-  mergeKeyedItems3Way,
+  hasRemoteTaskContentChange,
   mergeTask3Way,
   resolveConflicts,
   TaskEditableFields,
@@ -396,26 +396,9 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
     }
   };
 
-  const syncSubtasksLive = (nextSubtasks: Subtask[]) => {
-    if (existingTask && isSharedLive && baseFieldsRef.current) {
-      const remoteSubtasks = liveTask?.subtasks ?? baseFieldsRef.current.subtasks;
-      const merged = mergeKeyedItems3Way<Subtask>(
-        baseFieldsRef.current.subtasks,
-        nextSubtasks,
-        remoteSubtasks,
-        'title'
-      );
-      setSubtasks(merged.merged);
-      baseFieldsRef.current = { ...baseFieldsRef.current, subtasks: merged.merged };
-      if (initialTaskSnapshotRef.current) {
-        initialTaskSnapshotRef.current = {
-          ...initialTaskSnapshotRef.current,
-          subtasks: merged.merged,
-        };
-      }
-      updateTask(existingTask.id, { subtasks: merged.merged });
-      return;
-    }
+  // D6: keep subtask edits strictly in local draft state until Save so Cancel cleanly
+  // reverts and recurring series edits always honor the `this / following / all` scope prompt.
+  const updateDraftSubtasks = (nextSubtasks: Subtask[]) => {
     setSubtasks(nextSubtasks);
   };
 
@@ -423,15 +406,29 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
     if (!existingTask || !liveTask || !baseFieldsRef.current) return;
     if (liveTask.updatedAt === lastSyncedUpdatedAtRef.current) return;
 
-    if (liveTask.updatedByUid === currentUser.uid) {
+    const remoteFields = extractTaskEditableFields(liveTask);
+    // D5: content-based remote change detection (replaces `updatedByUid === me` echo-skip)
+    // so edits from the same user on another device or server sync are never silently clobbered,
+    // while server-managed reminder `sent` transitions and identical echoes advance silently.
+    if (!hasRemoteTaskContentChange(baseFieldsRef.current, remoteFields)) {
+      baseFieldsRef.current = remoteFields;
+      if (initialTaskSnapshotRef.current) {
+        initialTaskSnapshotRef.current = {
+          ...initialTaskSnapshotRef.current,
+          reminders: remoteFields.reminders,
+        };
+      }
       lastSyncedUpdatedAtRef.current = liveTask.updatedAt;
       return;
     }
 
-    const remoteFields = extractTaskEditableFields(liveTask);
     const mergeResult = mergeTask3Way(baseFieldsRef.current, localFieldsRef.current, remoteFields);
-    const editor = allMembers.find((m) => m.uid === liveTask.updatedByUid);
-    const editorName = editor?.displayName || 'Teammate';
+    const editorName =
+      liveTask.updatedByUid === currentUser.uid
+        ? 'Your other device'
+        : liveTask.updatedByUid === 'system'
+          ? 'System sync'
+          : allMembers.find((m) => m.uid === liveTask.updatedByUid)?.displayName || 'Teammate';
 
     if (mergeResult.autoMergedFields.length > 0) {
       applyTaskFieldsToState(mergeResult.merged);
@@ -478,7 +475,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
 
   const addSubtask = () => {
     if (!newSubtaskTitle.trim()) return;
-    syncSubtasksLive([
+    updateDraftSubtasks([
       ...subtasks,
       { id: `st-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, title: newSubtaskTitle.trim(), done: false },
     ]);
@@ -765,46 +762,51 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
       existingTask &&
       liveTask &&
       baseFieldsRef.current &&
-      liveTask.updatedAt !== lastSyncedUpdatedAtRef.current &&
-      liveTask.updatedByUid &&
-      liveTask.updatedByUid !== currentUser.uid
+      liveTask.updatedAt !== lastSyncedUpdatedAtRef.current
     ) {
       const remoteFields = extractTaskEditableFields(liveTask);
-      const freshMerge = mergeTask3Way(
-        baseFieldsRef.current,
-        localFieldsRef.current,
-        remoteFields
-      );
-      if (freshMerge.conflicts.length > 0) {
-        const editor = allMembers.find((m) => m.uid === liveTask.updatedByUid);
-        setPendingConflict({
-          editorName: editor?.displayName || 'Teammate',
-          mergeResult: freshMerge,
-          remoteTask: liveTask,
-          isPreSavePrompt: true,
-        });
+      if (hasRemoteTaskContentChange(baseFieldsRef.current, remoteFields)) {
+        const freshMerge = mergeTask3Way(
+          baseFieldsRef.current,
+          localFieldsRef.current,
+          remoteFields
+        );
+        if (freshMerge.conflicts.length > 0) {
+          const editorName =
+            liveTask.updatedByUid === currentUser.uid
+              ? 'Your other device'
+              : liveTask.updatedByUid === 'system'
+                ? 'System sync'
+                : allMembers.find((m) => m.uid === liveTask.updatedByUid)?.displayName || 'Teammate';
+          setPendingConflict({
+            editorName,
+            mergeResult: freshMerge,
+            remoteTask: liveTask,
+            isPreSavePrompt: true,
+          });
+          return;
+        }
+        initialTaskSnapshotRef.current = {
+          ...initialTaskSnapshotRef.current,
+          ...remoteFields,
+        };
+        const mergedPayload = {
+          basePayload: {
+            ...freshMerge.merged,
+            title: freshMerge.merged.title.trim() || 'Untitled Task',
+            sharedAssigneeIds: sharedMeta,
+          },
+          effectiveAssignees,
+          sharedMeta,
+        };
+        if (isExistingRepeatingTask) {
+          setPendingEditData(mergedPayload);
+          setScopePromptMode('edit');
+          return;
+        }
+        commitSave(mergedPayload);
         return;
       }
-      initialTaskSnapshotRef.current = {
-        ...initialTaskSnapshotRef.current,
-        ...remoteFields,
-      };
-      const mergedPayload = {
-        basePayload: {
-          ...freshMerge.merged,
-          title: freshMerge.merged.title.trim() || 'Untitled Task',
-          sharedAssigneeIds: sharedMeta,
-        },
-        effectiveAssignees,
-        sharedMeta,
-      };
-      if (isExistingRepeatingTask) {
-        setPendingEditData(mergedPayload);
-        setScopePromptMode('edit');
-        return;
-      }
-      commitSave(mergedPayload);
-      return;
     }
 
     const payload = { basePayload, effectiveAssignees, sharedMeta };
@@ -1909,7 +1911,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
                       type="checkbox"
                       checked={st.done}
                       onChange={() =>
-                        syncSubtasksLive(
+                        updateDraftSubtasks(
                           subtasks.map((item) => (item.id === st.id ? { ...item, done: !item.done } : item))
                         )
                       }
@@ -1922,7 +1924,7 @@ export const TaskEditorDialog: React.FC<TaskEditorDialogProps> = ({
                       className="icon-btn"
                       style={{ width: 28, height: 28 }}
                       aria-label={`Remove subtask ${st.title}`}
-                      onClick={() => syncSubtasksLive(subtasks.filter((item) => item.id !== st.id))}
+                      onClick={() => updateDraftSubtasks(subtasks.filter((item) => item.id !== st.id))}
                     >
                       <Icon name="close" size={16} />
                     </button>

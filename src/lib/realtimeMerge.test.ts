@@ -5,6 +5,8 @@ import {
   getSharedNoteParticipantUids,
   getSharedTaskParticipantUids,
   getSharedUpdateRecipients,
+  hasRemoteNoteContentChange,
+  hasRemoteTaskContentChange,
   mergeKeyedItems3Way,
   mergeNote3Way,
   mergeTask3Way,
@@ -261,5 +263,50 @@ describe('mergeTask3Way', () => {
       { id: 's1', title: 'Tent', done: true },
       { id: 's2', title: 'Cooler', done: true },
     ]);
+  });
+
+  it('ignores server-managed reminder sent flag transitions while preserving sent: true (D5)', () => {
+    const baseTask = makeTask({
+      reminders: [
+        { id: 'r1', triggerAt: '2026-12-30T09:00:00.000Z', targetUid: 'u-alex', sent: false },
+      ],
+    });
+    const base = extractTaskEditableFields(baseTask);
+    const remoteSentOnly = extractTaskEditableFields({
+      ...baseTask,
+      reminders: [
+        { id: 'r1', triggerAt: '2026-12-30T09:00:00.000Z', targetUid: 'u-alex', sent: true },
+      ],
+    });
+
+    // Server marking `sent: true` is not treated as a remote content change
+    expect(hasRemoteTaskContentChange(base, remoteSentOnly)).toBe(false);
+
+    // Even when the user also edited reminders locally, remote `sent: true` is preserved with no conflict
+    const localWithSecondRem = {
+      ...base,
+      reminders: [
+        ...base.reminders,
+        { id: 'r2', triggerAt: '2026-12-30T14:00:00.000Z', targetUid: 'u-alex', sent: false },
+      ],
+    };
+    const merged = mergeTask3Way(base, localWithSecondRem, remoteSentOnly);
+    expect(merged.conflicts).toEqual([]);
+    expect(merged.merged.reminders).toEqual([
+      { id: 'r1', triggerAt: '2026-12-30T09:00:00.000Z', targetUid: 'u-alex', sent: true },
+      { id: 'r2', triggerAt: '2026-12-30T14:00:00.000Z', targetUid: 'u-alex', sent: false },
+    ]);
+  });
+
+  it('detects content changes for tasks and notes regardless of updatedByUid (D5)', () => {
+    const baseTask = extractTaskEditableFields(makeTask());
+    const changedTask = { ...baseTask, title: 'Edited on second device' };
+    expect(hasRemoteTaskContentChange(baseTask, baseTask)).toBe(false);
+    expect(hasRemoteTaskContentChange(baseTask, changedTask)).toBe(true);
+
+    const baseNote = extractNoteEditableFields(makeNote());
+    const changedNote = { ...baseNote, content: 'Edited on second device' };
+    expect(hasRemoteNoteContentChange(baseNote, baseNote)).toBe(false);
+    expect(hasRemoteNoteContentChange(baseNote, changedNote)).toBe(true);
   });
 });

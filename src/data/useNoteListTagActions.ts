@@ -7,8 +7,8 @@ import { TickTickImportPreview } from '../lib/ticktickImport';
 import { buildTickTickImportRecords } from './ticktickStoreImport';
 import { buildChangedFieldsPatch, makeId, stripUndefined } from './storeHelpers';
 import { planListDeletion } from '../lib/listDeletion';
-import { collectUnreferencedStoragePaths } from '../lib/attachmentReconciliation';
-import { deleteNoteImageFromStorage } from '../lib/storage';
+import { scheduleDeferredAttachmentCleanup } from '../lib/attachmentReconciliation';
+import { deleteAttachmentFromStorage, deleteNoteImageFromStorage } from '../lib/storage';
 import { captureAppError } from '../lib/monitoring';
 
 export interface UseNoteListTagActionsArgs {
@@ -97,7 +97,16 @@ export function useNoteListTagActions({
       setSnapshot((prev) => ({ ...prev, notes: prev.notes.filter((n) => n.id !== noteId) }));
       void removeDoc('notes', noteId);
       if (existing) {
+        const cancelNoteStorageCleanup = scheduleDeferredAttachmentCleanup({
+          deletedItems: [existing],
+          getRemainingState: () => ({
+            tasks: snapshotRef.current.tasks,
+            notes: snapshotRef.current.notes,
+          }),
+          deleteFromStorage: (p) => void deleteAttachmentFromStorage(p),
+        });
         pushToast(`Deleted note "${existing.title}"`, 'Undo', () => {
+          cancelNoteStorageCleanup();
           const restored: Note = {
             ...existing,
             updatedByUid: currentUserUid,
@@ -290,18 +299,14 @@ export function useNoteListTagActions({
       const deletePromise = commitBatchOps(deleteOps, 'deleteList');
 
       // Defer Storage cleanup until after the Undo toast window expires (cancelled if Undo is clicked)
-      let storageCleanupTimer: number | null = null;
-      if (tasksToDelete.length > 0 && typeof window !== 'undefined') {
-        storageCleanupTimer = window.setTimeout(() => {
-          storageCleanupTimer = null;
-          const unreferencedPaths = collectUnreferencedStoragePaths({
-            deletedItems: tasksToDelete,
-            remainingTasks: snapshotRef.current.tasks,
-            remainingNotes: snapshotRef.current.notes,
-          });
-          unreferencedPaths.forEach((p) => void deleteNoteImageFromStorage(p));
-        }, 5500);
-      }
+      const cancelListStorageCleanup = scheduleDeferredAttachmentCleanup({
+        deletedItems: tasksToDelete,
+        getRemainingState: () => ({
+          tasks: snapshotRef.current.tasks,
+          notes: snapshotRef.current.notes,
+        }),
+        deleteFromStorage: (p) => void deleteNoteImageFromStorage(p),
+      });
 
       const toastMessage =
         taskAction === 'delete'
@@ -317,10 +322,7 @@ export function useNoteListTagActions({
             : `Deleted "${targetList.name}"`;
 
       pushToast(toastMessage, 'Undo', () => {
-        if (storageCleanupTimer !== null && typeof window !== 'undefined') {
-          window.clearTimeout(storageCleanupTimer);
-          storageCleanupTimer = null;
-        }
+        cancelListStorageCleanup();
         const undoNow = new Date().toISOString();
         const restoredList: TaskList = {
           ...targetList,
