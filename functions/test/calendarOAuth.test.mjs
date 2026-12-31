@@ -5,6 +5,7 @@ import {
   buildOAuthResultCsp,
   getRedirectUri,
   hashesEqual,
+  OAUTH_BIND_COOKIE_NAME,
   parseCookieValue,
   renderOAuthResultHtml,
   sha256Hex,
@@ -90,6 +91,8 @@ test('buildOAuthResultCsp, parseCookieValue, and hash comparisons enforce sessio
   assert.match(csp, /script-src 'nonce-abc123'/);
   assert.match(csp, /frame-ancestors 'none'/);
 
+  assert.equal(OAUTH_BIND_COOKIE_NAME, '__session');
+  assert.equal(parseCookieValue('foo=bar; __session=tok_99; other=1', OAUTH_BIND_COOKIE_NAME), 'tok_99');
   assert.equal(parseCookieValue('foo=bar; bw_gcal_oauth=tok_42; other=1', 'bw_gcal_oauth'), 'tok_42');
   assert.equal(parseCookieValue('bw_gcal_oauth=%E0%A4%A', 'bw_gcal_oauth'), '%E0%A4%A');
   assert.equal(parseCookieValue('foo=bar', 'bw_gcal_oauth'), null);
