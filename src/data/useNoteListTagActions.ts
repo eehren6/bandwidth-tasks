@@ -287,7 +287,7 @@ export function useNoteListTagActions({
         );
       }
       deleteOps.push((batch) => batch.delete(doc(getFirebaseDb()!, 'lists', listId)));
-      void commitBatchOps(deleteOps, 'deleteList');
+      const deletePromise = commitBatchOps(deleteOps, 'deleteList');
 
       // Defer Storage cleanup until after the Undo toast window expires (cancelled if Undo is clicked)
       let storageCleanupTimer: number | null = null;
@@ -322,8 +322,14 @@ export function useNoteListTagActions({
           storageCleanupTimer = null;
         }
         const undoNow = new Date().toISOString();
+        const restoredList: TaskList = {
+          ...targetList,
+          ownerId: currentUserUid,
+        };
         const restoredTasks = tasksToDelete.map((t) => ({
           ...t,
+          googleCalendarEventId: null,
+          googleCalendarSyncedAt: null,
           updatedByUid: currentUserUid,
           updatedAt: undoNow,
         }));
@@ -332,9 +338,9 @@ export function useNoteListTagActions({
           ...prev,
           lists: [
             ...prev.lists.filter(
-              (l) => l.id !== targetList.id && l.id !== createdFallbackList?.id
+              (l) => l.id !== restoredList.id && l.id !== createdFallbackList?.id
             ),
-            targetList,
+            restoredList,
           ],
           tasks: [
             ...restoredTasks,
@@ -342,7 +348,7 @@ export function useNoteListTagActions({
               .filter((t) => !restoredIds.has(t.id))
               .map((t) =>
                 movedIds.has(t.id)
-                  ? { ...t, listId: targetList.id, updatedByUid: currentUserUid, updatedAt: undoNow }
+                  ? { ...t, listId: restoredList.id, updatedByUid: currentUserUid, updatedAt: undoNow }
                   : t
               ),
           ],
@@ -351,8 +357,8 @@ export function useNoteListTagActions({
         const undoOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [
           (batch) =>
             batch.set(
-              doc(getFirebaseDb()!, 'lists', targetList.id),
-              stripUndefined(targetList as unknown as Record<string, unknown>)
+              doc(getFirebaseDb()!, 'lists', restoredList.id),
+              stripUndefined(restoredList as unknown as Record<string, unknown>)
             ),
         ];
         if (createdFallbackList) {
@@ -371,13 +377,13 @@ export function useNoteListTagActions({
         for (const t of tasksToMove) {
           undoOps.push((batch) =>
             batch.update(doc(getFirebaseDb()!, 'tasks', t.id), {
-              listId: targetList.id,
+              listId: restoredList.id,
               updatedByUid: currentUserUid,
               updatedAt: undoNow,
             })
           );
         }
-        void commitBatchOps(undoOps, 'undoDeleteList');
+        void deletePromise.then(() => commitBatchOps(undoOps, 'undoDeleteList'));
       });
     },
     [

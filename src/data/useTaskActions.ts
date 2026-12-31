@@ -447,6 +447,8 @@ export function useTaskActions({
           const undoNow = new Date().toISOString();
           const restoredDeleted = deletedTasks.map((t) => ({
             ...t,
+            googleCalendarEventId: null,
+            googleCalendarSyncedAt: null,
             updatedByUid: currentUserUid,
             updatedAt: undoNow,
           }));
@@ -479,6 +481,8 @@ export function useTaskActions({
       pushToast(`Deleted "${existing.title}"`, 'Undo', () => {
         const restored: Task = {
           ...existing,
+          googleCalendarEventId: null,
+          googleCalendarSyncedAt: null,
           updatedByUid: currentUserUid,
           updatedAt: new Date().toISOString(),
         };

@@ -29,8 +29,10 @@ service cloud.firestore {
     }
 
     function isValidUpdatedByUidOnUpdate(existingData, nextData) {
-      return !('updatedByUid' in nextData.diff(existingData).affectedKeys()) ||
-        nextData.get('updatedByUid', null) == request.auth.uid;
+      return nextData.get('updatedByUid', null) == request.auth.uid || (
+        !('updatedByUid' in nextData.diff(existingData).affectedKeys()) &&
+        !('updatedAt' in nextData.diff(existingData).affectedKeys())
+      );
     }
 
     function hasValidTaskArrayBounds(data) {

@@ -1090,7 +1090,7 @@ test('tasks and notes enforce updatedByUid anti-impersonation on create and upda
     })
   );
 
-  // Task update: Bob cannot spoof Alice's UID or clear updatedByUid; Bob can stamp own UID or omit changing it
+  // Task update: Bob cannot spoof Alice's UID, clear updatedByUid, or bump updatedAt while leaving Alice's updatedByUid
   await assertFails(
     updateDoc(doc(bobDb, 'tasks', 't-null-uid'), {
       title: 'Spoofed by Bob',
@@ -1109,16 +1109,23 @@ test('tasks and notes enforce updatedByUid anti-impersonation on create and upda
       updatedByUid: deleteField(),
     })
   );
-  // Updating without touching updatedByUid preserves compatibility with existing write paths
-  await assertSucceeds(
+  await assertFails(
     updateDoc(doc(bobDb, 'tasks', 't-own-uid'), {
-      title: 'Updated without touching updatedByUid',
+      title: 'Impersonated via stale updatedByUid',
+      updatedAt: '2026-05-12T12:00:00.000Z',
     })
   );
-  // Stamping own UID succeeds
+  // Updating a non-updatedAt field without touching updatedByUid preserves compatibility
+  await assertSucceeds(
+    updateDoc(doc(bobDb, 'tasks', 't-own-uid'), {
+      title: 'Updated without touching updatedByUid or updatedAt',
+    })
+  );
+  // Updating updatedAt while stamping own UID succeeds
   await assertSucceeds(
     updateDoc(doc(bobDb, 'tasks', 't-own-uid'), {
       title: 'Updated with own UID',
+      updatedAt: '2026-05-12T12:05:00.000Z',
       updatedByUid: 'bob',
     })
   );
@@ -1143,7 +1150,7 @@ test('tasks and notes enforce updatedByUid anti-impersonation on create and upda
     })
   );
 
-  // Note update: spoofing another UID or clearing is denied; own UID or untouched updatedByUid is allowed
+  // Note update: spoofing another UID, clearing updatedByUid, or bumping updatedAt without own UID is denied
   await assertFails(
     updateDoc(doc(bobDb, 'notes', 'n-own-uid'), {
       title: 'Spoofed note update',
@@ -1156,14 +1163,21 @@ test('tasks and notes enforce updatedByUid anti-impersonation on create and upda
       updatedByUid: null,
     })
   );
+  await assertFails(
+    updateDoc(doc(bobDb, 'notes', 'n-own-uid'), {
+      title: 'Impersonated note via stale updatedByUid',
+      updatedAt: '2026-05-12T12:00:00.000Z',
+    })
+  );
   await assertSucceeds(
     updateDoc(doc(bobDb, 'notes', 'n-own-uid'), {
-      title: 'Updated note without changing updatedByUid',
+      title: 'Updated note without changing updatedByUid or updatedAt',
     })
   );
   await assertSucceeds(
     updateDoc(doc(bobDb, 'notes', 'n-own-uid'), {
       title: 'Updated note with own UID',
+      updatedAt: '2026-05-12T12:05:00.000Z',
       updatedByUid: 'bob',
     })
   );
