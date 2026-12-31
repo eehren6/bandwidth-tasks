@@ -990,7 +990,6 @@ export const deleteUserAccount = onCall(async (request) => {
     secretRef.get(),
     driveSecretRef.get(),
   ]);
-  let revokedOAuthGrant = false;
   if (secretSnap.exists) {
     const secretData = secretSnap.data() || {};
     const token = secretData.refreshToken || secretData.accessToken;
@@ -998,14 +997,13 @@ export const deleteUserAccount = onCall(async (request) => {
       await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(token)}`, {
         method: 'POST',
       }).catch(() => undefined);
-      revokedOAuthGrant = true;
     }
     ops.push((batch) => batch.delete(secretRef));
   }
   if (driveSecretSnap.exists) {
     const driveSecretData = driveSecretSnap.data() || {};
     const driveToken = driveSecretData.refreshToken || driveSecretData.accessToken;
-    if (!revokedOAuthGrant && typeof driveToken === 'string' && driveToken) {
+    if (typeof driveToken === 'string' && driveToken) {
       await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(driveToken)}`, {
         method: 'POST',
       }).catch(() => undefined);

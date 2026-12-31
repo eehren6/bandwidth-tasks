@@ -302,14 +302,14 @@ test('buildDriveSnapshotMarkdown enforces cross-member privacy, private toggle, 
   assert.doesNotMatch(mdNoNotes, /House Info/);
 });
 
-test('buildDriveSnapshotMarkdown enforces 500 KB max byte cap cleanly', () => {
+test('buildDriveSnapshotMarkdown enforces 500 KB max byte cap cleanly without corrupting UTF-8', () => {
   const hugeNotes = Array.from({ length: 120 }, (_, i) => ({
     id: `n-${i}`,
     householdId: 'hh-1',
     ownerId: 'alice',
     isPrivate: false,
     title: `Huge Note ${i}`,
-    content: 'A'.repeat(6000),
+    content: '🚀'.repeat(1500),
   }));
 
   const md = buildDriveSnapshotMarkdown({
@@ -331,6 +331,7 @@ test('buildDriveSnapshotMarkdown enforces 500 KB max byte cap cleanly', () => {
 
   assert.ok(Buffer.byteLength(md, 'utf8') <= DRIVE_SNAPSHOT_MAX_BYTES);
   assert.match(md, /\[Snapshot truncated to stay within 500 KB limit\.\]/);
+  assert.equal(md.includes('\uFFFD'), false, 'UTF-8 truncation must not emit replacement character U+FFFD');
 });
 
 test('computeDriveDirtySchedule implements 15m sliding debounce, 30m max cap, and 60s write throttle', () => {

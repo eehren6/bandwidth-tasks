@@ -539,17 +539,23 @@ export const googleCalendarOAuthCallback = onRequest(
     };
 
     const errorParam = typeof req.query.error === 'string' ? req.query.error : '';
+    const stateRaw = typeof req.query.state === 'string' ? req.query.state : '';
     if (errorParam) {
+      const peekState = stateRaw ? verifyState(stateRaw, clientSecret) : null;
+      const isDriveFlow = peekState?.flow === 'drive';
+      const serviceName = isDriveFlow ? 'Google Drive' : 'Google Calendar';
+      const postMsgType = isDriveFlow
+        ? 'BANDWIDTH_GDRIVE_OAUTH_DONE'
+        : 'BANDWIDTH_GCAL_OAUTH_DONE';
       const safeReason =
         errorParam === 'access_denied'
-          ? 'You declined the Google Calendar permission request. You can reconnect anytime in Settings.'
-          : 'Google Calendar authorization could not be completed. Please try connecting again.';
-      sendOAuthHtml(400, 'Connection Cancelled', safeReason, false);
+          ? `You declined the ${serviceName} permission request. You can reconnect anytime in Settings.`
+          : `${serviceName} authorization could not be completed. Please try connecting again.`;
+      sendOAuthHtml(400, 'Connection Cancelled', safeReason, false, postMsgType);
       return;
     }
 
     const code = typeof req.query.code === 'string' ? req.query.code : '';
-    const stateRaw = typeof req.query.state === 'string' ? req.query.state : '';
     if (!code || !stateRaw) {
       sendOAuthHtml(400, 'Invalid Request', 'Missing authorization code or state.', false);
       return;

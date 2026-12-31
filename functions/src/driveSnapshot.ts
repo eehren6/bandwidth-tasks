@@ -922,12 +922,18 @@ export function buildDriveSnapshotMarkdown(params: {
   if (Buffer.byteLength(output, 'utf8') > DRIVE_SNAPSHOT_MAX_BYTES) {
     const suffix = '\n\n---\n[Snapshot truncated to stay within 500 KB limit.]\n';
     const maxBodyBytes = DRIVE_SNAPSHOT_MAX_BYTES - Buffer.byteLength(suffix, 'utf8');
-    // Slice safely on UTF-8 boundary
-    let buf = Buffer.from(output, 'utf8').subarray(0, maxBodyBytes);
-    // Walk back past any partial UTF-8 continuation bytes (10xxxxxx)
-    while (buf.length > 0 && (buf[buf.length - 1] & 0xc0) === 0x80) {
-      buf = buf.subarray(0, buf.length - 1);
+    // Slice safely on a UTF-8 code-point boundary (drop incomplete trailing multi-byte sequence)
+    const fullBuf = Buffer.from(output, 'utf8');
+    let end = maxBodyBytes;
+    if (end < fullBuf.length && (fullBuf[end] & 0xc0) === 0x80) {
+      while (end > 0 && (fullBuf[end - 1] & 0xc0) === 0x80) {
+        end -= 1;
+      }
+      if (end > 0) {
+        end -= 1; // drop the leading byte of the split multi-byte character
+      }
     }
+    const buf = fullBuf.subarray(0, end);
     output = `${buf.toString('utf8').trimEnd()}${suffix}`;
   }
 

@@ -398,7 +398,7 @@ export async function syncUserGoogleDriveSnapshot(
 export async function markDriveSnapshotDirtyForUids(
   db: admin.firestore.Firestore,
   candidateUids: string[],
-  options?: { nowMs?: number; requireIncludeNotes?: boolean }
+  options?: { nowMs?: number; requireIncludeNotes?: boolean; requireIncludePrivate?: boolean }
 ): Promise<number> {
   const uniqueUids = Array.from(
     new Set(candidateUids.map((u) => String(u || '').trim()).filter(Boolean))
@@ -418,6 +418,7 @@ export async function markDriveSnapshotDirtyForUids(
     if (!data.refreshToken && !data.accessToken) continue;
     if (data.autoSyncEnabled === false) continue;
     if (options?.requireIncludeNotes && data.includeNotes === false) continue;
+    if (options?.requireIncludePrivate && !data.includePrivate) continue;
 
     const schedule = computeDriveDirtySchedule({
       nowMs,
@@ -688,6 +689,30 @@ export async function completeGoogleDriveOAuthCallback(params: {
   }
 }
 
+async function assertDriveSyncRateLimit(
+  db: admin.firestore.Firestore,
+  uid: string
+): Promise<void> {
+  const rateRef = db.collection('driveSyncRateLimits').doc(uid);
+  const nowMs = Date.now();
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(rateRef);
+    const rawAttempts: unknown[] = Array.isArray(snap.data()?.attempts)
+      ? (snap.data()!.attempts as unknown[])
+      : [];
+    const recent = rawAttempts.filter(
+      (ts): ts is number => typeof ts === 'number' && nowMs - ts < DRIVE_SYNC_RATE_LIMIT_WINDOW_MS
+    );
+    if (recent.length >= DRIVE_SYNC_RATE_LIMIT_MAX_ATTEMPTS) {
+      throw new HttpsError(
+        'resource-exhausted',
+        'Too many manual Drive sync requests. Please wait a few minutes and try again.'
+      );
+    }
+    tx.set(rateRef, { attempts: [...recent, nowMs], updatedAt: new Date(nowMs).toISOString() });
+  });
+}
+
 /**
  * 2. On-Demand Google Drive Snapshot Sync (rate-limited per UID)
  */
@@ -705,24 +730,7 @@ export const syncGoogleDriveSnapshot = onCall(
 
     const uid = request.auth.uid;
     const db = admin.firestore();
-    const rateRef = db.collection('driveSyncRateLimits').doc(uid);
-    const nowMs = Date.now();
-    await db.runTransaction(async (tx) => {
-      const snap = await tx.get(rateRef);
-      const rawAttempts: unknown[] = Array.isArray(snap.data()?.attempts)
-        ? (snap.data()!.attempts as unknown[])
-        : [];
-      const recent = rawAttempts.filter(
-        (ts): ts is number => typeof ts === 'number' && nowMs - ts < DRIVE_SYNC_RATE_LIMIT_WINDOW_MS
-      );
-      if (recent.length >= DRIVE_SYNC_RATE_LIMIT_MAX_ATTEMPTS) {
-        throw new HttpsError(
-          'resource-exhausted',
-          'Too many manual Drive sync requests. Please wait a few minutes and try again.'
-        );
-      }
-      tx.set(rateRef, { attempts: [...recent, nowMs], updatedAt: new Date(nowMs).toISOString() });
-    });
+    await assertDriveSyncRateLimit(db, uid);
 
     const tz = typeof request.data?.timezone === 'string' ? request.data.timezone.trim() : undefined;
     const includeNotes =
@@ -821,6 +829,7 @@ export const updateGoogleDriveSyncSettings = onCall(
       if (!clientId || !clientSecret) {
         throw new HttpsError('failed-precondition', 'Google OAuth secrets are not configured.');
       }
+      await assertDriveSyncRateLimit(db, uid);
       try {
         const result = await syncUserGoogleDriveSnapshot(uid, clientId, clientSecret, tz, {
           includeNotes,
@@ -976,7 +985,9 @@ export const onTaskWrittenDriveDirty = onDocumentWritten('tasks/{taskId}', async
   }
   if (candidateUids.length === 0) return;
 
-  await markDriveSnapshotDirtyForUids(db, candidateUids);
+  await markDriveSnapshotDirtyForUids(db, candidateUids, {
+    requireIncludePrivate: isPrivateOnly,
+  });
 });
 
 /**
@@ -1009,7 +1020,10 @@ export const onNoteWrittenDriveDirty = onDocumentWritten('notes/{noteId}', async
   }
   if (candidateUids.length === 0) return;
 
-  await markDriveSnapshotDirtyForUids(db, candidateUids, { requireIncludeNotes: true });
+  await markDriveSnapshotDirtyForUids(db, candidateUids, {
+    requireIncludeNotes: true,
+    requireIncludePrivate: isPrivateOnly,
+  });
 });
 
 /**
