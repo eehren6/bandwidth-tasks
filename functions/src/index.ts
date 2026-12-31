@@ -983,9 +983,14 @@ export const deleteUserAccount = onCall(async (request) => {
   const email = request.auth.token.email || '';
   const ops: Array<(batch: FirebaseFirestore.WriteBatch) => void> = [];
 
-  // 1. Revoke & delete server-side Google Calendar OAuth tokens if present
+  // 1. Revoke & delete server-side Google Calendar & Drive OAuth tokens if present
   const secretRef = db.collection('calendarSecrets').doc(uid);
-  const secretSnap = await secretRef.get();
+  const driveSecretRef = db.collection('driveSecrets').doc(uid);
+  const [secretSnap, driveSecretSnap] = await Promise.all([
+    secretRef.get(),
+    driveSecretRef.get(),
+  ]);
+  let revokedOAuthGrant = false;
   if (secretSnap.exists) {
     const secretData = secretSnap.data() || {};
     const token = secretData.refreshToken || secretData.accessToken;
@@ -993,8 +998,19 @@ export const deleteUserAccount = onCall(async (request) => {
       await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(token)}`, {
         method: 'POST',
       }).catch(() => undefined);
+      revokedOAuthGrant = true;
     }
     ops.push((batch) => batch.delete(secretRef));
+  }
+  if (driveSecretSnap.exists) {
+    const driveSecretData = driveSecretSnap.data() || {};
+    const driveToken = driveSecretData.refreshToken || driveSecretData.accessToken;
+    if (!revokedOAuthGrant && typeof driveToken === 'string' && driveToken) {
+      await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(driveToken)}`, {
+        method: 'POST',
+      }).catch(() => undefined);
+    }
+    ops.push((batch) => batch.delete(driveSecretRef));
   }
 
   // 2. Delete strictly personal collections (dailyOverrides, calendarEvents)
@@ -1128,6 +1144,7 @@ export const deleteUserAccount = onCall(async (request) => {
   }
   ops.push((batch) => batch.delete(db.collection('briefingDeliveryState').doc(uid)));
   ops.push((batch) => batch.delete(db.collection('icsSyncRateLimits').doc(uid)));
+  ops.push((batch) => batch.delete(db.collection('driveSyncRateLimits').doc(uid)));
   ops.push((batch) => batch.delete(db.collection('testEmailRateLimits').doc(uid)));
   ops.push((batch) => batch.delete(db.collection('joinRateLimits').doc(uid)));
   ops.push((batch) => batch.delete(db.collection('sharedUpdateActorRateLimits').doc(uid)));
@@ -1302,3 +1319,13 @@ export {
   onNoteWrittenSharedUpdate,
   onTaskWrittenSharedUpdate,
 } from './sharedUpdateNotifications';
+
+export {
+  startGoogleDriveOAuth,
+  syncGoogleDriveSnapshot,
+  updateGoogleDriveSyncSettings,
+  disconnectGoogleDriveServer,
+  onTaskWrittenDriveDirty,
+  onNoteWrittenDriveDirty,
+  scheduledGoogleDriveSnapshotSync,
+} from './driveSync';

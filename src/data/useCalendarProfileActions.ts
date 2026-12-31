@@ -26,6 +26,13 @@ import {
   syncServerIcsCalendarFeeds,
   toggleServerIcsCalendarFeed,
 } from '../lib/googleCalendar';
+import {
+  disconnectServerGoogleDrive,
+  type DriveSyncOptionsPatch,
+  startServerGoogleDriveOAuth,
+  syncServerGoogleDriveSnapshot,
+  updateServerGoogleDriveSyncSettings,
+} from '../lib/googleDrive';
 import { captureAppError } from '../lib/monitoring';
 import { flattenNestedPatch } from './storeHelpers';
 
@@ -62,6 +69,8 @@ export function useCalendarProfileActions({
 }: UseCalendarProfileActionsArgs) {
   const [calendarSyncing, setCalendarSyncing] = useState(false);
   const [lastCalendarSyncAt, setLastCalendarSyncAt] = useState<string | null>(null);
+  const [driveSyncing, setDriveSyncing] = useState(false);
+  const [lastDriveSyncAt, setLastDriveSyncAt] = useState<string | null>(null);
 
   const calendarConnected = useMemo(() => {
     void calendarTokenVersion;
@@ -69,6 +78,13 @@ export function useCalendarProfileActions({
   }, [calendarTokenVersion, isLiveFirebase, currentUser.calendarBackendConnected]);
 
   const effectiveLastCalendarSyncAt = lastCalendarSyncAt || currentUser.lastCalendarSyncAt || null;
+
+  const driveConnected = useMemo(
+    () => isLiveFirebase && Boolean(currentUser.driveBackendConnected),
+    [isLiveFirebase, currentUser.driveBackendConnected]
+  );
+
+  const effectiveLastDriveSyncAt = lastDriveSyncAt || currentUser.lastDriveSyncAt || null;
 
   const syncGoogleCalendarNow = useCallback(
     async (interactive = false): Promise<boolean> => {
@@ -682,6 +698,250 @@ export function useCalendarProfileActions({
     return false;
   }, [currentUser.uid, currentUser.bandwidth.metricName, isLiveFirebase, updateCurrentUserProfile, pushToast]);
 
+  const connectGoogleDrive = useCallback(async (): Promise<boolean> => {
+    if (!isLiveFirebase || !firebaseUser) {
+      pushToast('Sign in with Google first to connect Google Drive');
+      return false;
+    }
+    setDriveSyncing(true);
+    try {
+      let bindHash: string | undefined;
+      if (
+        !isNativeAndroid() &&
+        typeof window !== 'undefined' &&
+        typeof document !== 'undefined' &&
+        window.crypto?.getRandomValues &&
+        window.crypto?.subtle
+      ) {
+        const bytes = new Uint8Array(16);
+        window.crypto.getRandomValues(bytes);
+        const bindToken = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+        const digest = await window.crypto.subtle.digest(
+          'SHA-256',
+          new TextEncoder().encode(bindToken)
+        );
+        bindHash = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+        const secureFlag = window.location.protocol === 'https:' ? '; Secure' : '';
+        document.cookie = `bw_gcal_oauth=${bindToken}; Path=/api/gcal-oauth-callback; Max-Age=600; SameSite=Lax${secureFlag}`;
+      }
+
+      const existing = snapshotRef.current.users[currentUser.uid] || currentUser;
+      const authUrl = await startServerGoogleDriveOAuth({
+        timezone: getBrowserTimeZone(),
+        bindHash,
+        includeNotes: existing.driveIncludeNotes !== false,
+        includePrivate: Boolean(existing.driveIncludePrivate),
+        autoSyncEnabled: existing.driveAutoSyncEnabled !== false,
+      });
+
+      if (isNativeAndroid()) {
+        await openExternalUrl(authUrl);
+        pushToast('Finish connecting Google Drive in your browser, then return to Bandwidth');
+        return true;
+      }
+
+      const popup = window.open(
+        authUrl,
+        'bandwidth_gdrive_oauth',
+        'width=520,height=680,menubar=no,toolbar=no,status=no'
+      );
+      if (!popup) {
+        window.location.href = authUrl;
+        return true;
+      }
+
+      await new Promise<void>((resolve) => {
+        let settled = false;
+        const cleanup = () => {
+          if (settled) return;
+          settled = true;
+          window.removeEventListener('message', onMsg);
+          window.clearInterval(pollTimer);
+          resolve();
+        };
+        const onMsg = (ev: MessageEvent) => {
+          if (ev.origin !== window.location.origin) return;
+          if (
+            ev.data &&
+            typeof ev.data === 'object' &&
+            ev.data.type === 'BANDWIDTH_GDRIVE_OAUTH_DONE'
+          ) {
+            if (ev.data.success) {
+              pushToast('Google Drive connected! Bandwidth Snapshot.txt is ready for Gemini.');
+            }
+            cleanup();
+          }
+        };
+        window.addEventListener('message', onMsg);
+        const pollTimer = window.setInterval(() => {
+          if (popup.closed) cleanup();
+        }, 500);
+      });
+      return true;
+    } catch (err) {
+      captureAppError(err, { area: 'drive_connect' });
+      const msg = err instanceof Error ? err.message : 'Could not connect Google Drive';
+      pushToast(msg);
+      return false;
+    } finally {
+      setDriveSyncing(false);
+    }
+  }, [isLiveFirebase, firebaseUser, currentUser, snapshotRef, pushToast]);
+
+  const syncGoogleDriveNow = useCallback(async (): Promise<boolean> => {
+    if (!isLiveFirebase || !firebaseUser) {
+      pushToast('Sign in with Google first to sync to Google Drive');
+      return false;
+    }
+    const existing = snapshotRef.current.users[currentUser.uid] || currentUser;
+    if (!existing.driveBackendConnected) {
+      pushToast('Connect Google Drive in Settings first');
+      return false;
+    }
+    setDriveSyncing(true);
+    try {
+      const res = await syncServerGoogleDriveSnapshot({
+        timezone: getBrowserTimeZone(),
+        includeNotes: existing.driveIncludeNotes !== false,
+        includePrivate: Boolean(existing.driveIncludePrivate),
+        autoSyncEnabled: existing.driveAutoSyncEnabled !== false,
+      });
+      const syncedAt = res.lastSyncedAt || new Date().toISOString();
+      setLastDriveSyncAt(syncedAt);
+      setSnapshot((prev) => {
+        const cur = prev.users[currentUser.uid];
+        if (!cur) return prev;
+        return {
+          ...prev,
+          users: {
+            ...prev.users,
+            [currentUser.uid]: {
+              ...cur,
+              driveBackendConnected: true,
+              driveSyncEnabled: true,
+              driveSnapshotFileName: res.fileName || cur.driveSnapshotFileName || 'Bandwidth Snapshot.txt',
+              driveSnapshotWebViewLink: res.webViewLink ?? cur.driveSnapshotWebViewLink ?? null,
+              lastDriveSyncAt: syncedAt,
+              driveSyncError: null,
+            },
+          },
+        };
+      });
+      pushToast(`Synced ${res.fileName || 'Bandwidth Snapshot.txt'} to Google Drive`);
+      return true;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Google Drive sync failed';
+      if (msg.includes('DRIVE_NOT_CONNECTED')) {
+        pushToast('Google Drive disconnected — tap Connect to authorize again');
+        return false;
+      }
+      captureAppError(err, { area: 'drive_sync' });
+      pushToast(msg);
+      return false;
+    } finally {
+      setDriveSyncing(false);
+    }
+  }, [isLiveFirebase, firebaseUser, currentUser, snapshotRef, setSnapshot, pushToast]);
+
+  const updateGoogleDriveSettings = useCallback(
+    async (patch: DriveSyncOptionsPatch): Promise<boolean> => {
+      const existing = snapshotRef.current.users[currentUser.uid] || currentUser;
+      const nextIncludeNotes =
+        patch.includeNotes !== undefined ? patch.includeNotes : existing.driveIncludeNotes !== false;
+      const nextIncludePrivate =
+        patch.includePrivate !== undefined
+          ? patch.includePrivate
+          : Boolean(existing.driveIncludePrivate);
+      const nextAutoSync =
+        patch.autoSyncEnabled !== undefined
+          ? patch.autoSyncEnabled
+          : existing.driveAutoSyncEnabled !== false;
+
+      setSnapshot((prev) => {
+        const cur = prev.users[currentUser.uid];
+        if (!cur) return prev;
+        return {
+          ...prev,
+          users: {
+            ...prev.users,
+            [currentUser.uid]: {
+              ...cur,
+              driveIncludeNotes: nextIncludeNotes,
+              driveIncludePrivate: nextIncludePrivate,
+              driveAutoSyncEnabled: nextAutoSync,
+            },
+          },
+        };
+      });
+
+      if (!isLiveFirebase || !firebaseUser) {
+        return true;
+      }
+
+      setDriveSyncing(true);
+      try {
+        const res = await updateServerGoogleDriveSyncSettings({
+          timezone: getBrowserTimeZone(),
+          includeNotes: nextIncludeNotes,
+          includePrivate: nextIncludePrivate,
+          autoSyncEnabled: nextAutoSync,
+        });
+        if (res.lastSyncedAt) {
+          setLastDriveSyncAt(res.lastSyncedAt);
+        }
+        if (res.synced) {
+          pushToast('Saved Drive settings and updated Bandwidth Snapshot.txt');
+        } else {
+          pushToast('Saved Google Drive sync preferences');
+        }
+        return true;
+      } catch (err) {
+        captureAppError(err, { area: 'drive_settings' });
+        const msg = err instanceof Error ? err.message : 'Failed to update Drive settings';
+        pushToast(msg);
+        return false;
+      } finally {
+        setDriveSyncing(false);
+      }
+    },
+    [isLiveFirebase, firebaseUser, currentUser, snapshotRef, setSnapshot, pushToast]
+  );
+
+  const disconnectGoogleDrive = useCallback(async (): Promise<void> => {
+    setSnapshot((prev) => {
+      const cur = prev.users[currentUser.uid];
+      if (!cur) return prev;
+      return {
+        ...prev,
+        users: {
+          ...prev.users,
+          [currentUser.uid]: {
+            ...cur,
+            driveSyncEnabled: false,
+            driveBackendConnected: false,
+            driveSnapshotFileName: null,
+            driveSnapshotWebViewLink: null,
+            driveSyncError: null,
+          },
+        },
+      };
+    });
+    if (isLiveFirebase && firebaseUser) {
+      setDriveSyncing(true);
+      try {
+        await disconnectServerGoogleDrive();
+        pushToast('Disconnected Google Drive sync (existing file in Drive was left untouched)');
+      } catch (err) {
+        captureAppError(err, { area: 'drive_disconnect' });
+        pushToast('Disconnected locally, but server disconnect failed — try again if it reconnects');
+      } finally {
+        setDriveSyncing(false);
+      }
+    } else {
+      pushToast('Disconnected Google Drive sync');
+    }
+  }, [isLiveFirebase, firebaseUser, currentUser.uid, setSnapshot, pushToast]);
+
   return {
     calendarConnected,
     calendarSyncing,
@@ -696,6 +956,13 @@ export function useCalendarProfileActions({
     removeIcsCalendarFeed,
     toggleIcsCalendarFeed,
     syncIcsFeedsNow,
+    driveConnected,
+    driveSyncing,
+    lastDriveSyncAt: effectiveLastDriveSyncAt,
+    connectGoogleDrive,
+    disconnectGoogleDrive,
+    syncGoogleDriveNow,
+    updateGoogleDriveSettings,
     toggleCalendarEventIncluded,
     updateCalendarEventComplexity,
     setDailyCapacityOverride,

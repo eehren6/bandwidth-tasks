@@ -169,6 +169,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     removeIcsCalendarFeed,
     toggleIcsCalendarFeed,
     syncIcsFeedsNow,
+    driveConnected,
+    driveSyncing,
+    lastDriveSyncAt,
+    connectGoogleDrive,
+    disconnectGoogleDrive,
+    syncGoogleDriveNow,
+    updateGoogleDriveSettings,
     enableNotifications,
     resetDemoData,
     pushToast,
@@ -2139,6 +2146,199 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <Icon name="upload_file" size={16} />
           <span>Import &amp; Data</span>
         </div>
+
+      <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Icon name="cloud_sync" size={22} style={{ color: 'var(--md-primary)' }} />
+            <div>
+              <h2 style={{ fontSize: 18 }}>Google Drive Snapshot (for Gemini)</h2>
+              <div style={{ fontSize: 12.5, color: 'var(--md-on-surface-variant)' }}>
+                Keep a read-only <code>Bandwidth Snapshot.txt</code> file in your Google Drive so Gemini can read your tasks, notes, and {currentUser.bandwidth.metricName} via <code>@Google Drive</code> or a Gem
+              </div>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            {driveConnected ? (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-filled btn-sm"
+                  disabled={driveSyncing || mode === 'demo'}
+                  onClick={() => void syncGoogleDriveNow()}
+                >
+                  <Icon name="sync" size={16} />
+                  {driveSyncing ? 'Syncing…' : 'Sync Now'}
+                </button>
+                {currentUser.driveSnapshotWebViewLink && (
+                  <button
+                    type="button"
+                    className="btn btn-outlined btn-sm"
+                    onClick={() => void openExternalUrl(currentUser.driveSnapshotWebViewLink!)}
+                  >
+                    <Icon name="open_in_new" size={16} />
+                    Open in Drive
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-danger-text btn-sm"
+                  disabled={driveSyncing}
+                  onClick={() => void disconnectGoogleDrive()}
+                >
+                  Disconnect
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-filled btn-sm"
+                disabled={driveSyncing || mode === 'demo'}
+                onClick={() => void connectGoogleDrive()}
+              >
+                <Icon name="add_to_drive" size={16} />
+                {driveSyncing ? 'Connecting…' : 'Connect Google Drive'}
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <span
+            className="meta-badge"
+            style={
+              driveConnected
+                ? {
+                    background: 'var(--md-success-container)',
+                    color: 'var(--md-on-success-container)',
+                  }
+                : undefined
+            }
+          >
+            {driveConnected ? 'Connected' : 'Not Connected'}
+          </span>
+          {driveConnected && (
+            <span className="meta-badge">
+              {currentUser.driveSnapshotFileName || 'Bandwidth Snapshot.txt'}
+            </span>
+          )}
+          {driveConnected && lastDriveSyncAt && (
+            <span className="meta-badge">
+              Last synced{' '}
+              {new Date(lastDriveSyncAt).toLocaleTimeString([], {
+                hour: 'numeric',
+                minute: '2-digit',
+              })}
+            </span>
+          )}
+          {mode === 'demo' && (
+            <span className="meta-badge">Sign in with Google to enable Drive sync</span>
+          )}
+        </div>
+
+        {currentUser.driveSyncError && (
+          <div className="bw-banner error">
+            Last Drive sync failed: {currentUser.driveSyncError}
+          </div>
+        )}
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+            <div>
+              <div style={{ fontWeight: 600, fontSize: 13.5 }}>
+                Auto-sync after changes (~15 min delay)
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+                Automatically pushes updates to Drive ~15 minutes after you check off or edit tasks/notes, plus a daily morning refresh
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-label="Auto-sync Google Drive snapshot after changes"
+              aria-checked={currentUser.driveAutoSyncEnabled !== false}
+              disabled={driveSyncing}
+              className={`m3-switch ${currentUser.driveAutoSyncEnabled !== false ? 'on' : ''}`}
+              onClick={() =>
+                void updateGoogleDriveSettings({
+                  autoSyncEnabled: !(currentUser.driveAutoSyncEnabled !== false),
+                })
+              }
+            >
+              <span className="m3-switch-thumb" />
+            </button>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+            <div>
+              <div style={{ fontWeight: 600, fontSize: 13.5 }}>Include Notes in snapshot</div>
+              <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+                Includes note text, checklists, and non-sensitive custom fields (secret/masked fields are always redacted)
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-label="Include Notes in Google Drive snapshot"
+              aria-checked={currentUser.driveIncludeNotes !== false}
+              disabled={driveSyncing}
+              className={`m3-switch ${currentUser.driveIncludeNotes !== false ? 'on' : ''}`}
+              onClick={() =>
+                void updateGoogleDriveSettings({
+                  includeNotes: !(currentUser.driveIncludeNotes !== false),
+                })
+              }
+            >
+              <span className="m3-switch-thumb" />
+            </button>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+            <div>
+              <div style={{ fontWeight: 600, fontSize: 13.5 }}>
+                Include Private tasks &amp; notes
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--md-on-surface-variant)' }}>
+                Off by default. Only your own Private items are ever included — never another workspace member&apos;s
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-label="Include Private tasks and notes in Google Drive snapshot"
+              aria-checked={Boolean(currentUser.driveIncludePrivate)}
+              disabled={driveSyncing}
+              className={`m3-switch ${currentUser.driveIncludePrivate ? 'on' : ''}`}
+              onClick={() =>
+                void updateGoogleDriveSettings({
+                  includePrivate: !currentUser.driveIncludePrivate,
+                })
+              }
+            >
+              <span className="m3-switch-thumb" />
+            </button>
+          </div>
+        </div>
+
+        <div
+          style={{
+            padding: '10px 12px',
+            borderRadius: 12,
+            background: 'var(--md-surface-container-lowest)',
+            border: '1px solid var(--md-outline-variant)',
+            fontSize: 12.5,
+            color: 'var(--md-on-surface-variant)',
+            lineHeight: 1.5,
+          }}
+        >
+          <strong>How to use with Gemini:</strong> In Gemini (web or mobile), ask{' '}
+          <em>&ldquo;@Google Drive check my Bandwidth Snapshot.txt — what should I focus on today?&rdquo;</em>{' '}
+          or attach <code>Bandwidth Snapshot.txt</code> from Drive to a <strong>Gemini Gem</strong>.
+          Bandwidth uses the limited <code>drive.file</code> scope (it can only access this single file, never your other Drive files), and secret/masked note fields are always replaced with <code>[REDACTED]</code>.
+        </div>
+      </section>
+
       <section className="m3-card elevated" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>

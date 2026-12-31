@@ -351,5 +351,13 @@ service cloud.firestore {
     match /sharedUpdateActorRateLimits/{uid} {
       allow read, write: if false;
     }
+
+    match /driveSecrets/{uid} {
+      allow read, write: if false;
+    }
+
+    match /driveSyncRateLimits/{uid} {
+      allow read, write: if false;
+    }
   }
 }

@@ -28,7 +28,7 @@ A cross-platform **Android, Web, and Windows** task & notes app built around dai
 
 ### 4. Quick Capture, Tasks & Rich Notes
 - **Natural-Language Quick Add**: Type dates, times, `someday`, durations, complexity, priority (`p1`–`p3`), `%`, `@person`, and `#tag` inline as removable smart chips.
-- **Everyday Organization**: Today (with optional **drag-and-drop manual sort**), 7-Day Forecast, All Open Tasks, **Someday**, **Favorite Lists** with per-list defaults, collapsible **Group by List**, 4-level **Priority**, **Swipe-to-Archive/Delete**, subtasks, flexible recurrence, `Ctrl+K` Search, and **CSV Export / Universal Import**.
+- **Everyday Organization**: Today (with optional **drag-and-drop manual sort**), 7-Day Forecast, All Open Tasks, **Someday**, **Favorite Lists** with per-list defaults, collapsible **Group by List**, 4-level **Priority**, **Swipe-to-Archive/Delete**, subtasks, flexible recurrence, `Ctrl+K` Search, **CSV Export / Universal Import**, and optional **Google Drive Snapshot Sync** (`Bandwidth Snapshot.txt`) for querying your tasks & notes in **Gemini** (`@Google Drive` / Gems).
 - **Daily Morning Briefing**: Scheduled once-a-day recap delivered via in-app banner, Android notification, and/or email (Gmail SMTP).
 - **Rich Notes**: Dedicated **Note Lists**, interactive checklists (with bulk paste), image & **10 MB file attachments**, structured custom fields, color tints, and 1-tap **Convert to Task**.
 

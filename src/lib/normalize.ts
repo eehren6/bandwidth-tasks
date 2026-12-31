@@ -199,6 +199,27 @@ export function normalizeUserProfile(
       : {}),
     ...(Array.isArray(raw.icsCalendarFeeds) ? { icsCalendarFeeds: raw.icsCalendarFeeds } : {}),
     ...(typeof raw.lastCalendarSyncAt === 'string' ? { lastCalendarSyncAt: raw.lastCalendarSyncAt } : {}),
+    ...(raw.driveSyncEnabled !== undefined ? { driveSyncEnabled: Boolean(raw.driveSyncEnabled) } : {}),
+    ...(raw.driveBackendConnected !== undefined
+      ? { driveBackendConnected: Boolean(raw.driveBackendConnected) }
+      : {}),
+    ...(raw.driveAutoSyncEnabled !== undefined
+      ? { driveAutoSyncEnabled: Boolean(raw.driveAutoSyncEnabled) }
+      : {}),
+    ...(raw.driveIncludeNotes !== undefined
+      ? { driveIncludeNotes: Boolean(raw.driveIncludeNotes) }
+      : {}),
+    ...(raw.driveIncludePrivate !== undefined
+      ? { driveIncludePrivate: Boolean(raw.driveIncludePrivate) }
+      : {}),
+    ...(typeof raw.driveSnapshotFileName === 'string'
+      ? { driveSnapshotFileName: raw.driveSnapshotFileName }
+      : {}),
+    ...(typeof raw.driveSnapshotWebViewLink === 'string'
+      ? { driveSnapshotWebViewLink: raw.driveSnapshotWebViewLink }
+      : {}),
+    ...(typeof raw.lastDriveSyncAt === 'string' ? { lastDriveSyncAt: raw.lastDriveSyncAt } : {}),
+    ...(typeof raw.driveSyncError === 'string' ? { driveSyncError: raw.driveSyncError } : {}),
     ...(typeof raw.timezone === 'string' && raw.timezone ? { timezone: raw.timezone } : {}),
     gmailSyncEnabled: Boolean(raw.gmailSyncEnabled),
     ...(Array.isArray(raw.fcmTokens) ? { fcmTokens: raw.fcmTokens } : {}),

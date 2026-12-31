@@ -1396,3 +1396,29 @@ test('sharedUpdateActorRateLimits is completely inaccessible from client SDKs (M
   );
   await assertFails(deleteDoc(doc(aliceDb, 'sharedUpdateActorRateLimits', 'alice')));
 });
+
+test('driveSecrets and driveSyncRateLimits are completely inaccessible from client SDKs', async () => {
+  await seedWorkspace();
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, 'driveSecrets', 'alice'), {
+      uid: 'alice',
+      refreshToken: 'secret-refresh-token',
+      accessToken: 'secret-access-token',
+    });
+    await setDoc(doc(db, 'driveSyncRateLimits', 'alice'), {
+      attempts: [Date.now()],
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext('alice').firestore();
+  const anonDb = testEnv.unauthenticatedContext().firestore();
+
+  for (const colName of ['driveSecrets', 'driveSyncRateLimits']) {
+    await assertFails(getDoc(doc(anonDb, colName, 'alice')));
+    await assertFails(getDoc(doc(aliceDb, colName, 'alice')));
+    await assertFails(setDoc(doc(aliceDb, colName, 'alice'), { hacked: true }));
+    await assertFails(updateDoc(doc(aliceDb, colName, 'alice'), { hacked: true }));
+    await assertFails(deleteDoc(doc(aliceDb, colName, 'alice')));
+  }
+});

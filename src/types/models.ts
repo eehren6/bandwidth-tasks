@@ -345,6 +345,15 @@ export interface UserProfile {
   taskCalendarId?: string;
   icsCalendarFeeds?: IcsCalendarFeedInfo[];
   lastCalendarSyncAt?: string | null;
+  driveSyncEnabled?: boolean;
+  driveBackendConnected?: boolean;
+  driveAutoSyncEnabled?: boolean;
+  driveIncludeNotes?: boolean;
+  driveIncludePrivate?: boolean;
+  driveSnapshotFileName?: string | null;
+  driveSnapshotWebViewLink?: string | null;
+  lastDriveSyncAt?: string | null;
+  driveSyncError?: string | null;
   timezone?: string;
   gmailSyncEnabled: boolean;
   fcmTokens?: string[];
