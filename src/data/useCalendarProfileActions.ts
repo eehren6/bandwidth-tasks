@@ -36,6 +36,35 @@ import {
 import { captureAppError } from '../lib/monitoring';
 import { flattenNestedPatch } from './storeHelpers';
 
+const OAUTH_CALLBACK_ORIGIN = 'https://bandwidth-tasks-app.web.app';
+
+/**
+ * Sets Firebase Hosting's `__session` cookie (the only cookie forwarded through
+ * Hosting rewrites to Cloud Functions) and returns its SHA-256 hex digest for
+ * single-use OAuth state binding. Only binds when on the matching Hosting origin;
+ * other origins (Android WebView, localhost, `.firebaseapp.com`) omit `bindHash`
+ * so the server enforces verified Google email match instead.
+ */
+async function createOAuthSessionBindHash(): Promise<string | undefined> {
+  if (
+    isNativeAndroid() ||
+    typeof window === 'undefined' ||
+    typeof document === 'undefined' ||
+    window.location.origin !== OAUTH_CALLBACK_ORIGIN ||
+    !window.crypto?.getRandomValues ||
+    !window.crypto?.subtle
+  ) {
+    return undefined;
+  }
+  const bytes = new Uint8Array(16);
+  window.crypto.getRandomValues(bytes);
+  const bindToken = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  const digest = await window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(bindToken));
+  const bindHash = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+  document.cookie = `__session=${bindToken}; Path=/api/gcal-oauth-callback; Max-Age=600; SameSite=Lax; Secure`;
+  return bindHash;
+}
+
 export interface UseCalendarProfileActionsArgs {
   isLiveFirebase: boolean;
   firebaseUser: FirebaseUser | null;
@@ -136,25 +165,7 @@ export function useCalendarProfileActions({
     setCalendarSyncing(true);
     try {
       try {
-        let bindHash: string | undefined;
-        if (
-          !isNativeAndroid() &&
-          typeof window !== 'undefined' &&
-          typeof document !== 'undefined' &&
-          window.crypto?.getRandomValues &&
-          window.crypto?.subtle
-        ) {
-          const bytes = new Uint8Array(16);
-          window.crypto.getRandomValues(bytes);
-          const bindToken = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-          const digest = await window.crypto.subtle.digest(
-            'SHA-256',
-            new TextEncoder().encode(bindToken)
-          );
-          bindHash = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
-          const secureFlag = window.location.protocol === 'https:' ? '; Secure' : '';
-          document.cookie = `bw_gcal_oauth=${bindToken}; Path=/api/gcal-oauth-callback; Max-Age=600; SameSite=Lax${secureFlag}`;
-        }
+        const bindHash = await createOAuthSessionBindHash();
 
         const authUrl = await startServerGoogleCalendarOAuth(getBrowserTimeZone(), bindHash);
         if (isNativeAndroid()) {
@@ -705,25 +716,7 @@ export function useCalendarProfileActions({
     }
     setDriveSyncing(true);
     try {
-      let bindHash: string | undefined;
-      if (
-        !isNativeAndroid() &&
-        typeof window !== 'undefined' &&
-        typeof document !== 'undefined' &&
-        window.crypto?.getRandomValues &&
-        window.crypto?.subtle
-      ) {
-        const bytes = new Uint8Array(16);
-        window.crypto.getRandomValues(bytes);
-        const bindToken = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-        const digest = await window.crypto.subtle.digest(
-          'SHA-256',
-          new TextEncoder().encode(bindToken)
-        );
-        bindHash = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
-        const secureFlag = window.location.protocol === 'https:' ? '; Secure' : '';
-        document.cookie = `bw_gcal_oauth=${bindToken}; Path=/api/gcal-oauth-callback; Max-Age=600; SameSite=Lax${secureFlag}`;
-      }
+      const bindHash = await createOAuthSessionBindHash();
 
       const existing = snapshotRef.current.users[currentUser.uid] || currentUser;
       const authUrl = await startServerGoogleDriveOAuth({

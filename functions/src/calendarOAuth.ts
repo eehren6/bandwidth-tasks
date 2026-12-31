@@ -9,6 +9,12 @@ import {
   type GoogleCalendarListItem,
 } from './calendarTypes';
 
+/**
+ * Firebase Hosting strips all cookies except `__session` when forwarding
+ * Hosting rewrites (`/api/gcal-oauth-callback`) to Cloud Functions.
+ */
+export const OAUTH_BIND_COOKIE_NAME = '__session';
+
 export function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
 }

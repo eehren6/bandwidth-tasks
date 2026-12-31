@@ -43,6 +43,7 @@ import {
   getRedirectUri,
   getValidAccessTokenForUser,
   hashesEqual,
+  OAUTH_BIND_COOKIE_NAME,
   parseCookieValue,
   renderOAuthResultHtml,
   sha256Hex,
@@ -527,11 +528,11 @@ export const googleCalendarOAuthCallback = onRequest(
     ) => {
       res.setHeader('Content-Security-Policy', buildOAuthResultCsp(cspNonce));
       res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Cache-Control', 'private, no-store');
       res.setHeader('Referrer-Policy', 'no-referrer');
       res.setHeader(
         'Set-Cookie',
-        'bw_gcal_oauth=; Path=/api/gcal-oauth-callback; Max-Age=0; SameSite=Lax; Secure'
+        `${OAUTH_BIND_COOKIE_NAME}=; Path=/api/gcal-oauth-callback; Max-Age=0; SameSite=Lax; Secure`
       );
       res.status(status).type('text/html; charset=utf-8').send(
         renderOAuthResultHtml(title, message, success, cspNonce, postMessageType)
@@ -578,8 +579,11 @@ export const googleCalendarOAuthCallback = onRequest(
     const signedFlow = state.flow === 'drive' ? 'drive' : 'calendar';
     const db = admin.firestore();
 
-    // Consume single-use OAuth state nonce atomically and verify browser-session cookie when bound
-    const cookieToken = parseCookieValue(req.headers.cookie, 'bw_gcal_oauth');
+    // Consume single-use OAuth state nonce atomically and verify browser-session cookie when bound.
+    // Firebase Hosting forwards only `__session` through Hosting rewrites to Cloud Functions.
+    const cookieToken =
+      parseCookieValue(req.headers.cookie, OAUTH_BIND_COOKIE_NAME) ||
+      parseCookieValue(req.headers.cookie, 'bw_gcal_oauth');
     const stateCheck = await db.runTransaction(async (tx) => {
       const stateRef = db.collection('oauthStates').doc(stateNonce);
       const snap = await tx.get(stateRef);
