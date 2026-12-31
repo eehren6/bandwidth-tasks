@@ -1052,3 +1052,347 @@ test('reassigning an accepted task to another member requires pending status and
     })
   );
 });
+
+test('tasks and notes enforce updatedByUid anti-impersonation on create and update (M1)', async () => {
+  await seedWorkspace();
+  const aliceDb = testEnv.authenticatedContext('alice').firestore();
+  const bobDb = testEnv.authenticatedContext('bob').firestore();
+
+  // Task create: spoofing another UID is denied; own UID, null, or omitted is allowed
+  await assertFails(
+    setDoc(doc(aliceDb, 'tasks', 't-spoof-create'), {
+      householdId: 'hh-1',
+      ownerId: 'alice',
+      assigneeId: 'alice',
+      isPrivate: false,
+      title: 'Spoofed task create',
+      updatedByUid: 'bob',
+    })
+  );
+  await assertSucceeds(
+    setDoc(doc(aliceDb, 'tasks', 't-own-uid'), {
+      householdId: 'hh-1',
+      ownerId: 'alice',
+      assigneeId: 'alice',
+      isPrivate: false,
+      title: 'Own UID task',
+      updatedByUid: 'alice',
+    })
+  );
+  await assertSucceeds(
+    setDoc(doc(aliceDb, 'tasks', 't-null-uid'), {
+      householdId: 'hh-1',
+      ownerId: 'alice',
+      assigneeId: 'alice',
+      isPrivate: false,
+      title: 'Null UID task',
+      updatedByUid: null,
+    })
+  );
+
+  // Task update: Bob cannot spoof Alice's UID, clear updatedByUid, or bump updatedAt while leaving Alice's updatedByUid
+  await assertFails(
+    updateDoc(doc(bobDb, 'tasks', 't-null-uid'), {
+      title: 'Spoofed by Bob',
+      updatedByUid: 'alice',
+    })
+  );
+  await assertFails(
+    updateDoc(doc(bobDb, 'tasks', 't-own-uid'), {
+      title: 'Cleared by Bob',
+      updatedByUid: null,
+    })
+  );
+  await assertFails(
+    updateDoc(doc(bobDb, 'tasks', 't-own-uid'), {
+      title: 'Deleted by Bob',
+      updatedByUid: deleteField(),
+    })
+  );
+  await assertFails(
+    updateDoc(doc(bobDb, 'tasks', 't-own-uid'), {
+      title: 'Impersonated via stale updatedByUid',
+      updatedAt: '2026-05-12T12:00:00.000Z',
+    })
+  );
+  // Updating a non-updatedAt field without touching updatedByUid preserves compatibility
+  await assertSucceeds(
+    updateDoc(doc(bobDb, 'tasks', 't-own-uid'), {
+      title: 'Updated without touching updatedByUid or updatedAt',
+    })
+  );
+  // Updating updatedAt while stamping own UID succeeds
+  await assertSucceeds(
+    updateDoc(doc(bobDb, 'tasks', 't-own-uid'), {
+      title: 'Updated with own UID',
+      updatedAt: '2026-05-12T12:05:00.000Z',
+      updatedByUid: 'bob',
+    })
+  );
+
+  // Note create: spoofing another UID is denied; own UID is allowed
+  await assertFails(
+    setDoc(doc(aliceDb, 'notes', 'n-spoof-create'), {
+      householdId: 'hh-1',
+      ownerId: 'alice',
+      isPrivate: false,
+      title: 'Spoofed note create',
+      updatedByUid: 'bob',
+    })
+  );
+  await assertSucceeds(
+    setDoc(doc(aliceDb, 'notes', 'n-own-uid'), {
+      householdId: 'hh-1',
+      ownerId: 'alice',
+      isPrivate: false,
+      title: 'Own UID note',
+      updatedByUid: 'alice',
+    })
+  );
+
+  // Note update: spoofing another UID, clearing updatedByUid, or bumping updatedAt without own UID is denied
+  await assertFails(
+    updateDoc(doc(bobDb, 'notes', 'n-own-uid'), {
+      title: 'Spoofed note update',
+      updatedByUid: 'eve',
+    })
+  );
+  await assertFails(
+    updateDoc(doc(bobDb, 'notes', 'n-own-uid'), {
+      title: 'Cleared note update',
+      updatedByUid: null,
+    })
+  );
+  await assertFails(
+    updateDoc(doc(bobDb, 'notes', 'n-own-uid'), {
+      title: 'Impersonated note via stale updatedByUid',
+      updatedAt: '2026-05-12T12:00:00.000Z',
+    })
+  );
+  await assertSucceeds(
+    updateDoc(doc(bobDb, 'notes', 'n-own-uid'), {
+      title: 'Updated note without changing updatedByUid or updatedAt',
+    })
+  );
+  await assertSucceeds(
+    updateDoc(doc(bobDb, 'notes', 'n-own-uid'), {
+      title: 'Updated note with own UID',
+      updatedAt: '2026-05-12T12:05:00.000Z',
+      updatedByUid: 'bob',
+    })
+  );
+});
+
+test('tasks and notes enforce bounded array lengths on create and update (M1)', async () => {
+  await seedWorkspace();
+  const aliceDb = testEnv.authenticatedContext('alice').firestore();
+
+  const makeItems = (count) => Array.from({ length: count }, (_, i) => `item-${i}`);
+
+  // Task create: valid boundary sizes succeed
+  await assertSucceeds(
+    setDoc(doc(aliceDb, 'tasks', 't-bounds-ok'), {
+      householdId: 'hh-1',
+      ownerId: 'alice',
+      assigneeId: 'alice',
+      isPrivate: false,
+      title: 'Bounded task',
+      watcherUids: makeItems(10),
+      sharedAssigneeIds: makeItems(10),
+      reminders: makeItems(25),
+      subtasks: makeItems(100),
+      tagIds: makeItems(30),
+      attachments: makeItems(20),
+    })
+  );
+
+  // Task create: exceeding caps or type juggling denied
+  await assertFails(
+    setDoc(doc(aliceDb, 'tasks', 't-watchers-over'), {
+      householdId: 'hh-1',
+      ownerId: 'alice',
+      isPrivate: false,
+      title: 'Too many watchers',
+      watcherUids: makeItems(11),
+    })
+  );
+  await assertFails(
+    setDoc(doc(aliceDb, 'tasks', 't-attachments-over'), {
+      householdId: 'hh-1',
+      ownerId: 'alice',
+      isPrivate: false,
+      title: 'Too many attachments',
+      attachments: makeItems(21),
+    })
+  );
+  await assertFails(
+    setDoc(doc(aliceDb, 'tasks', 't-subtasks-over'), {
+      householdId: 'hh-1',
+      ownerId: 'alice',
+      isPrivate: false,
+      title: 'Too many subtasks',
+      subtasks: makeItems(101),
+    })
+  );
+  await assertFails(
+    setDoc(doc(aliceDb, 'tasks', 't-bad-type'), {
+      householdId: 'hh-1',
+      ownerId: 'alice',
+      isPrivate: false,
+      title: 'Bad array type',
+      watcherUids: 'not-a-list',
+    })
+  );
+
+  // Task update: exceeding caps denied (prevents Update Bypass)
+  await assertFails(
+    updateDoc(doc(aliceDb, 'tasks', 't-bounds-ok'), { watcherUids: makeItems(11) })
+  );
+  await assertFails(
+    updateDoc(doc(aliceDb, 'tasks', 't-bounds-ok'), { sharedAssigneeIds: makeItems(11) })
+  );
+  await assertFails(
+    updateDoc(doc(aliceDb, 'tasks', 't-bounds-ok'), { reminders: makeItems(26) })
+  );
+  await assertFails(
+    updateDoc(doc(aliceDb, 'tasks', 't-bounds-ok'), { subtasks: makeItems(101) })
+  );
+  await assertFails(
+    updateDoc(doc(aliceDb, 'tasks', 't-bounds-ok'), { tagIds: makeItems(31) })
+  );
+  await assertFails(
+    updateDoc(doc(aliceDb, 'tasks', 't-bounds-ok'), { attachments: makeItems(21) })
+  );
+
+  // Note create: valid boundary sizes succeed
+  await assertSucceeds(
+    setDoc(doc(aliceDb, 'notes', 'n-bounds-ok'), {
+      householdId: 'hh-1',
+      ownerId: 'alice',
+      isPrivate: false,
+      title: 'Bounded note',
+      assignedUserIds: makeItems(10),
+      tagIds: makeItems(30),
+      checklist: makeItems(200),
+      attachments: makeItems(20),
+      customFields: makeItems(50),
+    })
+  );
+
+  // Note create: exceeding caps or type juggling denied
+  await assertFails(
+    setDoc(doc(aliceDb, 'notes', 'n-attachments-over'), {
+      householdId: 'hh-1',
+      ownerId: 'alice',
+      isPrivate: false,
+      title: 'Too many attachments',
+      attachments: makeItems(21),
+    })
+  );
+  await assertFails(
+    setDoc(doc(aliceDb, 'notes', 'n-checklist-over'), {
+      householdId: 'hh-1',
+      ownerId: 'alice',
+      isPrivate: false,
+      title: 'Too many checklist items',
+      checklist: makeItems(201),
+    })
+  );
+  await assertFails(
+    setDoc(doc(aliceDb, 'notes', 'n-bad-type'), {
+      householdId: 'hh-1',
+      ownerId: 'alice',
+      isPrivate: false,
+      title: 'Bad checklist type',
+      checklist: 'not-a-list',
+    })
+  );
+
+  // Note update: exceeding caps denied
+  await assertFails(
+    updateDoc(doc(aliceDb, 'notes', 'n-bounds-ok'), { assignedUserIds: makeItems(11) })
+  );
+  await assertFails(
+    updateDoc(doc(aliceDb, 'notes', 'n-bounds-ok'), { tagIds: makeItems(31) })
+  );
+  await assertFails(
+    updateDoc(doc(aliceDb, 'notes', 'n-bounds-ok'), { checklist: makeItems(201) })
+  );
+  await assertFails(
+    updateDoc(doc(aliceDb, 'notes', 'n-bounds-ok'), { attachments: makeItems(21) })
+  );
+  await assertFails(
+    updateDoc(doc(aliceDb, 'notes', 'n-bounds-ok'), { customFields: makeItems(51) })
+  );
+});
+
+test('tasks, notes, and lists restrict isPrivate transitions to the owner only (Low Rules Hardening)', async () => {
+  await seedWorkspace();
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, 'tasks', 't-shared-assigned'), {
+      householdId: 'hh-1',
+      ownerId: 'alice',
+      assigneeId: 'bob',
+      assignmentStatus: 'accepted',
+      isPrivate: false,
+      title: 'Assigned to Bob',
+    });
+    await setDoc(doc(db, 'notes', 'n-shared-priv-test'), {
+      householdId: 'hh-1',
+      ownerId: 'alice',
+      isPrivate: false,
+      title: 'Shared note',
+    });
+    await setDoc(doc(db, 'lists', 'l-shared-priv-test'), {
+      householdId: 'hh-1',
+      ownerId: 'alice',
+      isPrivate: false,
+      name: 'Shared list',
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext('alice').firestore();
+  const bobDb = testEnv.authenticatedContext('bob').firestore();
+
+  // Non-owner (even assignee Bob on a shared task) cannot flip isPrivate -> true or delete isPrivate
+  await assertFails(updateDoc(doc(bobDb, 'tasks', 't-shared-assigned'), { isPrivate: true }));
+  await assertFails(updateDoc(doc(bobDb, 'tasks', 't-shared-assigned'), { isPrivate: deleteField() }));
+  await assertFails(updateDoc(doc(bobDb, 'notes', 'n-shared-priv-test'), { isPrivate: true }));
+  await assertFails(updateDoc(doc(bobDb, 'lists', 'l-shared-priv-test'), { isPrivate: true }));
+
+  // Non-owner can still edit other fields while leaving isPrivate unchanged
+  await assertSucceeds(updateDoc(doc(bobDb, 'tasks', 't-shared-assigned'), { title: 'Bob edited title' }));
+  await assertSucceeds(updateDoc(doc(bobDb, 'notes', 'n-shared-priv-test'), { title: 'Bob edited note' }));
+  await assertSucceeds(updateDoc(doc(bobDb, 'lists', 'l-shared-priv-test'), { name: 'Bob renamed list' }));
+
+  // Owner Alice CAN flip isPrivate false -> true and true -> false on tasks, notes, and lists
+  await assertSucceeds(updateDoc(doc(aliceDb, 'tasks', 't-shared-assigned'), { isPrivate: true }));
+  await assertSucceeds(updateDoc(doc(aliceDb, 'tasks', 't-shared-assigned'), { isPrivate: false }));
+  await assertSucceeds(updateDoc(doc(aliceDb, 'notes', 'n-shared-priv-test'), { isPrivate: true }));
+  await assertSucceeds(updateDoc(doc(aliceDb, 'notes', 'n-shared-priv-test'), { isPrivate: false }));
+  await assertSucceeds(updateDoc(doc(aliceDb, 'lists', 'l-shared-priv-test'), { isPrivate: true }));
+  await assertSucceeds(updateDoc(doc(aliceDb, 'lists', 'l-shared-priv-test'), { isPrivate: false }));
+});
+
+test('sharedUpdateActorRateLimits is completely inaccessible from client SDKs (M1)', async () => {
+  await seedWorkspace();
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'sharedUpdateActorRateLimits', 'alice'), {
+      timestamps: [Date.now()],
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext('alice').firestore();
+  const anonDb = testEnv.unauthenticatedContext().firestore();
+
+  await assertFails(getDoc(doc(anonDb, 'sharedUpdateActorRateLimits', 'alice')));
+  await assertFails(getDoc(doc(aliceDb, 'sharedUpdateActorRateLimits', 'alice')));
+  await assertFails(
+    setDoc(doc(aliceDb, 'sharedUpdateActorRateLimits', 'alice'), { timestamps: [] })
+  );
+  await assertFails(
+    updateDoc(doc(aliceDb, 'sharedUpdateActorRateLimits', 'alice'), { timestamps: [] })
+  );
+  await assertFails(deleteDoc(doc(aliceDb, 'sharedUpdateActorRateLimits', 'alice')));
+});

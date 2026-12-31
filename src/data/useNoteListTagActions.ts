@@ -6,7 +6,10 @@ import { getFirebaseDb } from '../lib/firebase';
 import { TickTickImportPreview } from '../lib/ticktickImport';
 import { buildTickTickImportRecords } from './ticktickStoreImport';
 import { buildChangedFieldsPatch, makeId, stripUndefined } from './storeHelpers';
+import { planListDeletion } from '../lib/listDeletion';
+import { collectUnreferencedStoragePaths } from '../lib/attachmentReconciliation';
 import { deleteNoteImageFromStorage } from '../lib/storage';
+import { captureAppError } from '../lib/monitoring';
 
 export interface UseNoteListTagActionsArgs {
   isLiveFirebase: boolean;
@@ -95,12 +98,17 @@ export function useNoteListTagActions({
       void removeDoc('notes', noteId);
       if (existing) {
         pushToast(`Deleted note "${existing.title}"`, 'Undo', () => {
-          setSnapshot((prev) => ({ ...prev, notes: [existing, ...prev.notes] }));
-          void syncDoc('notes', existing.id, existing);
+          const restored: Note = {
+            ...existing,
+            updatedByUid: currentUserUid,
+            updatedAt: new Date().toISOString(),
+          };
+          setSnapshot((prev) => ({ ...prev, notes: [restored, ...prev.notes] }));
+          void syncDoc('notes', restored.id, restored);
         });
       }
     },
-    [snapshotRef, setSnapshot, removeDoc, pushToast, syncDoc]
+    [currentUserUid, snapshotRef, setSnapshot, removeDoc, pushToast, syncDoc]
   );
 
   const toggleNoteChecklistItem = useCallback(
@@ -142,18 +150,23 @@ export function useNoteListTagActions({
         setSnapshot((prev) => ({ ...prev, notes: prev.notes.filter((n) => n.id !== noteId) }));
         void removeDoc('notes', noteId);
         pushToast(`Converted "${created.title}" to a task`, 'Restore Note', () => {
+          const restored: Note = {
+            ...stored,
+            updatedByUid: currentUserUid,
+            updatedAt: new Date().toISOString(),
+          };
           setSnapshot((prev) => ({
             ...prev,
-            notes: [stored, ...prev.notes.filter((n) => n.id !== stored.id)],
+            notes: [restored, ...prev.notes.filter((n) => n.id !== restored.id)],
           }));
-          void syncDoc('notes', stored.id, stored);
+          void syncDoc('notes', restored.id, restored);
         });
       } else {
         pushToast(`Copied "${created.title}" to a task`);
       }
       return created;
     },
-    [snapshotRef, createTask, setSnapshot, removeDoc, syncDoc, pushToast]
+    [currentUserUid, snapshotRef, createTask, setSnapshot, removeDoc, syncDoc, pushToast]
   );
 
   const createList = useCallback(
@@ -192,106 +205,196 @@ export function useNoteListTagActions({
 
   const deleteList = useCallback(
     (listId: string, options?: { taskAction?: 'move' | 'delete'; targetListId?: string }) => {
-      const targetList = snapshotRef.current.lists.find((l) => l.id === listId);
-      if (!targetList) return;
-      const otherLists = visibleLists.filter((l) => l.id !== listId);
-      if (otherLists.length === 0) {
-        pushToast('You must keep at least one task list');
-        return;
-      }
-      const otherSharedLists = otherLists.filter((l) => !l.isPrivate);
-      const isSharedList = !targetList.isPrivate;
-      const eligibleFallbacks = isSharedList ? otherSharedLists : otherLists;
-      if (isSharedList && eligibleFallbacks.length === 0) {
-        pushToast('You must keep at least one shared task list');
-        return;
-      }
-
       const taskAction = options?.taskAction ?? 'move';
-      const fallbackList =
-        (options?.targetListId
-          ? eligibleFallbacks.find((l) => l.id === options.targetListId)
-          : undefined) ||
-        eligibleFallbacks.find((l) => !l.isPrivate && l.name.trim().toLowerCase() === 'general') ||
-        eligibleFallbacks.find((l) => !l.isPrivate) ||
-        eligibleFallbacks[0];
+      const plan = planListDeletion({
+        listId,
+        allLists: snapshotRef.current.lists,
+        visibleLists,
+        allTasks: snapshotRef.current.tasks,
+        currentUserUid,
+        activeHouseholdId,
+        taskAction,
+        targetListId: options?.targetListId,
+        makeListId: () => makeId('list'),
+      });
+      if (plan.error) {
+        pushToast(plan.error);
+        return;
+      }
+      if (!plan.targetList) return;
+
+      const { targetList, fallbackList, createdFallbackList, tasksToDelete, tasksToMove } = plan;
       const fallbackId = fallbackList?.id || '';
       const now = new Date().toISOString();
-      const affectedTasks = snapshotRef.current.tasks.filter((t) => t.listId === listId);
+      const deletedIds = new Set(tasksToDelete.map((t) => t.id));
+      const movedIds = new Set(tasksToMove.map((t) => t.id));
 
-      if (taskAction === 'delete') {
-        const usersById = snapshotRef.current.users;
-        const isVisibleToDeleter = (t: Task): boolean =>
-          t.ownerId === currentUserUid ||
-          t.assigneeId === currentUserUid ||
-          (!t.isPrivate && Boolean(usersById[t.assigneeId]?.shareTasksWithGroup));
-
-        const tasksToDelete = affectedTasks.filter(isVisibleToDeleter);
-        const hiddenTasksToMove = affectedTasks.filter((t) => !isVisibleToDeleter(t));
-        const deletedIds = new Set(tasksToDelete.map((t) => t.id));
-        const hiddenMoveIds = new Set(hiddenTasksToMove.map((t) => t.id));
-        const remainingTasks = snapshotRef.current.tasks.filter((t) => !deletedIds.has(t.id));
-        const candidatePaths = new Set<string>();
-        tasksToDelete.forEach((t) => {
-          (t.attachments || []).forEach((a) => {
-            if (a.storagePath) candidatePaths.add(a.storagePath);
-          });
-        });
-
-        setSnapshot((prev) => ({
-          ...prev,
-          lists: prev.lists.filter((l) => l.id !== listId),
-          tasks: prev.tasks
-            .filter((t) => !deletedIds.has(t.id))
-            .map((t) =>
-              hiddenMoveIds.has(t.id) ? { ...t, listId: fallbackId, updatedAt: now } : t
-            ),
-        }));
-        tasksToDelete.forEach((t) => void removeDoc('tasks', t.id));
-        hiddenTasksToMove.forEach((t) =>
-          void patchDoc('tasks', t.id, { listId: fallbackId, updatedAt: now })
-        );
-        void removeDoc('lists', listId);
-
-        candidatePaths.forEach((storagePath) => {
-          const stillUsedByTask = remainingTasks.some((t) =>
-            (t.attachments || []).some((a) => a.storagePath === storagePath)
-          );
-          const stillUsedByNote = snapshotRef.current.notes.some((n) =>
-            (n.attachments || []).some((a) => a.storagePath === storagePath)
-          );
-          if (!stillUsedByTask && !stillUsedByNote) {
-            void deleteNoteImageFromStorage(storagePath);
-          }
-        });
-
-        pushToast(
-          tasksToDelete.length > 0
-            ? `Deleted "${targetList.name}" and ${tasksToDelete.length} ${tasksToDelete.length === 1 ? 'task' : 'tasks'}`
-            : `Deleted "${targetList.name}"`
-        );
-        return;
-      }
-
-      const affectedTaskIds = affectedTasks.map((t) => t.id);
       setSnapshot((prev) => ({
         ...prev,
-        lists: prev.lists.filter((l) => l.id !== listId),
-        tasks: prev.tasks.map((t) =>
-          t.listId === listId ? { ...t, listId: fallbackId, updatedAt: now } : t
-        ),
+        lists: [
+          ...prev.lists.filter((l) => l.id !== listId),
+          ...(createdFallbackList ? [createdFallbackList] : []),
+        ],
+        tasks: prev.tasks
+          .filter((t) => !deletedIds.has(t.id))
+          .map((t) =>
+            movedIds.has(t.id)
+              ? { ...t, listId: fallbackId, updatedByUid: currentUserUid, updatedAt: now }
+              : t
+          ),
       }));
-      affectedTaskIds.forEach((id) =>
-        void patchDoc('tasks', id, { listId: fallbackId, updatedAt: now })
-      );
-      void removeDoc('lists', listId);
-      pushToast(
-        affectedTaskIds.length > 0 && fallbackList
-          ? `Deleted "${targetList.name}" · moved ${affectedTaskIds.length} ${affectedTaskIds.length === 1 ? 'task' : 'tasks'} to ${fallbackList.name}`
-          : `Deleted "${targetList.name}"`
-      );
+
+      const commitBatchOps = async (
+        ops: Array<(batch: ReturnType<typeof writeBatch>) => void>,
+        context: string
+      ) => {
+        if (!isLiveFirebase || ops.length === 0) return;
+        const db = getFirebaseDb();
+        if (!db) return;
+        const CHUNK_SIZE = 450;
+        try {
+          for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+            const batch = writeBatch(db);
+            for (const op of ops.slice(i, i + CHUNK_SIZE)) {
+              op(batch);
+            }
+            await batch.commit();
+          }
+        } catch (err) {
+          captureAppError(err, { action: context, listId });
+        }
+      };
+
+      const deleteOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+      if (createdFallbackList) {
+        deleteOps.push((batch) =>
+          batch.set(
+            doc(getFirebaseDb()!, 'lists', createdFallbackList.id),
+            stripUndefined(createdFallbackList as unknown as Record<string, unknown>)
+          )
+        );
+      }
+      for (const t of tasksToDelete) {
+        deleteOps.push((batch) => batch.delete(doc(getFirebaseDb()!, 'tasks', t.id)));
+      }
+      for (const t of tasksToMove) {
+        deleteOps.push((batch) =>
+          batch.update(doc(getFirebaseDb()!, 'tasks', t.id), {
+            listId: fallbackId,
+            updatedByUid: currentUserUid,
+            updatedAt: now,
+          })
+        );
+      }
+      deleteOps.push((batch) => batch.delete(doc(getFirebaseDb()!, 'lists', listId)));
+      const deletePromise = commitBatchOps(deleteOps, 'deleteList');
+
+      // Defer Storage cleanup until after the Undo toast window expires (cancelled if Undo is clicked)
+      let storageCleanupTimer: number | null = null;
+      if (tasksToDelete.length > 0 && typeof window !== 'undefined') {
+        storageCleanupTimer = window.setTimeout(() => {
+          storageCleanupTimer = null;
+          const unreferencedPaths = collectUnreferencedStoragePaths({
+            deletedItems: tasksToDelete,
+            remainingTasks: snapshotRef.current.tasks,
+            remainingNotes: snapshotRef.current.notes,
+          });
+          unreferencedPaths.forEach((p) => void deleteNoteImageFromStorage(p));
+        }, 5500);
+      }
+
+      const toastMessage =
+        taskAction === 'delete'
+          ? tasksToDelete.length > 0 && tasksToMove.length > 0 && fallbackList
+            ? `Deleted "${targetList.name}" and ${tasksToDelete.length} own ${tasksToDelete.length === 1 ? 'task' : 'tasks'} · moved ${tasksToMove.length} shared ${tasksToMove.length === 1 ? 'task' : 'tasks'} to ${fallbackList.name}`
+            : tasksToDelete.length > 0
+              ? `Deleted "${targetList.name}" and ${tasksToDelete.length} ${tasksToDelete.length === 1 ? 'task' : 'tasks'}`
+              : tasksToMove.length > 0 && fallbackList
+                ? `Deleted "${targetList.name}" · moved ${tasksToMove.length} shared ${tasksToMove.length === 1 ? 'task' : 'tasks'} to ${fallbackList.name}`
+                : `Deleted "${targetList.name}"`
+          : tasksToMove.length > 0 && fallbackList
+            ? `Deleted "${targetList.name}" · moved ${tasksToMove.length} ${tasksToMove.length === 1 ? 'task' : 'tasks'} to ${fallbackList.name}`
+            : `Deleted "${targetList.name}"`;
+
+      pushToast(toastMessage, 'Undo', () => {
+        if (storageCleanupTimer !== null && typeof window !== 'undefined') {
+          window.clearTimeout(storageCleanupTimer);
+          storageCleanupTimer = null;
+        }
+        const undoNow = new Date().toISOString();
+        const restoredList: TaskList = {
+          ...targetList,
+          ownerId: currentUserUid,
+        };
+        const restoredTasks = tasksToDelete.map((t) => ({
+          ...t,
+          googleCalendarEventId: null,
+          googleCalendarSyncedAt: null,
+          updatedByUid: currentUserUid,
+          updatedAt: undoNow,
+        }));
+        const restoredIds = new Set(restoredTasks.map((t) => t.id));
+        setSnapshot((prev) => ({
+          ...prev,
+          lists: [
+            ...prev.lists.filter(
+              (l) => l.id !== restoredList.id && l.id !== createdFallbackList?.id
+            ),
+            restoredList,
+          ],
+          tasks: [
+            ...restoredTasks,
+            ...prev.tasks
+              .filter((t) => !restoredIds.has(t.id))
+              .map((t) =>
+                movedIds.has(t.id)
+                  ? { ...t, listId: restoredList.id, updatedByUid: currentUserUid, updatedAt: undoNow }
+                  : t
+              ),
+          ],
+        }));
+
+        const undoOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = [
+          (batch) =>
+            batch.set(
+              doc(getFirebaseDb()!, 'lists', restoredList.id),
+              stripUndefined(restoredList as unknown as Record<string, unknown>)
+            ),
+        ];
+        if (createdFallbackList) {
+          undoOps.push((batch) =>
+            batch.delete(doc(getFirebaseDb()!, 'lists', createdFallbackList.id))
+          );
+        }
+        for (const t of restoredTasks) {
+          undoOps.push((batch) =>
+            batch.set(
+              doc(getFirebaseDb()!, 'tasks', t.id),
+              stripUndefined(t as unknown as Record<string, unknown>)
+            )
+          );
+        }
+        for (const t of tasksToMove) {
+          undoOps.push((batch) =>
+            batch.update(doc(getFirebaseDb()!, 'tasks', t.id), {
+              listId: restoredList.id,
+              updatedByUid: currentUserUid,
+              updatedAt: undoNow,
+            })
+          );
+        }
+        void deletePromise.then(() => commitBatchOps(undoOps, 'undoDeleteList'));
+      });
     },
-    [currentUserUid, visibleLists, snapshotRef, setSnapshot, patchDoc, removeDoc, pushToast]
+    [
+      isLiveFirebase,
+      currentUserUid,
+      activeHouseholdId,
+      visibleLists,
+      snapshotRef,
+      setSnapshot,
+      pushToast,
+    ]
   );
 
   const createNoteList = useCallback(

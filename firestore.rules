@@ -16,6 +16,42 @@ service cloud.firestore {
         uid in get(/databases/$(database)/documents/households/$(householdId)).data.memberUids;
     }
 
+    function isOptionalBoundedList(data, field, maxSize) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is list && data[field].size() <= maxSize);
+    }
+
+    function isValidUpdatedByUidOnCreate(data) {
+      return !('updatedByUid' in data) ||
+        data.updatedByUid == null ||
+        data.updatedByUid == request.auth.uid;
+    }
+
+    function isValidUpdatedByUidOnUpdate(existingData, nextData) {
+      return nextData.get('updatedByUid', null) == request.auth.uid || (
+        !('updatedByUid' in nextData.diff(existingData).affectedKeys()) &&
+        !('updatedAt' in nextData.diff(existingData).affectedKeys())
+      );
+    }
+
+    function hasValidTaskArrayBounds(data) {
+      return isOptionalBoundedList(data, 'watcherUids', 10) &&
+        isOptionalBoundedList(data, 'sharedAssigneeIds', 10) &&
+        isOptionalBoundedList(data, 'reminders', 25) &&
+        isOptionalBoundedList(data, 'subtasks', 100) &&
+        isOptionalBoundedList(data, 'tagIds', 30) &&
+        isOptionalBoundedList(data, 'attachments', 20);
+    }
+
+    function hasValidNoteArrayBounds(data) {
+      return isOptionalBoundedList(data, 'assignedUserIds', 10) &&
+        isOptionalBoundedList(data, 'tagIds', 30) &&
+        isOptionalBoundedList(data, 'checklist', 200) &&
+        isOptionalBoundedList(data, 'attachments', 20) &&
+        isOptionalBoundedList(data, 'customFields', 50);
+    }
+
     function isValidAssignmentStatusTransition(existingData, nextData) {
       return (
           nextData.get('assignmentStatus', null) == existingData.get('assignmentStatus', null) &&
@@ -129,7 +165,11 @@ service cloud.firestore {
         request.resource.data.ownerId == request.auth.uid;
       allow update: if isSignedIn() &&
         request.resource.data.householdId == resource.data.householdId &&
-        request.resource.data.ownerId == resource.data.ownerId && (
+        request.resource.data.ownerId == resource.data.ownerId &&
+        (
+          request.resource.data.get('isPrivate', null) == resource.data.get('isPrivate', null) ||
+          resource.data.ownerId == request.auth.uid
+        ) && (
           resource.data.ownerId == request.auth.uid ||
           (isWorkspaceMember(resource.data.householdId) && resource.data.isPrivate == false)
         );
@@ -159,6 +199,8 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
         isWorkspaceMember(request.resource.data.householdId) &&
         request.resource.data.ownerId == request.auth.uid &&
+        isValidUpdatedByUidOnCreate(request.resource.data) &&
+        hasValidTaskArrayBounds(request.resource.data) &&
         (!('googleCalendarEventId' in request.resource.data) || request.resource.data.googleCalendarEventId == null) &&
         (
           !('assigneeId' in request.resource.data) ||
@@ -173,6 +215,12 @@ service cloud.firestore {
         isWorkspaceMember(resource.data.householdId) &&
         request.resource.data.householdId == resource.data.householdId &&
         request.resource.data.ownerId == resource.data.ownerId &&
+        isValidUpdatedByUidOnUpdate(resource.data, request.resource.data) &&
+        hasValidTaskArrayBounds(request.resource.data) &&
+        (
+          request.resource.data.get('isPrivate', null) == resource.data.get('isPrivate', null) ||
+          resource.data.ownerId == request.auth.uid
+        ) &&
         request.resource.data.get('googleCalendarEventId', null) == resource.data.get('googleCalendarEventId', null) &&
         isValidAssignmentStatusTransition(resource.data, request.resource.data) &&
         (
@@ -200,10 +248,18 @@ service cloud.firestore {
       );
       allow create: if isSignedIn() &&
         isWorkspaceMember(request.resource.data.householdId) &&
-        request.resource.data.ownerId == request.auth.uid;
+        request.resource.data.ownerId == request.auth.uid &&
+        isValidUpdatedByUidOnCreate(request.resource.data) &&
+        hasValidNoteArrayBounds(request.resource.data);
       allow update: if isSignedIn() &&
         request.resource.data.householdId == resource.data.householdId &&
-        request.resource.data.ownerId == resource.data.ownerId && (
+        request.resource.data.ownerId == resource.data.ownerId &&
+        isValidUpdatedByUidOnUpdate(resource.data, request.resource.data) &&
+        hasValidNoteArrayBounds(request.resource.data) &&
+        (
+          request.resource.data.get('isPrivate', null) == resource.data.get('isPrivate', null) ||
+          resource.data.ownerId == request.auth.uid
+        ) && (
           resource.data.ownerId == request.auth.uid ||
           (isWorkspaceMember(resource.data.householdId) && resource.data.isPrivate == false)
         );
@@ -289,6 +345,10 @@ service cloud.firestore {
     }
 
     match /icsSyncRateLimits/{uid} {
+      allow read, write: if false;
+    }
+
+    match /sharedUpdateActorRateLimits/{uid} {
       allow read, write: if false;
     }
   }

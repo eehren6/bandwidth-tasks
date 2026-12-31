@@ -444,18 +444,34 @@ export function useTaskActions({
             : `Deleted "${existing.title}"`;
 
         pushToast(toastMessage, 'Undo', () => {
+          const undoNow = new Date().toISOString();
+          const restoredDeleted = deletedTasks.map((t) => ({
+            ...t,
+            googleCalendarEventId: null,
+            googleCalendarSyncedAt: null,
+            updatedByUid: currentUserUid,
+            updatedAt: undoNow,
+          }));
+          const restoredPrevById = new Map<string, Task>();
+          previousById.forEach((t, id) => {
+            restoredPrevById.set(id, {
+              ...t,
+              updatedByUid: currentUserUid,
+              updatedAt: undoNow,
+            });
+          });
           setSnapshot((prev) => ({
             ...prev,
             tasks: [
-              ...deletedTasks,
+              ...restoredDeleted,
               ...prev.tasks
                 .filter((t) => !createdIds.has(t.id))
-                .map((t) => previousById.get(t.id) ?? t),
+                .map((t) => restoredPrevById.get(t.id) ?? t),
             ],
           }));
           createdTasks.forEach((t) => void removeDoc('tasks', t.id));
-          deletedTasks.forEach((t) => void syncDoc('tasks', t.id, t));
-          previousById.forEach((t) => void syncDoc('tasks', t.id, t));
+          restoredDeleted.forEach((t) => void syncDoc('tasks', t.id, t));
+          restoredPrevById.forEach((t) => void syncDoc('tasks', t.id, t));
         });
         return;
       }
@@ -463,8 +479,15 @@ export function useTaskActions({
       setSnapshot((prev) => ({ ...prev, tasks: prev.tasks.filter((t) => t.id !== taskId) }));
       void removeDoc('tasks', taskId);
       pushToast(`Deleted "${existing.title}"`, 'Undo', () => {
-        setSnapshot((prev) => ({ ...prev, tasks: [existing, ...prev.tasks] }));
-        void syncDoc('tasks', existing.id, existing);
+        const restored: Task = {
+          ...existing,
+          googleCalendarEventId: null,
+          googleCalendarSyncedAt: null,
+          updatedByUid: currentUserUid,
+          updatedAt: new Date().toISOString(),
+        };
+        setSnapshot((prev) => ({ ...prev, tasks: [restored, ...prev.tasks] }));
+        void syncDoc('tasks', restored.id, restored);
       });
     },
     [currentUserUid, snapshotRef, setSnapshot, removeDoc, pushToast, syncDoc, patchDoc]

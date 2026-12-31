@@ -3,6 +3,65 @@ import { onDocumentWritten } from 'firebase-functions/v2/firestore';
 
 export const DEFAULT_UPDATE_COOLDOWN_MS = 5 * 60 * 1000; // 5 minutes
 export const ITEM_ADDED_COOLDOWN_MS = 30 * 1000; // 30 seconds when new checklist/subtask item added
+export const ACTOR_NOTIF_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
+export const ACTOR_NOTIF_MAX_PER_WINDOW = 20;
+
+export interface ActorNotifRateLimitState {
+  windowStartMs?: number;
+  count?: number;
+}
+
+/**
+ * Pure per-actor sliding/fixed window rate-limit evaluator (M1).
+ * Prevents a single member from spamming workspace push notifications via rapid edits.
+ */
+export function evaluateActorNotificationRateLimit(
+  existing: ActorNotifRateLimitState | undefined,
+  nowMs: number,
+  windowMs: number = ACTOR_NOTIF_WINDOW_MS,
+  maxPerWindow: number = ACTOR_NOTIF_MAX_PER_WINDOW
+): { allowed: boolean; nextState: { windowStartMs: number; count: number } } {
+  const prevStart = typeof existing?.windowStartMs === 'number' ? existing.windowStartMs : 0;
+  const prevCount = typeof existing?.count === 'number' ? existing.count : 0;
+
+  if (prevStart <= 0 || nowMs - prevStart >= windowMs) {
+    return {
+      allowed: true,
+      nextState: { windowStartMs: nowMs, count: 1 },
+    };
+  }
+
+  if (prevCount >= maxPerWindow) {
+    return {
+      allowed: false,
+      nextState: { windowStartMs: prevStart, count: prevCount },
+    };
+  }
+
+  return {
+    allowed: true,
+    nextState: { windowStartMs: prevStart, count: prevCount + 1 },
+  };
+}
+
+/**
+ * Guard ensuring shared-update notifications only fire for genuine updates
+ * stamped by a real workspace member (never creates, never server `'system'` writes) (M3).
+ */
+export function shouldEmitSharedUpdateNotification(params: {
+  beforeExists: boolean;
+  beforeUpdatedAt?: string;
+  afterUpdatedAt?: string;
+  afterUpdatedByUid?: string | null;
+  householdMemberUids: Set<string>;
+}): boolean {
+  if (!params.beforeExists) return false;
+  if (params.beforeUpdatedAt && params.beforeUpdatedAt === params.afterUpdatedAt) return false;
+  const actorUid =
+    typeof params.afterUpdatedByUid === 'string' ? params.afterUpdatedByUid.trim() : '';
+  if (!actorUid || actorUid === 'system') return false;
+  return params.householdMemberUids.has(actorUid);
+}
 
 export interface MinimalNoteDoc {
   householdId?: string;
@@ -133,6 +192,29 @@ async function dispatchSharedUpdatePushes(params: {
   const db = admin.firestore();
   const nowMs = Date.now();
 
+  // Per-actor global rate limit (M1): prevent push spam across items
+  try {
+    const actorLimitRef = db.collection('sharedUpdateActorRateLimits').doc(params.actorUid);
+    const actorAllowed = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(actorLimitRef);
+      const decision = evaluateActorNotificationRateLimit(
+        snap.exists ? (snap.data() as ActorNotifRateLimitState) : undefined,
+        nowMs
+      );
+      if (!decision.allowed) return false;
+      tx.set(actorLimitRef, {
+        ...decision.nextState,
+        householdId: params.householdId,
+        updatedAt: new Date(nowMs).toISOString(),
+      });
+      return true;
+    });
+    if (!actorAllowed) return;
+  } catch (err) {
+    console.error(`Actor notification rate-limit check failed for ${params.actorUid}:`, err);
+    return;
+  }
+
   for (const recipientUid of params.recipientUids) {
     try {
       const cooldownRef = db
@@ -207,12 +289,12 @@ async function dispatchSharedUpdatePushes(params: {
 export const onNoteWrittenSharedUpdate = onDocumentWritten('notes/{noteId}', async (event) => {
   const afterSnap = event.data?.after;
   const beforeSnap = event.data?.before;
-  if (!afterSnap?.exists) return;
+  if (!beforeSnap?.exists || !afterSnap?.exists) return;
 
   const after = afterSnap.data() as MinimalNoteDoc;
-  const before = beforeSnap?.exists ? (beforeSnap.data() as MinimalNoteDoc) : undefined;
-  if (!after.householdId || !after.updatedByUid) return;
-  if (before && before.updatedAt === after.updatedAt) return;
+  const before = beforeSnap.data() as MinimalNoteDoc;
+  if (!after.householdId || !after.updatedByUid || after.updatedByUid === 'system') return;
+  if (before.updatedAt === after.updatedAt) return;
 
   const db = admin.firestore();
   const hhSnap = await db.collection('households').doc(after.householdId).get();
@@ -220,6 +302,18 @@ export const onNoteWrittenSharedUpdate = onDocumentWritten('notes/{noteId}', asy
   const memberUids = new Set<string>(
     Array.isArray(hhSnap.data()?.memberUids) ? hhSnap.data()!.memberUids : []
   );
+
+  if (
+    !shouldEmitSharedUpdateNotification({
+      beforeExists: true,
+      beforeUpdatedAt: before.updatedAt,
+      afterUpdatedAt: after.updatedAt,
+      afterUpdatedByUid: after.updatedByUid,
+      householdMemberUids: memberUids,
+    })
+  ) {
+    return;
+  }
 
   const recipients = computeSharedNoteRecipients(after, memberUids);
   if (recipients.length === 0) return;
@@ -230,7 +324,7 @@ export const onNoteWrittenSharedUpdate = onDocumentWritten('notes/{noteId}', asy
     kind: 'note',
     editorName,
     title: after.title || 'Shared Note',
-    beforeItems: before?.checklist,
+    beforeItems: before.checklist,
     afterItems: after.checklist,
   });
 
@@ -249,12 +343,12 @@ export const onNoteWrittenSharedUpdate = onDocumentWritten('notes/{noteId}', asy
 export const onTaskWrittenSharedUpdate = onDocumentWritten('tasks/{taskId}', async (event) => {
   const afterSnap = event.data?.after;
   const beforeSnap = event.data?.before;
-  if (!afterSnap?.exists) return;
+  if (!beforeSnap?.exists || !afterSnap?.exists) return;
 
   const after = afterSnap.data() as MinimalTaskDoc;
-  const before = beforeSnap?.exists ? (beforeSnap.data() as MinimalTaskDoc) : undefined;
-  if (!after.householdId || !after.updatedByUid) return;
-  if (before && before.updatedAt === after.updatedAt) return;
+  const before = beforeSnap.data() as MinimalTaskDoc;
+  if (!after.householdId || !after.updatedByUid || after.updatedByUid === 'system') return;
+  if (before.updatedAt === after.updatedAt) return;
 
   const db = admin.firestore();
   const hhSnap = await db.collection('households').doc(after.householdId).get();
@@ -262,6 +356,18 @@ export const onTaskWrittenSharedUpdate = onDocumentWritten('tasks/{taskId}', asy
   const memberUids = new Set<string>(
     Array.isArray(hhSnap.data()?.memberUids) ? hhSnap.data()!.memberUids : []
   );
+
+  if (
+    !shouldEmitSharedUpdateNotification({
+      beforeExists: true,
+      beforeUpdatedAt: before.updatedAt,
+      afterUpdatedAt: after.updatedAt,
+      afterUpdatedByUid: after.updatedByUid,
+      householdMemberUids: memberUids,
+    })
+  ) {
+    return;
+  }
 
   const recipients = computeSharedTaskRecipients(after, memberUids);
   if (recipients.length === 0) return;
@@ -272,7 +378,7 @@ export const onTaskWrittenSharedUpdate = onDocumentWritten('tasks/{taskId}', asy
     kind: 'task',
     editorName,
     title: after.title || 'Shared Task',
-    beforeItems: before?.subtasks,
+    beforeItems: before.subtasks,
     afterItems: after.subtasks,
   });
 

@@ -292,6 +292,7 @@ function buildSpawnedNextOccurrence(
     completedAt: null,
     clearedFromTodayAt: null,
     googleCalendarEventId: null,
+    updatedByUid: currentUserUid,
     createdAt: nowIso,
     updatedAt: nowIso,
   };
@@ -470,6 +471,7 @@ export function applyRecurringTaskDelete(
       .map((p) => ({
         ...p,
         recurrence: null,
+        updatedByUid: currentUserUid,
         updatedAt: nowIso,
       }));
     return {
@@ -525,6 +527,7 @@ export function rolloverExpiredRecurringTasks(
       ...task,
       archived: true,
       recurrenceSeriesId: seriesId,
+      updatedByUid: currentUserUid,
       updatedAt: nowIso,
     });
 
@@ -577,6 +580,7 @@ export function rolloverExpiredRecurringTasks(
               declinedByUid: null,
               declineReason: null,
             }),
+        updatedByUid: currentUserUid,
         createdAt: nowIso,
         updatedAt: nowIso,
       });

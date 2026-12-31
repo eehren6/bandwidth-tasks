@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildNextRecurringTaskDoc,
   buildRecurringOccurrenceId,
+  canSafelyDeleteSpawnedOccurrence,
   getNextOccurrenceDate,
   shiftRemindersForNextOccurrence,
   withAnchorDay,
@@ -120,4 +121,52 @@ test('buildNextRecurringTaskDoc spawns pending for unaccepted cross-member tasks
   );
   assert.ok(builtCrossLegacy);
   assert.equal(builtCrossLegacy.nextDoc.assignmentStatus, 'pending');
+  assert.equal(builtCrossLegacy.nextDoc.updatedByUid, 'system');
+});
+
+test('canSafelyDeleteSpawnedOccurrence verifies householdId, ownerId, seriesId, status, and untouched timestamps (M2)', () => {
+  const reopened = { householdId: 'hh-1', ownerId: 'alice' };
+  const validSpawned = {
+    householdId: 'hh-1',
+    ownerId: 'alice',
+    recurrenceSeriesId: 'series-1',
+    status: 'todo',
+    createdAt: '2026-12-01T10:00:00.000Z',
+    updatedAt: '2026-12-01T10:00:00.000Z',
+  };
+
+  assert.equal(canSafelyDeleteSpawnedOccurrence(reopened, validSpawned, 'series-1'), true);
+  // Cross-household collision denied
+  assert.equal(
+    canSafelyDeleteSpawnedOccurrence(reopened, { ...validSpawned, householdId: 'hh-2' }, 'series-1'),
+    false
+  );
+  // Different owner denied
+  assert.equal(
+    canSafelyDeleteSpawnedOccurrence(reopened, { ...validSpawned, ownerId: 'bob' }, 'series-1'),
+    false
+  );
+  // Different series denied
+  assert.equal(
+    canSafelyDeleteSpawnedOccurrence(
+      reopened,
+      { ...validSpawned, recurrenceSeriesId: 'series-other' },
+      'series-1'
+    ),
+    false
+  );
+  // Edited occurrence denied
+  assert.equal(
+    canSafelyDeleteSpawnedOccurrence(
+      reopened,
+      { ...validSpawned, updatedAt: '2026-12-01T10:05:00.000Z' },
+      'series-1'
+    ),
+    false
+  );
+  // Completed occurrence denied
+  assert.equal(
+    canSafelyDeleteSpawnedOccurrence(reopened, { ...validSpawned, status: 'done' }, 'series-1'),
+    false
+  );
 });
