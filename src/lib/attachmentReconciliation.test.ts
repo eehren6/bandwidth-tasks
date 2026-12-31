@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   collectUnreferencedStoragePaths,
   computeStoragePathsToDeleteOnCommit,
+  scheduleDeferredAttachmentCleanup,
 } from './attachmentReconciliation';
 import { NoteAttachment } from '../types/models';
 
@@ -106,5 +107,39 @@ describe('collectUnreferencedStoragePaths', () => {
       remainingNotes: [],
     });
     expect(result).toEqual(['workspaces/hh1/deleted-only.jpg']);
+  });
+});
+
+describe('scheduleDeferredAttachmentCleanup', () => {
+  it('deletes unreferenced attachments after delay and cancels cleanly on Undo', () => {
+    vi.useFakeTimers();
+    try {
+      const deleted: string[] = [];
+      const att = makeAtt('a', 'workspaces/hh1/removed.jpg');
+      const cancel = scheduleDeferredAttachmentCleanup({
+        deletedItems: [{ id: 't1', attachments: [att] }],
+        getRemainingState: () => ({ tasks: [], notes: [] }),
+        deleteFromStorage: (p) => deleted.push(p),
+        delayMs: 5000,
+      });
+
+      // Undo before delay expires cancels Storage deletion
+      vi.advanceTimersByTime(2000);
+      cancel();
+      vi.advanceTimersByTime(5000);
+      expect(deleted).toEqual([]);
+
+      // Without cancel, unreferenced path is deleted after delay
+      scheduleDeferredAttachmentCleanup({
+        deletedItems: [{ id: 't1', attachments: [att] }],
+        getRemainingState: () => ({ tasks: [], notes: [] }),
+        deleteFromStorage: (p) => deleted.push(p),
+        delayMs: 5000,
+      });
+      vi.advanceTimersByTime(5000);
+      expect(deleted).toEqual(['workspaces/hh1/removed.jpg']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

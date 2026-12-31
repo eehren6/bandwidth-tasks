@@ -35,6 +35,67 @@ function stableEqual(a: unknown, b: unknown): boolean {
 }
 
 /**
+ * Strips server-managed `sent` flags from task reminders so background reminder
+ * dispatchers marking `sent: true` never trigger spurious conflict banners (D5).
+ */
+export function normalizeRemindersForDiff(
+  reminders: Task['reminders'] | undefined
+): Array<{ id: string; triggerAt: string; targetUid: string; note?: string }> {
+  return (reminders || []).map((r) => ({
+    id: r.id,
+    triggerAt: r.triggerAt,
+    targetUid: r.targetUid,
+    ...(r.note !== undefined ? { note: r.note } : {}),
+  }));
+}
+
+/**
+ * Preserves server-written `sent: true` flags from `remote` on matching reminder IDs
+ * without overwriting user edits.
+ */
+export function preserveRemoteSentFlags(
+  target: Task['reminders'],
+  remote: Task['reminders']
+): Task['reminders'] {
+  if (!remote || remote.length === 0) return target;
+  const sentIds = new Set(remote.filter((r) => r.sent).map((r) => r.id));
+  if (sentIds.size === 0) return target;
+  let changed = false;
+  const next = target.map((r) => {
+    if (sentIds.has(r.id) && !r.sent) {
+      changed = true;
+      return { ...r, sent: true };
+    }
+    return r;
+  });
+  return changed ? next : target;
+}
+
+/**
+ * Content-based remote change check for tasks (D5), replacing the `updatedByUid === me`
+ * echo-skip. Ignores server-managed reminder `sent` flag transitions.
+ */
+export function hasRemoteTaskContentChange(
+  base: TaskEditableFields,
+  remote: TaskEditableFields
+): boolean {
+  const normBase = { ...base, reminders: normalizeRemindersForDiff(base.reminders) };
+  const normRemote = { ...remote, reminders: normalizeRemindersForDiff(remote.reminders) };
+  return !stableEqual(normBase, normRemote);
+}
+
+/**
+ * Content-based remote change check for notes (D5), replacing the `updatedByUid === me`
+ * echo-skip.
+ */
+export function hasRemoteNoteContentChange(
+  base: NoteEditableFields,
+  remote: NoteEditableFields
+): boolean {
+  return !stableEqual(base, remote);
+}
+
+/**
  * Returns the distinct participant UIDs for a shared Note.
  * A private note has no shared participants. A non-private note is considered
  * actively shared between users when `assignedUserIds` includes at least one
@@ -431,6 +492,36 @@ export function mergeTask3Way(
   const autoMergedFields: string[] = [];
 
   for (const { key, label, canAppendBoth } of TASK_FIELD_META) {
+    if (key === 'reminders') {
+      const bNorm = normalizeRemindersForDiff(base.reminders);
+      const lNorm = normalizeRemindersForDiff(local.reminders);
+      const rNorm = normalizeRemindersForDiff(remote.reminders);
+      const localChanged = !stableEqual(bNorm, lNorm);
+      const remoteChanged = !stableEqual(bNorm, rNorm);
+
+      if (!remoteChanged) {
+        // Silently preserve server-marked `sent: true` flags without flagging a change or conflict
+        merged.reminders = preserveRemoteSentFlags(local.reminders, remote.reminders);
+        continue;
+      }
+      if (!localChanged) {
+        merged.reminders = remote.reminders;
+        autoMergedFields.push('reminders');
+      } else if (!stableEqual(lNorm, rNorm)) {
+        merged.reminders = preserveRemoteSentFlags(local.reminders, remote.reminders);
+        conflicts.push({
+          field: 'reminders',
+          label,
+          localValue: local.reminders,
+          remoteValue: remote.reminders,
+          canAppendBoth,
+        });
+      } else {
+        merged.reminders = preserveRemoteSentFlags(local.reminders, remote.reminders);
+      }
+      continue;
+    }
+
     const b = base[key];
     const l = local[key];
     const r = remote[key];

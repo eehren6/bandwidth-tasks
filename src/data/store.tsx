@@ -364,8 +364,10 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
 
   // Auto-archive missed fixed-schedule recurring tasks on the date they recur
   // and spawn the current cycle's occurrence idempotently.
+  // In live Firebase mode, rolloverExpiredRecurringTasksServer handles this server-side (D4)
+  // so multi-device/multi-member clients never race or flip ownerId/assignmentStatus.
   useEffect(() => {
-    if (!tasksHydrated || !currentUser.uid) return;
+    if (isLiveFirebase || !tasksHydrated || !currentUser.uid) return;
     const todayStr = getTodayString();
     const nowIso = new Date().toISOString();
     const { archivedTasks, spawnedTasks } = rolloverExpiredRecurringTasks(
@@ -399,7 +401,7 @@ const AppStoreInner: React.FC<{ children: React.ReactNode }> = ({ children }) =>
     for (const spawned of spawnedTasks) {
       void syncDoc('tasks', spawned.id, spawned);
     }
-  }, [tasksHydrated, currentUser.uid, snapshot.tasks, patchDoc, syncDoc]);
+  }, [isLiveFirebase, tasksHydrated, currentUser.uid, snapshot.tasks, patchDoc, syncDoc]);
 
   const authWorkspace = useAuthWorkspaceActions({
     isLiveFirebase,

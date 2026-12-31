@@ -96,3 +96,33 @@ export function collectUnreferencedStoragePaths(params: {
   }
   return unreferenced;
 }
+
+/**
+ * Schedules deferred Firebase Storage cleanup for deleted items after the Undo toast
+ * window expires. Returns a cancel function to invoke if the user clicks Undo.
+ */
+export function scheduleDeferredAttachmentCleanup(params: {
+  deletedItems: AttachmentHolder[];
+  getRemainingState: () => { tasks: AttachmentHolder[]; notes: AttachmentHolder[] };
+  deleteFromStorage: (storagePath: string) => void;
+  delayMs?: number;
+}): () => void {
+  const hasAnyStoragePath = params.deletedItems.some((item) =>
+    (item.attachments || []).some((att) => Boolean(att.storagePath))
+  );
+  if (!hasAnyStoragePath) return () => {};
+
+  const timer = setTimeout(() => {
+    const { tasks, notes } = params.getRemainingState();
+    const unreferenced = collectUnreferencedStoragePaths({
+      deletedItems: params.deletedItems,
+      remainingTasks: tasks,
+      remainingNotes: notes,
+    });
+    unreferenced.forEach((p) => params.deleteFromStorage(p));
+  }, params.delayMs ?? 5500);
+
+  return () => {
+    clearTimeout(timer);
+  };
+}

@@ -1,5 +1,6 @@
 import * as admin from 'firebase-admin';
 import { onDocumentWritten } from 'firebase-functions/v2/firestore';
+import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { getLocalDateAndMinutes } from './helpers';
 
 export interface RecurrenceRuleDoc {
@@ -36,6 +37,8 @@ export interface RecurringTaskDoc {
   assignedByUid?: string | null;
   title: string;
   status: 'todo' | 'done';
+  archived?: boolean;
+  isSomeday?: boolean;
   scheduledDate: string | null;
   recurrence?: RecurrenceRuleDoc | null;
   recurrenceSeriesId?: string | null;
@@ -338,3 +341,227 @@ export const onTaskWrittenRecurringSpawn = onDocumentWritten('tasks/{taskId}', a
     });
   }
 });
+
+export interface UserTimezoneProfile {
+  timezone?: string;
+  morningBriefing?: { timezone?: string };
+}
+
+export interface ServerRolloverPlanItem {
+  archivedTaskId: string;
+  expectedScheduledDate: string;
+  archivedPatch: {
+    archived: true;
+    recurrenceSeriesId: string;
+    updatedByUid: 'system';
+    updatedAt: string;
+  };
+  spawnedTask: RecurringTaskDoc | null;
+}
+
+/**
+ * Resolves the IANA timezone for missed-recurrence rollover (D4):
+ * assignee's timezone -> owner's timezone -> 'UTC'.
+ */
+export function resolveTaskRolloverTimezone(
+  task: Pick<RecurringTaskDoc, 'assigneeId' | 'ownerId'>,
+  usersById: Record<string, UserTimezoneProfile | undefined>
+): string {
+  const readTz = (uid: string | undefined): string => {
+    if (!uid) return '';
+    const u = usersById[uid];
+    if (!u) return '';
+    if (typeof u.timezone === 'string' && u.timezone.trim()) return u.timezone.trim();
+    if (typeof u.morningBriefing?.timezone === 'string' && u.morningBriefing.timezone.trim()) {
+      return u.morningBriefing.timezone.trim();
+    }
+    return '';
+  };
+
+  return readTz(task.assigneeId) || readTz(task.ownerId) || 'UTC';
+}
+
+function isSameRecurringSeries(a: RecurringTaskDoc, b: RecurringTaskDoc): boolean {
+  if (a.householdId !== b.householdId) return false;
+  if (a.recurrenceSeriesId && b.recurrenceSeriesId) {
+    return a.recurrenceSeriesId === b.recurrenceSeriesId;
+  }
+  const aSeries = a.recurrenceSeriesId || a.id;
+  const bSeries = b.recurrenceSeriesId || b.id;
+  return aSeries === bSeries;
+}
+
+/**
+ * Pure planner for server-only missed fixed-schedule recurrence rollover (D4).
+ * Evaluates each task strictly in its assignee's local timezone (fallback: owner -> UTC),
+ * archiving an occurrence as missed ONLY once `localTodayStr > scheduledDate` and the next
+ * recurrence date has arrived (`firstNext <= localTodayStr`). Preserves original `ownerId`
+ * and `assignmentStatus` (`accepted` stays `accepted`; never flips `ownerId`).
+ */
+export function planServerRecurringRollover(
+  allTasks: RecurringTaskDoc[],
+  usersById: Record<string, UserTimezoneProfile | undefined>,
+  nowDate: Date
+): ServerRolloverPlanItem[] {
+  const nowIso = nowDate.toISOString();
+  const plan: ServerRolloverPlanItem[] = [];
+  const existingIds = new Set(allTasks.map((t) => t.id));
+
+  for (const task of allTasks) {
+    if (task.status !== 'todo' || task.archived || task.isSomeday) continue;
+    if (task.assignmentStatus === 'pending' || task.assignmentStatus === 'declined') continue;
+    if (!task.recurrence || task.recurrence.mode !== 'fixed') continue;
+    if (!task.scheduledDate || typeof task.scheduledDate !== 'string') continue;
+
+    const tz = resolveTaskRolloverTimezone(task, usersById);
+    const { dateStr: todayStr } = getLocalDateAndMinutes(nowDate, tz);
+
+    // Strictly greater than scheduledDate in the assignee's local timezone
+    if (!(todayStr > task.scheduledDate)) continue;
+
+    const anchoredRule = withAnchorDay(task.recurrence, task.scheduledDate);
+    const firstNext = getNextOccurrenceDate(task.scheduledDate, todayStr, anchoredRule);
+    if (!firstNext || firstNext > todayStr) {
+      // Next recurrence date has not arrived yet — keep visible in Overdue until it recurs
+      continue;
+    }
+
+    const seriesId = task.recurrenceSeriesId || task.id;
+    let targetDate = firstNext;
+    for (let step = 0; step < 400; step++) {
+      const following = getNextOccurrenceDate(targetDate, todayStr, anchoredRule);
+      if (!following || following <= targetDate || following > todayStr) break;
+      targetDate = following;
+    }
+
+    const nextId = buildRecurringOccurrenceId(seriesId, targetDate);
+    const alreadyHasCurrentOrFuture = allTasks.some(
+      (other) =>
+        other.id !== task.id &&
+        !other.archived &&
+        isSameRecurringSeries(other, task) &&
+        typeof other.scheduledDate === 'string' &&
+        other.scheduledDate >= targetDate
+    );
+
+    let spawnedTask: RecurringTaskDoc | null = null;
+    if (!existingIds.has(nextId) && !alreadyHasCurrentOrFuture) {
+      existingIds.add(nextId);
+      const isSelfAssigned = task.ownerId === task.assigneeId;
+      const nextAssignmentStatus: 'pending' | 'accepted' =
+        isSelfAssigned || task.assignmentStatus === 'accepted' ? 'accepted' : 'pending';
+
+      spawnedTask = {
+        ...task,
+        id: nextId,
+        ownerId: task.ownerId,
+        assigneeId: task.assigneeId,
+        assignmentStatus: nextAssignmentStatus,
+        assignedByUid: task.assignedByUid ?? null,
+        status: 'todo',
+        archived: false,
+        scheduledDate: targetDate,
+        actualBandwidthPct: null,
+        completedAt: null,
+        clearedFromTodayAt: null,
+        googleCalendarEventId: null,
+        googleCalendarSyncedAt: null,
+        recurrence: anchoredRule,
+        recurrenceSeriesId: seriesId,
+        subtasks: Array.isArray(task.subtasks)
+          ? task.subtasks.map((st) => ({ ...st, done: false }))
+          : [],
+        reminders: shiftRemindersForNextOccurrence(task.reminders, task.scheduledDate, targetDate),
+        updatedByUid: 'system',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+    }
+
+    plan.push({
+      archivedTaskId: task.id,
+      expectedScheduledDate: task.scheduledDate,
+      archivedPatch: {
+        archived: true,
+        recurrenceSeriesId: seriesId,
+        updatedByUid: 'system',
+        updatedAt: nowIso,
+      },
+      spawnedTask,
+    });
+  }
+
+  return plan;
+}
+
+/**
+ * D4: Server-only scheduled missed-recurrence rollover (runs every 30 minutes).
+ * Replaces client-side live-mode rollover so multi-device/multi-member clients never race
+ * on deterministic occurrence IDs or flip ownerId/assignmentStatus.
+ */
+export const rolloverExpiredRecurringTasksServer = onSchedule(
+  { schedule: 'every 30 minutes', timeoutSeconds: 120 },
+  async () => {
+    const db = admin.firestore();
+    const openTasksSnap = await db.collection('tasks').where('status', '==', 'todo').get();
+    if (openTasksSnap.empty) return;
+
+    const recurringTasks: RecurringTaskDoc[] = [];
+    const uidsToFetch = new Set<string>();
+
+    for (const docSnap of openTasksSnap.docs) {
+      const data = docSnap.data() as RecurringTaskDoc;
+      if (!data.recurrence || data.recurrence.mode !== 'fixed' || data.archived) continue;
+      recurringTasks.push({ ...data, id: docSnap.id });
+      if (data.assigneeId) uidsToFetch.add(data.assigneeId);
+      if (data.ownerId) uidsToFetch.add(data.ownerId);
+    }
+
+    if (recurringTasks.length === 0) return;
+
+    const usersById: Record<string, UserTimezoneProfile | undefined> = {};
+    const uidList = Array.from(uidsToFetch);
+    const CHUNK = 100;
+    for (let i = 0; i < uidList.length; i += CHUNK) {
+      const refs = uidList.slice(i, i + CHUNK).map((uid) => db.collection('users').doc(uid));
+      const snaps = await db.getAll(...refs);
+      for (const snap of snaps) {
+        if (snap.exists) {
+          usersById[snap.id] = snap.data() as UserTimezoneProfile;
+        }
+      }
+    }
+
+    const plan = planServerRecurringRollover(recurringTasks, usersById, new Date());
+    for (const item of plan) {
+      try {
+        const archivedRef = db.collection('tasks').doc(item.archivedTaskId);
+        const nextRef = item.spawnedTask ? db.collection('tasks').doc(item.spawnedTask.id) : null;
+
+        await db.runTransaction(async (tx) => {
+          const archivedSnap = await tx.get(archivedRef);
+          if (!archivedSnap.exists) return;
+          const current = archivedSnap.data() as RecurringTaskDoc;
+          if (
+            current.status !== 'todo' ||
+            current.archived ||
+            current.isSomeday ||
+            !current.recurrence ||
+            current.recurrence.mode !== 'fixed' ||
+            current.scheduledDate !== item.expectedScheduledDate
+          ) {
+            return;
+          }
+
+          const existingNextSnap = nextRef ? await tx.get(nextRef) : null;
+          tx.update(archivedRef, item.archivedPatch);
+          if (nextRef && item.spawnedTask && existingNextSnap && !existingNextSnap.exists) {
+            tx.create(nextRef, item.spawnedTask);
+          }
+        });
+      } catch (err) {
+        console.error(`Failed rolling over recurring task ${item.archivedTaskId}:`, err);
+      }
+    }
+  }
+);

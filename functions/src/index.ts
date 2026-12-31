@@ -1293,7 +1293,10 @@ export {
   syncIcsCalendarFeeds,
 } from './icsSync';
 
-export { onTaskWrittenRecurringSpawn } from './recurringTasks';
+export {
+  onTaskWrittenRecurringSpawn,
+  rolloverExpiredRecurringTasksServer,
+} from './recurringTasks';
 
 export {
   onNoteWrittenSharedUpdate,

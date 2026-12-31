@@ -18,6 +18,8 @@ import {
   makeId,
   mergeReminderSentState,
 } from './storeHelpers';
+import { scheduleDeferredAttachmentCleanup } from '../lib/attachmentReconciliation';
+import { deleteNoteImageFromStorage } from '../lib/storage';
 
 export interface UseTaskActionsArgs {
   isLiveFirebase: boolean;
@@ -443,7 +445,17 @@ export function useTaskActions({
             ? `Deleted "${existing.title}" and all following occurrences`
             : `Deleted "${existing.title}"`;
 
+        const cancelScopedCleanup = scheduleDeferredAttachmentCleanup({
+          deletedItems: deletedTasks,
+          getRemainingState: () => ({
+            tasks: snapshotRef.current.tasks,
+            notes: snapshotRef.current.notes,
+          }),
+          deleteFromStorage: (p) => void deleteNoteImageFromStorage(p),
+        });
+
         pushToast(toastMessage, 'Undo', () => {
+          cancelScopedCleanup();
           const undoNow = new Date().toISOString();
           const restoredDeleted = deletedTasks.map((t) => ({
             ...t,
@@ -478,7 +490,16 @@ export function useTaskActions({
 
       setSnapshot((prev) => ({ ...prev, tasks: prev.tasks.filter((t) => t.id !== taskId) }));
       void removeDoc('tasks', taskId);
+      const cancelSingleCleanup = scheduleDeferredAttachmentCleanup({
+        deletedItems: [existing],
+        getRemainingState: () => ({
+          tasks: snapshotRef.current.tasks,
+          notes: snapshotRef.current.notes,
+        }),
+        deleteFromStorage: (p) => void deleteNoteImageFromStorage(p),
+      });
       pushToast(`Deleted "${existing.title}"`, 'Undo', () => {
+        cancelSingleCleanup();
         const restored: Task = {
           ...existing,
           googleCalendarEventId: null,
